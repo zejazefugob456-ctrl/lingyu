@@ -202,7 +202,7 @@ function windows() {
           this._gdi = { dw, dh, mdc, bmp, old, bi, bitmap: Buffer.allocUnsafe(dw * dh * 4) };
         }
         const { mdc, bmp, bi, bitmap } = this._gdi;
-        setStretch(mdc, maxDim > 0 ? 3 : 4);
+        setStretch(mdc, maxDim >= 1920 || maxDim === 0 ? 4 : 3);
         if (!stretchBlt(mdc, 0, 0, dw, dh, sdc, 0, 0, sw, sh, 0x00CC0020))
           throw Error("Opensky couldn’t see the screen.");
         if (!getDIBits(mdc, bmp, 0, dh, bitmap, bi, 0))

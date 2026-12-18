@@ -11,7 +11,7 @@ const ALLOWED_ACTIONS = new Set(["click", "double_click", "right_click"]);
 const AMBIGUOUS_RE =
   /^(?:这|那|这里|那里|这个|那个|它|上面|下面|左边|右边|继续|好|好的|可以|行|确定吧|再点一次|重试|here|there|this|that|it|yes|ok|管上|压死|能压就压|随便出|随便压|换一组|打左边|打右边|打中间|打上面|打下面|打这个|打那个|打小兵|买这个|买那个|选第一个|选第二个|选第三个|往左走|往右走|往前走|往后走|放技能|闪现|大招)$/i;
 const DYNAMIC_CARD_RE =
-  /^(?:出|打|压|管上?|拆|留|选|跟|扔|放|配)?(?:[一二两三四]?[个张对把])?(?:10|[2-9ajqk]|一|二|三|四|五|六|七|八|九|十|钩|圈|尖|对子?|三带|四带|顺子|连对|飞机|炸弹|炸|王炸|双王|大王|小王|单张?|散牌|最小|最大)/i;
+  /^(?:出|打|压|管上?|拆|留|选|跟|扔|放|配)?(?:[一二两三四]?[个张对把])?(?:10|[2-9ajqk]|一|二|三|四|五|六|七|八|九|十|钩|圈|尖|对子?|三带|四带|顺子|连对|飞机|通天顺|一条龙|炸弹|炸|王炸|双王|大王|小王|单张?|散牌|最小|最大)/i;
 const FIXED_SYNONYMS = {
   "要不起": "不出", "不要": "不出", "过": "不出", "过了": "不出", "过牌": "不出",
   "帮我选": "提示", "给个提示": "提示",
@@ -33,6 +33,7 @@ function normalize(text) {
   if (Object.hasOwn(FIXED_SYNONYMS, clean)) return FIXED_SYNONYMS[clean];
   if (clean.length < 2 || clean.length > 16) return "";
   if (AMBIGUOUS_RE.test(clean)) return "";
+  if (/^(?:打开|开启|启动|运行|open|launch)/i.test(clean)) return "";
   if (clean !== "出牌" && clean !== "不出" && DYNAMIC_CARD_RE.test(clean)) return "";
   return clean;
 }

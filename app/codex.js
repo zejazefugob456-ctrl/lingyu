@@ -494,7 +494,8 @@ class Subscription {
       audio = null;
     }
     this.status("Looking…");
-    const url = prefetchedUrl || (localShotPromise ? await localShotPromise : "") || (await this.frame());
+    const isCombo = typeof text === "string" && /(?:顺子|连对|飞机|三带|四带|通天顺|一条龙|[3-9ajqk]{5,}|(?:[3-9]|10|[jqka])到(?:[3-9]|10|[jqka]))/i.test(text.replace(/\s+/g, ""));
+    const url = (isCombo ? await this.frame(false, true).catch(() => "") : "") || prefetchedUrl || (localShotPromise ? await localShotPromise : "") || (await this.frame());
     if (this.closed || g !== this.generation) return;
     this.status("Thinking…");
     const hint = this.observe && (await this.observe(url));
@@ -528,6 +529,7 @@ class Subscription {
       initialUrl: url,
       stepCount: 0,
       singleStep: null,
+      isCombo,
     };
   }
   async receive({ id, method, params: p }) {
@@ -597,7 +599,7 @@ class Subscription {
       }
       if (this.current !== active) return;
       this.arm();
-      let imageUrl = ""; try { imageUrl = await this.frame(); } catch {}
+      let imageUrl = ""; try { imageUrl = await this.frame(false, !!active.isCombo); } catch {}
       if (this.current !== active) return;
       const hint = this.observe && (await this.observe(imageUrl));
       if (this.current !== active) return;

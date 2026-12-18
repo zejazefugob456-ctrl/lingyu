@@ -335,7 +335,7 @@ class Guard {
     }
     // A click can fade something in, such as the ring around a text box. Let it
     // finish, or the next step takes it for a change made by someone else.
-    if (settle && local && (arrived || !same) && (!fastAfter || more))
+    if (settle && local && (arrived || !same) && !fastAfter)
       for (let i = 0; i < (fastAfter ? 1 : 2); i++) {
         await this.delay(fastAfter ? 30 : 40);
         const last = frame;

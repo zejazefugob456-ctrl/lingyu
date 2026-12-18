@@ -43,7 +43,8 @@ const {
 const { LocalCommands, folders, programs, validate } = require("./commands");
 const { ActionCache } = require("./action-cache");
 let actionCache;
-const { windowsApps, openWindowsApp, findInstalledApp } = require("./windows-apps");
+const { windowsApps, openWindowsApp, findInstalledApp, installedAppSummary } = require("./windows-apps");
+const { builtinRules } = require("./lingyu/defaults");
 const Live = require("./realtime");
 const { Gemini } = require("./gemini");
 const LocalVision = require("./local-vision");
@@ -1199,7 +1200,7 @@ const media = (kind, arg) =>
 async function takeMedia(kind, arg) {
   if (driver.gnome && kind === "record") shared();
   if (winGdi && kind !== "record") {
-    const raw = driver.capture(kind === "crop" ? 0 : 1600);
+    const raw = driver.capture(kind === "crop" ? 0 : kind === "frame_hd" ? 1920 : 1600);
     const img = nativeImage.createFromBitmap(raw.bitmap, { width: raw.width, height: raw.height });
     const { width, height } = raw;
     if (kind === "crop") {
@@ -1209,7 +1210,7 @@ async function takeMedia(kind, arg) {
       const h = Math.max(1, Math.min(height - y, Math.floor((height * arg.h) / 1000)));
       return img.crop({ x, y, width: w, height: h }).toDataURL();
     }
-    const dataUrl = "data:image/jpeg;base64," + img.toJPEG(76).toString("base64");
+    const dataUrl = "data:image/jpeg;base64," + img.toJPEG(kind === "frame_hd" ? 82 : 76).toString("base64");
     actionCache?.setFrame(dataUrl, raw.bitmap, width, height);
     return dataUrl;
   }
@@ -1701,7 +1702,11 @@ function connect() {
     audioEnabled: !!config.routerAudio,
     localVoice: mode === "chatgpt" && !!config.localVoice,
     language: languageCode(config.language),
-    preferences: [languageInstructions(config.language), config.preferences]
+    preferences: [
+      languageInstructions(config.language),
+      builtinRules(config.language, process.platform === "win32" ? installedAppSummary(75) : ""),
+      config.preferences,
+    ]
       .filter(Boolean)
       .join("\n"),
     cancel,
@@ -1750,7 +1755,7 @@ function connect() {
       watchEscape();
       progress(text);
     },
-    frame: async (background = false) => {
+    frame: async (background = false, hd = false) => {
       const token = epoch;
       // Keep the sharing indicator and Stop button visible between commands.
       if (background !== true) prepare();
@@ -1758,7 +1763,7 @@ function connect() {
       if (token !== epoch || reviewing()) return "";
       const count = reviewCount();
       const frame =
-        (background !== true && guard.takeFrame()) || (await media("frame"));
+        (!hd && background !== true && guard.takeFrame()) || (await media(hd && winGdi ? "frame_hd" : "frame"));
       return token === epoch && count === reviewCount() && !reviewing()
         ? frame
         : "";

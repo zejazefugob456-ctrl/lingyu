@@ -148,18 +148,34 @@ const _zhAliases = {
   "douyin": "抖音", "tiktok": "抖音",
   "网盘": "百度网盘", "百度云": "百度网盘",
   "quark": "夸克", "wps": "wps office",
-  "lol": "英雄联盟wegame版", "英雄联盟": "英雄联盟wegame版",
+  "lol": "英雄联盟", "英雄联盟": "英雄联盟",
   "瓦": "无畏契约", "瓦罗兰特": "无畏契约", "valorant": "valorant",
   "cf": "穿越火线", "完美": "完美世界竞技平台", "完美平台": "完美世界竞技平台",
   "clash": "clash verge", "梯子": "clash verge",
-  "blender": "blender 5.3", "gpuz": "techpowerup gpu-z", "gpu-z": "techpowerup gpu-z",
+  "blender": "blender", "gpuz": "techpowerup gpu-z", "gpu-z": "techpowerup gpu-z",
   "任务管理器": "task manager", "控制面板": "control panel",
   "命令行": "command prompt", "终端": "command prompt", "cmd": "command prompt",
   "powershell": "windows powershell", "设备管理器": "computer management",
   "谷歌浏览器": "google chrome", "chrome浏览器": "google chrome",
   "电脑管家": "腾讯电脑管家", "雷神": "雷神加速器", "迅游": "迅游加速器",
-  "小黑盒": "小黑盒", "黑盒加速器": "小黑盒加速器", "图吧": "图吧工具箱",
+  "小黑盒": "小黑盒", "黑盒": "小黑盒", "黑盒加速器": "小黑盒加速器", "图吧": "图吧工具箱",
+  "qq游戏大厅": "qq游戏", "qqgame": "qq游戏", "游戏大厅": "qq游戏",
+  "炒股": "同花顺", "股票": "同花顺", "证券": "同花顺", "委托": "委托交易",
+  "tt": "tt语音", "梦幻": "梦幻西游", "奥创": "armoury crate",
+  "远控": "todesk", "远程": "todesk", "串流": "moonlight",
+  "技嘉": "gigabyte control center", "拳头": "riot client", "租号": "gg租号",
+  "显卡驱动": "amd software꞉ adrenalin edition",
 };
+const _sysNoiseRe = /^(?:administrative tools|character map|component services|computer management|dfrgui|disk cleanup|event viewer|iscsi initiator|livecaptions|magnify|memory diagnostics|narrator|odbc |on-screen keyboard|performance monitor|print management|recoverydrive|registry editor|resource monitor|security configuration|services|steps recorder|system configuration|system information|task scheduler|voiceaccess|windows defender|windows media player|windows powershell ise|idle \(|python .* docs|git (?:cmd|gui|release)|fsdt |start couatl|新建 )/i;
+function installedAppSummary(limit = 75) {
+  const names = [];
+  for (const v of scanInstalledApps().values()) {
+    if (_sysNoiseRe.test(v.name)) continue;
+    names.push(v.name);
+    if (names.length >= limit) break;
+  }
+  return names.join("、");
+}
 function findInstalledApp(query) {
   if (process.platform !== "win32" || typeof query !== "string") return null;
   let q = query.trim().toLowerCase().replace(/\s+/g, " ").replace(/(?:软件|应用|程序|app|\.exe|\.lnk)$/i, "").trim();
@@ -168,9 +184,17 @@ function findInstalledApp(query) {
   const map = scanInstalledApps();
   if (map.has(q)) return map.get(q);
   if (q.length >= 2) {
-    for (const [k, v] of map) if (k.startsWith(q)) return v;
-    for (const [k, v] of map) if (k.includes(q)) return v;
+    let bestPrefix = null, bestSub = null;
+    for (const [k, v] of map) {
+      if (k.startsWith(q)) {
+        if (!bestPrefix || k.length < bestPrefix.k.length) bestPrefix = { k, v };
+      } else if (k.includes(q) && (q.length >= 3 || k.length <= 10)) {
+        if (!bestSub || k.length < bestSub.k.length) bestSub = { k, v };
+      }
+    }
+    if (bestPrefix) return bestPrefix.v;
+    if (bestSub) return bestSub.v;
   }
   return null;
 }
-module.exports = { windowsApps, openWindowsApp, findInstalledApp, scanInstalledApps };
+module.exports = { windowsApps, openWindowsApp, findInstalledApp, scanInstalledApps, installedAppSummary };
