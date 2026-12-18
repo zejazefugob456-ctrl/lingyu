@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (c) 2026 Lingyu Contributors (https://github.com/zejazefugob456-ctrl/lingyu)
 """Whisper-server-compatible local HTTP wrapper for sherpa-onnx SenseVoiceSmall."""
 import argparse
 import io

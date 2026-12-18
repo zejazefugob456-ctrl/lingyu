@@ -15,7 +15,7 @@
 </p>
 
 <p align="center">
-  <img alt="License: MIT" src="https://img.shields.io/badge/License-MIT-38d9b5.svg" />
+  <img alt="License: GPL-3.0" src="https://img.shields.io/badge/License-GPL--3.0-38d9b5.svg" />
   <img alt="Platform: Windows 11/10" src="https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-e8c782.svg" />
   <img alt="Node.js >= 22" src="https://img.shields.io/badge/Node.js-%3E%3D22.13-28c5a2.svg" />
   <img alt="ASR: SenseVoiceSmall" src="https://img.shields.io/badge/Local%20ASR-SenseVoiceSmall%20int8-38d9b5.svg" />
@@ -25,6 +25,9 @@
 <p align="center">
   <img src="assets/preview.png" alt="Lingyu Command Deck Preview" width="880" />
 </p>
+
+> [!IMPORTANT]
+> **Official Free & Open-Source Software (GPL-3.0):** Lingyu is published for free at `https://github.com/zejazefugob456-ctrl/lingyu`. Beware of unauthorized paid resellers. If you paid a third party for a packaged copy, please request a refund. Official contact (WeChat): **`alpwdx`**.
 
 ---
 
@@ -177,8 +180,8 @@ Polite prefixes/suffixes (e.g., `帮我`, `请`, `一下`, `吧`, `一点`) are 
 
 ## 🤝 Attribution & License
 
-- **Lingyu (灵驭)** is released under the **MIT License** — see [LICENSE](LICENSE).
-- Originally based on **[Opensky](https://github.com/saadkamal/opensky)** by Saad Kamal and Opensky contributors (MIT License).
+- **Lingyu (灵驭) `v1.3.0+`** (combined work & original extensions under `app/lingyu/`) is licensed under **GNU GPL-3.0-only** — see [LICENSE](LICENSE). Anyone distributing modified or packaged copies **must** keep full source code open under GPL-3.0 and preserve copyright notices. *(Earlier commits `v1.0.0–v1.2.3` remain under MIT as originally published.)*
+- Originally based on **[Opensky](https://github.com/saadkamal/opensky)** (`v0.9.1`) by Saad Kamal and Opensky contributors — original MIT License preserved verbatim in [LICENSE-UPSTREAM-MIT](LICENSE-UPSTREAM-MIT).
 - See [NOTICE.md](NOTICE.md) for full third-party credits (`Electron`, `koffi`, `sherpa-onnx`, `SenseVoiceSmall`, etc.).
 
 ---

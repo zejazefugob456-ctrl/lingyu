@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (c) 2026 Lingyu Contributors (https://github.com/zejazefugob456-ctrl/lingyu)
 const { readFileSync, writeFile, writeFileSync, mkdirSync } = require("node:fs");
 const { dirname } = require("node:path");
 

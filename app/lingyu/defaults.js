@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (c) 2026 Lingyu Contributors (https://github.com/zejazefugob456-ctrl/lingyu)
 // Built-in out-of-the-box system preferences for Lingyu (灵驭).
 // Injected once per session via thread/start developerInstructions (cached by
 // the model, 0 ms extra latency per turn). User-defined preferences in Settings

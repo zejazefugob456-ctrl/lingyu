@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (c) 2026 Lingyu Contributors (https://github.com/zejazefugob456-ctrl/lingyu)
 // Lingyu Command Deck controller: Action Memory drawer & dock toggle.
 (() => {
   const pill = document.getElementById("mem-pill");

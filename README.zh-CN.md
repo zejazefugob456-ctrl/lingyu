@@ -15,7 +15,7 @@
 </p>
 
 <p align="center">
-  <img alt="License: MIT" src="https://img.shields.io/badge/License-MIT-38d9b5.svg" />
+  <img alt="License: GPL-3.0" src="https://img.shields.io/badge/License-GPL--3.0-38d9b5.svg" />
   <img alt="Platform: Windows 11/10" src="https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-e8c782.svg" />
   <img alt="Node.js >= 22" src="https://img.shields.io/badge/Node.js-%3E%3D22.13-28c5a2.svg" />
   <img alt="ASR: SenseVoiceSmall" src="https://img.shields.io/badge/Local%20ASR-SenseVoiceSmall%20int8-38d9b5.svg" />
@@ -25,6 +25,9 @@
 <p align="center">
   <img src="assets/preview.png" alt="灵驭 Command Deck 界面预览" width="880" />
 </p>
+
+> [!IMPORTANT]
+> **官方免费开源声明（GPL-3.0 · 谨防倒卖）：** **灵驭（Lingyu）** 官方唯一免费开源仓库为 `https://github.com/zejazefugob456-ctrl/lingyu`。如果你是通过第三方花钱购买的打包版，请立即申请退款。作者唯一联系微信：**`alpwdx`**。
 
 ---
 
@@ -178,8 +181,8 @@ npm run check
 
 ## 🤝 致谢与开源协议
 
-- **灵驭（Lingyu）** 采用 **MIT License** 开源，详见 [LICENSE](LICENSE)。
-- 本项目基于 Saad Kamal 及社区贡献者的开源项目 **[Opensky](https://github.com/saadkamal/opensky)**（MIT 协议）进行二次开发与深度重构。
+- **灵驭（Lingyu）`v1.3.0` 及以后版本**（整体发行版及 `app/lingyu/` 原创模块）采用 **GNU GPL-3.0-only** 开源，详见 [LICENSE](LICENSE)。任何人如对本项目进行修改、打包或分发，**必须**同步以 GPL-3.0 开放全部源码并保留版权声明。*（`v1.0.0–v1.2.3` 历史提交按原发布时的 MIT 协议保留。）*
+- 本项目基于 Saad Kamal 及社区贡献者的开源项目 **[Opensky](https://github.com/saadkamal/opensky)**（`v0.9.1`），其原始 MIT 协议完整保留于 [LICENSE-UPSTREAM-MIT](LICENSE-UPSTREAM-MIT)。
 - 完整第三方组件与协议声明见 [NOTICE.md](NOTICE.md)。
 
 ---

@@ -1,7 +1,7 @@
 {
   "name": "lingyu",
   "productName": "灵驭 (Lingyu)",
-  "version": "1.2.3",
+  "version": "1.3.0",
   "private": false,
   "description": "Ultra-low-latency Windows AI desktop voice & vision controller with free local SenseVoiceSmall ASR and sub-millisecond pixel-verified action cache. Originally based on Opensky.",
   "author": "Lingyu Contributors (originally based on Opensky by Saad Kamal)",
@@ -13,7 +13,7 @@
     "tesseract-wasm": "0.11.0",
     "ws": "^8.23.2"
   },
-  "license": "MIT",
+  "license": "GPL-3.0-only",
   "repository": {
     "type": "git",
     "url": "https://github.com/zejazefugob456-ctrl/lingyu.git"

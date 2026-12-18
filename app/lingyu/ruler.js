@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (c) 2026 Lingyu Contributors (https://github.com/zejazefugob456-ctrl/lingyu)
 // Lightweight (~0.5 ms) 0-1000 numeric coordinate ruler drawn onto a BGRA
 // screenshot copy before sending to the vision model for dense card/hand layouts.
 // The user's real screen is never modified.

@@ -525,6 +525,15 @@ const pages = {
       opens(tr("Set up again"), "", () =>
         sky.invoke("openSetup", "welcome").catch(fail),
       ),
+      opens(
+        "灵驭 · 官方免费开源（GPL-3.0）",
+        "github.com/zejazefugob456-ctrl/lingyu",
+        () =>
+          sky
+            .invoke("openLink", "https://github.com/zejazefugob456-ctrl/lingyu")
+            .catch(fail),
+      ),
+      tip("本软件为官方免费开源项目，若你是花钱购买的请谨防倒卖并及时退款。作者微信：alpwdx"),
     ];
   },
   commands() {
