@@ -42,6 +42,7 @@ const {
 } = require("./languages");
 const { LocalCommands, folders, programs, validate } = require("./commands");
 const { ActionCache } = require("./action-cache");
+const { applyCardRuler } = require("./ruler");
 let actionCache;
 const { windowsApps, openWindowsApp, findInstalledApp, installedAppSummary } = require("./windows-apps");
 const { builtinRules } = require("./lingyu/defaults");
@@ -1201,8 +1202,10 @@ async function takeMedia(kind, arg) {
   if (driver.gnome && kind === "record") shared();
   if (winGdi && kind !== "record") {
     const raw = driver.capture(kind === "crop" ? 0 : kind === "frame_hd" ? 1920 : 1600);
-    const img = nativeImage.createFromBitmap(raw.bitmap, { width: raw.width, height: raw.height });
     const { width, height } = raw;
+    const isHd = kind === "frame_hd";
+    const bmp = isHd ? applyCardRuler(raw.bitmap, width, height) : raw.bitmap;
+    const img = nativeImage.createFromBitmap(bmp, { width, height });
     if (kind === "crop") {
       const x = Math.max(0, Math.min(width - 1, Math.floor((width * arg.x) / 1000)));
       const y = Math.max(0, Math.min(height - 1, Math.floor((height * arg.y) / 1000)));
@@ -1210,8 +1213,8 @@ async function takeMedia(kind, arg) {
       const h = Math.max(1, Math.min(height - y, Math.floor((height * arg.h) / 1000)));
       return img.crop({ x, y, width: w, height: h }).toDataURL();
     }
-    const dataUrl = "data:image/jpeg;base64," + img.toJPEG(kind === "frame_hd" ? 82 : 76).toString("base64");
-    actionCache?.setFrame(dataUrl, raw.bitmap, width, height);
+    const dataUrl = "data:image/jpeg;base64," + img.toJPEG(isHd ? 82 : 76).toString("base64");
+    if (!isHd) actionCache?.setFrame(dataUrl, raw.bitmap, width, height);
     return dataUrl;
   }
   if (compositor && kind !== "record") {

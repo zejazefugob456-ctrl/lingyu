@@ -501,8 +501,10 @@ class Subscription {
       audio = null;
     }
     this.status("Looking…");
-    const isCombo = typeof text === "string" && /(?:顺子|连对|飞机|三带|四带|通天顺|一条龙|[3-9ajqk]{5,}|(?:[3-9]|10|[jqka])到(?:[3-9]|10|[jqka]))/i.test(text.replace(/\s+/g, ""));
-    const url = (isCombo ? await this.frame(false, true).catch(() => "") : "") || prefetchedUrl || (localShotPromise ? await localShotPromise : "") || (await this.frame());
+    const cleanCmd = typeof text === "string" ? text.replace(/\s+/g, "") : "";
+    const isCardCmd = cleanCmd && cleanCmd !== "出牌" && cleanCmd !== "不出" && /^(?:帮我|请)?(?:出|打|压|拆|选|跟|扔)?(?:[一二两三四]?[个张对把])?(?:10|[2-9ajqk]|一|二|三|四|五|六|七|八|九|十|钩|圈|尖|对子?|三带|四带|顺子|连对|飞机|通天顺|一条龙|炸弹|炸|王炸|双王|大王|小王|单张?|散牌|最小|最大)/i.test(cleanCmd);
+    const isCombo = isCardCmd && /(?:顺子|连对|飞机|三带|四带|通天顺|一条龙|[3-9ajqk]{5,}|(?:[3-9]|10|[jqka])到(?:[3-9]|10|[jqka]))/i.test(cleanCmd);
+    const url = (isCardCmd ? await this.frame(false, true).catch(() => "") : "") || prefetchedUrl || (localShotPromise ? await localShotPromise : "") || (await this.frame());
     if (this.closed || g !== this.generation) return;
     this.status("Thinking…");
     const hint = this.observe && (await this.observe(url));
@@ -512,14 +514,20 @@ class Subscription {
       ...(hint ? [{ type: "text", text: hint, text_elements: [] }] : []),
       audio
         ? { type: "audio", url: audio }
-        : { type: "text", text, text_elements: [] },
+        : {
+            type: "text",
+            text: isCardCmd
+              ? text + "（图底已叠加 0-1000 精确坐标尺：青色竖线每20一格，上下黄色数字=精确x，左右青色数字=精确y。直接读目标牌左上角数字条对应的黄色x点击，勿估算！若点乱请先点牌桌上方空白处取消全选再重选，或点「提示」。）"
+              : text,
+            text_elements: [],
+          },
     ];
     if (this._rotating) await this._rotating.catch(() => {});
     if (this.closed || g !== this.generation) return;
     const { turn } = await this.server.request("turn/start", {
       threadId: this.threadId,
       input,
-      effort: "low",
+      effort: isCombo ? "medium" : "low",
       ...(this.tier ? { serviceTierForTurn: this.tier } : {}),
     });
     if (g !== this.generation || this.closed) {
@@ -536,7 +544,7 @@ class Subscription {
       initialUrl: url,
       stepCount: 0,
       singleStep: null,
-      isCombo,
+      isCombo: isCardCmd,
     };
   }
   async receive({ id, method, params: p }) {
