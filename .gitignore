@@ -1,0 +1,41 @@
+node_modules/
+dist/
+build/
+out/
+release/
+*.asar
+*.asar.bak
+
+# Local ASR model weights & binaries (downloaded via scripts/setup-sensevoice.ps1)
+resources/sensevoice/*.onnx
+resources/sensevoice/*.txt
+resources/sensevoice/*.bin
+resources/sensevoice/*.tar.bz2
+resources/whisper/
+*.onnx
+*.gguf
+*.bin
+*.tar.bz2
+*.tgz
+*.exe
+*.dll
+
+# User runtime data & secrets
+preferences.json
+action-cache.json
+auth.json
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+.env
+.env.*
+
+# Logs & OS files
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
+__pycache__/
+*.pyc
+.vscode/
+.idea/

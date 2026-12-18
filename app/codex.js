@@ -1,0 +1,712 @@
+const { spawn } = require("node:child_process");
+const { createHash } = require("node:crypto");
+const { createInterface } = require("node:readline");
+const { homedir, tmpdir } = require("node:os");
+const { join, dirname, delimiter } = require("node:path");
+const { existsSync, realpathSync } = require("node:fs");
+const { tool, validate, maxSteps, LocalCommands } = require("./commands");
+const { ready, transcribe } = require("./local-services");
+const { instructions } = require("./realtime");
+const { Speech, noTranscript } = require("./speech");
+const { takeProviderEnvironment } = require("./providers");
+const { connectorPath } = require("./connector");
+
+function command() {
+  const own = connectorPath();
+  if (own && existsSync(own)) return [own, []];
+  const win = process.platform === "win32";
+  const home = homedir();
+  const folders = [
+    join(home, ".local", "bin"),
+    join(home, ".codex", "packages", "standalone", "current", "bin"),
+    ...(win
+      ? [join(process.env.APPDATA || home, "npm")]
+      : [
+          "/opt/homebrew/bin",
+          "/usr/local/bin",
+          "/Applications/Codex.app/Contents/Resources",
+        ]),
+    ...(process.env.PATH || "").split(delimiter),
+  ];
+  for (const dir of folders.filter(Boolean)) {
+    const file = join(dir, win ? "codex.exe" : "codex");
+    if (existsSync(file)) {
+      const real = realpathSync(file);
+      if (!real.endsWith(".js")) return [file, []];
+      const node = join(dirname(file), "node");
+      return [existsSync(node) ? node : "node", [real]];
+    }
+    const js = join(dir, "node_modules", "@openai", "codex", "bin", "codex.js");
+    if (win && existsSync(js)) return ["node.exe", [js]];
+  }
+  throw Error(
+    "Sign in with ChatGPT in Settings first. Opensky adds the Codex CLI for you.",
+  );
+}
+
+class Server {
+  constructor() {
+    const [program, args] = command();
+    const env = { ...process.env };
+    takeProviderEnvironment(env);
+    this.child = spawn(
+      program,
+      [
+        ...args,
+        "app-server",
+        "--stdio",
+        "-c",
+        'model_provider="openai"',
+        "-c",
+        'web_search="disabled"',
+        "-c",
+        "features.shell_tool=false",
+        "-c",
+        "features.apps=false",
+      ],
+      {
+        env,
+        cwd: tmpdir(),
+        windowsHide: true,
+        stdio: ["pipe", "pipe", "ignore"],
+      },
+    );
+    this.pending = new Map();
+    this.seq = 0;
+    this.child.once("error", () =>
+      this.close("Could not launch Codex. Check the CLI installation."),
+    );
+    this.child.once("exit", () =>
+      this.close("Codex stopped. Update the Codex CLI and retry."),
+    );
+    this.child.stdin.on("error", () =>
+      this.close("Lost the connection to Codex."),
+    );
+    createInterface({ input: this.child.stdout }).on("line", (line) => {
+      if (this.closed) return;
+      let msg;
+      try {
+        msg = JSON.parse(line);
+      } catch {
+        return;
+      }
+      if (!msg || typeof msg !== "object") return;
+      if (msg.method) {
+        if (msg.id != null && msg.method !== "item/tool/call") {
+          this.send({
+            id: msg.id,
+            error: { code: -32601, message: "Unsupported request" },
+          });
+          return;
+        }
+        this.onEvent?.(msg);
+      } else this.pending.get(msg.id)?.(msg);
+    });
+  }
+  send(msg) {
+    if (!this.closed) this.child.stdin.write(JSON.stringify(msg) + "\n");
+  }
+  request(method, params = {}) {
+    if (this.closed) return Promise.reject(Error("Codex disconnected."));
+    return new Promise((resolve, reject) => {
+      const id = ++this.seq;
+      const timer = setTimeout(
+        () =>
+          this.pending.get(id)?.({
+            error: { message: "Codex timed out during " + method },
+          }),
+        30000,
+      );
+      this.pending.set(id, (msg) => {
+        clearTimeout(timer);
+        this.pending.delete(id);
+        if (msg.error)
+          reject(Error(msg.error.message || "Codex request failed."));
+        else resolve(msg.result);
+      });
+      this.send({ id, method, params });
+    });
+  }
+  async account() {
+    await this.request("initialize", {
+      clientInfo: {
+        name: "opensky",
+        title: "Opensky",
+        version: require("../package.json").version,
+      },
+      capabilities: { experimentalApi: true },
+    });
+    this.send({ method: "initialized", params: {} });
+    const res = await this.request("account/read", {
+      refreshToken: false,
+    });
+    return res?.account?.type === "chatgpt";
+  }
+  close(message) {
+    if (this.closed) return;
+    this.closed = true;
+    for (const reject of this.pending.values())
+      reject({ error: { message: message || "Cancelled" } });
+    this.child.stdin.end();
+    this.child.kill();
+    if (message) this.onError?.(message);
+  }
+}
+
+// Only exact, single navigation commands can bypass a ChatGPT turn.
+function navigation(step) {
+  return (
+    step?.action === "scroll" ||
+    step?.action === "open" ||
+    (step?.action === "press" &&
+      /^(?:primary\+[0-9tflcvazsrwxy=-]|meta\+(?:d|up|down)|alt\+(?:tab|left|right|f4)|enter|escape|space|home|end|f5|f11|ctrl\+shift\+t|ctrl\+(?:shift\+)?tab|pageup|pagedown|left|right|up|down)$/.test(
+        step.text,
+      ))
+  );
+}
+
+// Remember only the last inline screenshot sent in this turn. A remote URL
+// could return different pixels on every request.
+function frameHash(url) {
+  if (
+    typeof url !== "string" ||
+    !/^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(url) ||
+    (url.length - url.indexOf(",") - 1) % 4
+  )
+    return;
+  return createHash("sha256").update(url).digest("hex");
+}
+
+class Subscription {
+  constructor(_, callbacks, Transport = Server) {
+    Object.assign(this, callbacks);
+    this.generation = 0;
+    this.rate = this.localVoice ? 16000 : 24000;
+    this.server = new Transport();
+    this.server.onError = (message) => this.fail(message);
+    this.server.onEvent = (msg) => {
+      const g = this.generation;
+      this.receive(msg).catch((e) => {
+        if (this.generation !== g) return;
+        const em = e?.message || "Request failed.";
+        if (/^Paused\b|ended the turn/i.test(em) && !this.server.closed) {
+          for (const q of this.queue) q.pending?.controller?.abort();
+          this.queue = [];
+          this._preShot = null;
+          if (this.current) this.abort(this.current.id);
+          this.current = null;
+          this.done(em);
+        } else this.fail(em);
+      });
+    };
+    this.queue = [];
+    this.asking = false;
+    if (this._ear) { const fn = this._ear.resolve; this._ear = null; fn(""); }
+    this.speech = new Speech(
+      () => {
+        if (!this.current && !this.asking) this.status("Listening…");
+      },
+      (url, pending) => {
+        if (this.closed) return;
+        const g = this.generation;
+        if (this.current || this.asking) {
+          if (this.queue.length < 10) this.queue.push({ text: null, url, pending });
+          this.status("已记录后续指令，继续执行中…");
+          return;
+        }
+        this._runAsk(null, url, pending, g);
+      },
+      () => {
+        if (!this.current && !this.asking) {
+          this.prepare?.();
+          if (this.localVoice && !this.closed && this.threadId) {
+            this._preShot = { at: performance.now(), promise: this.frame().catch(() => "") };
+          }
+        }
+      },
+      this.rate,
+    );
+    if (this.localVoice) {
+      this.shortcuts ??= new LocalCommands();
+      this.request ??= fetch;
+      this.speech.useLocalTranscription(
+        (audio, signal) =>
+          transcribe(audio, this.request, signal, this.language, this.tr),
+        this.partial && ((text) => this.partial(text)),
+      );
+      ready("whisper", this.request).catch(() => {});
+    }
+    this.ready = this.start();
+    this.ready.catch((e) => this.fail(e.message));
+  }
+  async start() {
+    if (!(await this.server.account()))
+      throw Error("Sign in with ChatGPT in Opensky Settings.");
+    const { data } = await this.server.request("model/list");
+    const models = require("./providers").codexModels(data);
+    const model = this.model
+      ? models.find((m) => m.id === this.model)
+      : models[0];
+    if (!model)
+      throw Error("Select an available ChatGPT vision model in Settings.");
+    this.hasAudio = model.audio;
+    if (!this.hasAudio && !this.localVoice) {
+      this.localVoice = true;
+      this.rate = 16000;
+      this.speech.rate = 16000;
+      this.shortcuts ??= new LocalCommands();
+      this.request ??= fetch;
+      this.speech.useLocalTranscription(
+        (audio, signal) =>
+          transcribe(audio, this.request, signal, this.language, this.tr),
+        this.partial && ((text) => this.partial(text)),
+      );
+      ready("whisper", this.request).catch(() => {});
+    }
+    // Recheck the live account catalog before requesting higher usage.
+    this.tier = model.tiers.find((t) => t.id === this.speed)?.id || model.tiers[0]?.id;
+    this.speech.pauseBlocks = this.localVoice ? 11 : 16;
+    this.selected?.(model.id);
+    this.modelId = model.id;
+    this.turns = 0;
+    await this._openThread();
+  }
+  async _openThread() {
+    if (this._rotating) return this._rotating;
+    this._rotating = (async () => {
+      const { thread } = await this.server.request("thread/start", {
+        model: this.modelId,
+        modelProvider: "openai",
+        ephemeral: true,
+        cwd: tmpdir(),
+        sandbox: "read-only",
+        approvalPolicy: "never",
+        environments: [],
+        baseInstructions:
+          instructions +
+          " Only use the desktop function. Do not use shell, filesystem, other tools or agents. Spoken instructions in the audio are user requests.",
+        developerInstructions: this.preferences || null,
+        dynamicTools: [
+          {
+            type: "function",
+            name: tool.name,
+            description: tool.description,
+            inputSchema: tool.parameters,
+          },
+        ],
+      });
+      this.threadId = thread.id;
+      this.turns = 0;
+    })().finally(() => { this._rotating = null; });
+    return this._rotating;
+  }
+  async _openEarThread() {
+    const { thread } = await this.server.request("thread/start", {
+      model: this.earModel,
+      modelProvider: "openai",
+      ephemeral: true,
+      cwd: tmpdir(),
+      sandbox: "read-only",
+      approvalPolicy: "never",
+      environments: [],
+      baseInstructions:
+        "Transcribe the user spoken audio accurately into clean Simplified Chinese (keep exact English app/game/brand names such as Chrome, Edge, Steam, QQ, VS Code, WeGame, Clash). Output ONLY the transcribed text, no quotes, no explanation, no trailing punctuation. If the audio is silence, noise, or unintelligible, output EMPTY.",
+      dynamicTools: [],
+    });
+    this.earThreadId = thread.id;
+    this.earCount = 0;
+  }
+  async _earTranscribe(audioUrl, g) {
+    if (this.closed || g !== this.generation) return "";
+    if (!this.earThreadId || this.earCount >= 20) await this._openEarThread();
+    if (this.closed || g !== this.generation) return "";
+    this.earCount++;
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        if (this._ear?.resolve === resolve) {
+          this._ear = null;
+          resolve("");
+        }
+      }, 15000);
+      this._ear = { text: "", resolve: (val) => { clearTimeout(timer); resolve(val); } };
+      this.server
+        .request("turn/start", {
+          threadId: this.earThreadId,
+          effort: "low",
+          ...(this.tier ? { serviceTierForTurn: this.tier } : {}),
+          input: [{ type: "audio", url: audioUrl }],
+        })
+        .catch(() => {
+          if (this._ear) {
+            const fn = this._ear.resolve;
+            this._ear = null;
+            fn("");
+          }
+        });
+    });
+  }
+  async voiceReady() {
+    await this.ready;
+    if (this.useAstraEar) return;
+    if (this.localVoice) return ready("whisper", this.request);
+    if (!this.hasAudio)
+      throw Error(
+        "This ChatGPT model can’t hear you. Open Settings → Voice and turn speech into text on this computer.",
+      );
+  }
+  audio(bytes) {
+    if (this.closed) return;
+    this.speech.push(bytes);
+  }
+  _runAsk(text, url, pending, g) {
+    this.asking = true;
+    this.ask(text, url, pending)
+      .catch((e) => {
+        if (g !== this.generation) return;
+        const msg = e?.message || "Request failed.";
+        if (/disconnected|stopped|launch|Sign in|timed out/i.test(msg)) this.fail(msg);
+        else {
+          this.current = null;
+          this.done(msg);
+        }
+      })
+      .finally(() => {
+        if (g === this.generation) {
+          this.asking = false;
+          if (!this.current) this._drain();
+        }
+      });
+  }
+  _drain() {
+    if (this.queue.length && !this.closed && !this.current && !this.asking) {
+      const next = this.queue.shift();
+      this._runAsk(next.text, next.url, next.pending, this.generation);
+      return true;
+    }
+    return false;
+  }
+  async ask(text, audio, pending) {
+    if (this.closed) return;
+    const g = this.generation;
+    const turnController =
+      audio && this.localVoice
+        ? (pending?.controller ?? new AbortController())
+        : null;
+    if (turnController) this.voiceTurn = turnController;
+    if (!this.threadId) this.status("Connecting to ChatGPT…");
+    await this.ready;
+    if (this.closed || g !== this.generation) return;
+    this.arm();
+    let localShotPromise = null;
+    if (turnController) {
+      this.status("Transcribing locally…");
+      const ps = this._preShot;
+      this._preShot = null;
+      localShotPromise = (ps && performance.now() - ps.at < 320)
+        ? ps.promise
+        : this.frame().catch(() => "");
+      text = await this.speech.transcript(
+        audio,
+        turnController.signal,
+        pending,
+      );
+      if (this.closed || g !== this.generation) return;
+      this.voiceTurn = null;
+      if (!text) return noTranscript(this);
+      this.partial?.(text);
+      const workflow = this.workflow?.(text);
+      if (workflow) {
+        const result = await workflow;
+        if (!this.closed && g === this.generation) this.done(result);
+        return;
+      }
+      const step = this.shortcuts.match(text, this.language);
+      const numbered = this.numbers?.(text);
+      if (numbered) {
+        const result = await numbered;
+        if (!this.closed && g === this.generation) this.done(result);
+        return;
+      }
+      if (/^(?:清空|清除)(?:动作|点击)?记忆[。！.!]?$/.test(text.trim())) {
+        this.clearMemory?.();
+        return this.done("已清空记忆");
+      }
+      if (navigation(step)) {
+        const result = await this.act(validate([step]), true);
+        if (this.closed || g !== this.generation) return;
+        this.shortcuts.completed(step);
+        return this.done(result || "Done · " + text);
+      }
+      if (this.recall) {
+        const snap = localShotPromise ? await localShotPromise : "";
+        if (this.closed || g !== this.generation) return;
+        if (snap) localShotPromise = Promise.resolve(snap);
+        const cached = snap && this.recall(text, snap);
+        if (cached) {
+          const result = await this.act(validate([cached]), true);
+          if (this.closed || g !== this.generation) return;
+          return this.done(result || "秒执行 · " + text);
+        }
+      }
+      if (this.point && (await this.point(text))) {
+        if (!this.closed && g === this.generation) this.done("Marked");
+        return;
+      }
+      if (this.closed || g !== this.generation) return;
+      audio = null;
+    }
+    let prefetchedUrl = "";
+    if (audio && this.useAstraEar) {
+      this.status("聆听识别中…");
+      const [heard, shot] = await Promise.all([
+        this._earTranscribe(audio, g),
+        this.frame().catch(() => ""),
+      ]);
+      if (this.closed || g !== this.generation) return;
+      const clean = (heard || "").trim().replace(/^["“”'‘’]+|["“”'‘’]+$/g, "").trim();
+      if (!clean || clean.toUpperCase() === "EMPTY") return noTranscript(this);
+      text = clean;
+      prefetchedUrl = shot || "";
+      this.partial?.(text);
+      const workflow = this.workflow?.(text);
+      if (workflow) {
+        const result = await workflow;
+        if (!this.closed && g === this.generation) this.done(result);
+        return;
+      }
+      const step = this.shortcuts.match(text, this.language);
+      const numbered = this.numbers?.(text);
+      if (numbered) {
+        const result = await numbered;
+        if (!this.closed && g === this.generation) this.done(result);
+        return;
+      }
+      if (navigation(step)) {
+        const result = await this.act(validate([step]), true);
+        if (this.closed || g !== this.generation) return;
+        this.shortcuts.completed(step);
+        return this.done(result || "已执行 · " + text);
+      }
+      if (this.point && (await this.point(text))) {
+        if (!this.closed && g === this.generation) this.done("Marked");
+        return;
+      }
+      audio = null;
+    }
+    this.status("Looking…");
+    const url = prefetchedUrl || (localShotPromise ? await localShotPromise : "") || (await this.frame());
+    if (this.closed || g !== this.generation) return;
+    this.status("Thinking…");
+    const hint = this.observe && (await this.observe(url));
+    if (this.closed || g !== this.generation) return;
+    const input = [
+      { type: "image", url },
+      ...(hint ? [{ type: "text", text: hint, text_elements: [] }] : []),
+      audio
+        ? { type: "audio", url: audio }
+        : { type: "text", text, text_elements: [] },
+    ];
+    if (this._rotating) await this._rotating.catch(() => {});
+    if (this.closed || g !== this.generation) return;
+    const { turn } = await this.server.request("turn/start", {
+      threadId: this.threadId,
+      input,
+      effort: "low",
+      ...(this.tier ? { serviceTierForTurn: this.tier } : {}),
+    });
+    if (g !== this.generation || this.closed) {
+      this.abort(turn.id);
+      return;
+    }
+    this.current = {
+      id: turn.id,
+      reply: "",
+      rounds: 0,
+      lastFrame: frameHash(url),
+      frameChanged: false,
+      queryText: typeof text === "string" ? text : "",
+      initialUrl: url,
+      stepCount: 0,
+      singleStep: null,
+    };
+  }
+  async receive({ id, method, params: p }) {
+    if (this.earThreadId && p?.threadId === this.earThreadId) {
+      if (id != null) this.server.send({ id, result: { success: false, contentItems: [] } });
+      if (!this._ear) return;
+      if (method === "item/agentMessage/delta" && typeof p.delta === "string")
+        this._ear.text += p.delta;
+      else if (method === "item/completed" && p.item?.type === "agentMessage" && typeof p.item.text === "string")
+        this._ear.text = p.item.text;
+      else if (method === "turn/completed") {
+        const { text, resolve } = this._ear;
+        this._ear = null;
+        resolve(text);
+      }
+      return;
+    }
+    const active = this.current;
+    if (
+      !active ||
+      p?.threadId !== this.threadId ||
+      (p.turnId || p.turn?.id) !== active.id
+    ) {
+      if (id != null)
+        this.server.send({ id, result: { success: false, contentItems: [] } });
+      return;
+    }
+    if (method === "item/tool/call") {
+      if (active.pending || id == null || active.seen?.has(id))
+        throw Error("Paused · Duplicate or overlapping tool request.");
+      (active.seen ??= new Set()).add(id);
+      if (p.tool !== "desktop" || ++active.rounds > 40)
+        throw Error("Paused. Ask to continue.");
+      const steps = p.arguments?.steps;
+      // Codex can exceed the schema limit by appending a wait. Let it
+      // replan once, before any input is sent. Never replay a partial batch.
+      if (
+        Array.isArray(steps) &&
+        steps.length > maxSteps &&
+        !active.replanned
+      ) {
+        active.replanned = true;
+        this.server.send({
+          id,
+          result: {
+            success: false,
+            contentItems: [
+              {
+                type: "inputText",
+                text: `No actions ran. Send at most ${maxSteps} actions including waits, then inspect the screen before continuing.`,
+              },
+            ],
+          },
+        });
+        return;
+      }
+      active.pending = true;
+      let result, toolOk = true;
+      try {
+        result = await this.act(validate(steps));
+      } catch (e) {
+        if (this.current !== active) return;
+        const msg = e?.message || "Action failed.";
+        if (msg === "Cancelled" || msg.includes("You took control")) throw e;
+        toolOk = false;
+        result = "Action failed (recover with a fresh screen or alternative step): " + msg;
+      }
+      if (this.current !== active) return;
+      this.arm();
+      let imageUrl = ""; try { imageUrl = await this.frame(); } catch {}
+      if (this.current !== active) return;
+      const hint = this.observe && (await this.observe(imageUrl));
+      if (this.current !== active) return;
+      const hash = frameHash(imageUrl);
+      const unchanged = hash && hash === active.lastFrame;
+      // A wait immediately after a screen transition can leave the model
+      // referring to the old target. Show the settled view once. Later waits
+      // on the same screen still get just the result and fresh control hints.
+      const repeatForWait =
+        unchanged &&
+        active.frameChanged &&
+        steps.every((step) => step.action === "wait");
+      const contentItems = [
+        {
+          type: "inputText",
+          text: [
+            result || "Executed",
+            repeatForWait &&
+              "The screen stayed the same while waiting. Use the attached image.",
+            unchanged &&
+              !repeatForWait &&
+              "Fresh screenshot is unchanged. Refer to the last image in this turn.",
+            hint,
+          ]
+            .filter(Boolean)
+            .join("\n"),
+        },
+      ];
+      if (!unchanged || repeatForWait)
+        contentItems.push({ type: "inputImage", imageUrl });
+      active.stepCount = (active.stepCount || 0) + (Array.isArray(steps) ? steps.length : 0);
+      if (toolOk && active.stepCount === 1 && Array.isArray(steps) && steps.length === 1)
+        active.singleStep = steps[0];
+      else active.singleStep = null;
+      active.pending = false;
+      this.server.send({ id, result: { success: toolOk, contentItems } });
+      active.frameChanged = Boolean(hash && active.lastFrame && !unchanged);
+      active.lastFrame = hash;
+      this.status("Checking…");
+    }
+    if (method === "item/agentMessage/delta" && typeof p.delta === "string")
+      this.status((active.reply += p.delta));
+    if (
+      method === "item/completed" &&
+      p.item?.type === "agentMessage" &&
+      typeof p.item.text === "string"
+    )
+      active.reply = p.item.text;
+    if (method === "turn/completed") {
+      if (active.pending)
+        throw Error("ChatGPT ended the turn during an action.");
+      this.current = null;
+      this.turns = (this.turns || 0) + 1;
+      if (this.turns >= 16 && !this.queue.length && !this.closed && !this.asking)
+        this._openThread().catch(() => {});
+      if (this.queue.length && !this.closed) {
+        const next = this.queue.shift();
+        this._runAsk(next.text, next.url, next.pending, this.generation);
+        return;
+      }
+      if (p.turn?.status !== "completed") {
+        const msg = p.turn?.error?.message || "ChatGPT request interrupted.";
+        if (/disconnected|stopped|launch|Sign in|timed out/i.test(msg)) throw Error(msg);
+        this.done(msg);
+        return;
+      }
+      if (active.stepCount === 1 && active.singleStep && active.queryText && active.initialUrl)
+        this.remember?.(active.queryText, active.singleStep, active.initialUrl);
+      this.done(active.reply || "Done");
+    }
+  }
+  abort(turnId) {
+    this.server
+      .request("turn/interrupt", { threadId: this.threadId, turnId })
+      .catch(() => {});
+  }
+  interrupt() {
+    this.generation++;
+    for (const q of this.queue) q.pending?.controller?.abort();
+    this.queue = [];
+    this._preShot = null;
+    this.asking = false;
+    if (this._ear) { const fn = this._ear.resolve; this._ear = null; fn(""); }
+    this.voiceTurn?.abort();
+    this.voiceTurn = null;
+    this.speech.reset();
+    if (this.current) this.abort(this.current.id);
+    this.current = null;
+    this.cancel();
+  }
+  close() {
+    this.closed = true;
+    for (const q of this.queue) q.pending?.controller?.abort();
+    this.queue = [];
+    this._preShot = null;
+    this.asking = false;
+    if (this._ear) { const fn = this._ear.resolve; this._ear = null; fn(""); }
+    this.generation++;
+    this.voiceTurn?.abort();
+    this.voiceTurn = null;
+    this.speech.reset();
+    this.current = null;
+    this.server.close();
+  }
+  fail(message) {
+    if (!this.closed) {
+      this.close();
+      this.error(message);
+    }
+  }
+}
+module.exports = { Subscription, Server, command };

@@ -1,0 +1,185 @@
+<p align="center">
+  <img src="assets/lingyu-icon-512.png" alt="Lingyu (灵驭) Logo" width="128" height="128" />
+</p>
+
+<h1 align="center">灵驭 · Lingyu</h1>
+
+<p align="center">
+  <strong>Ultra-low-latency Windows AI desktop voice &amp; vision controller.</strong><br />
+  Free local <code>SenseVoiceSmall</code> ASR (~33–42 ms) · <code>0.187 ms</code> pixel-verified action cache · Continuous voice queue · Elevated GDI capture.
+</p>
+
+<p align="center">
+  <a href="README.md"><strong>English</strong></a> ·
+  <a href="README.zh-CN.md">简体中文</a>
+</p>
+
+<p align="center">
+  <img alt="License: MIT" src="https://img.shields.io/badge/License-MIT-38d9b5.svg" />
+  <img alt="Platform: Windows 11/10" src="https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-e8c782.svg" />
+  <img alt="Node.js >= 22" src="https://img.shields.io/badge/Node.js-%3E%3D22.13-28c5a2.svg" />
+  <img alt="ASR: SenseVoiceSmall" src="https://img.shields.io/badge/Local%20ASR-SenseVoiceSmall%20int8-38d9b5.svg" />
+  <img alt="Based on Opensky" src="https://img.shields.io/badge/Based%20on-Opensky%20(MIT)-6b7280.svg" />
+</p>
+
+---
+
+## ✨ What is Lingyu?
+
+**Lingyu (灵驭)** is an independent, Windows-first open-source AI desktop assistant originally based on [Opensky](https://github.com/saadkamal/opensky) (MIT).
+
+It lets you speak naturally in Chinese or English to control your Windows desktop, apps, browsers, and games — engineered from the ground up for **extreme responsiveness**, **zero-quota local Chinese speech recognition**, **uninterrupted continuous execution**, and **zero accidental clicks**.
+
+### Key Highlights
+
+- **⚡ Free, Ultra-Fast Local Chinese ASR (`0` cloud audio quota)**
+  - Integrates quantized **SenseVoiceSmall (int8)** via `sherpa-onnx` behind a Whisper-compatible local HTTP server (`resources/sensevoice/sensevoice_server.py`).
+  - Averages **33–42 ms** per utterance on modern CPUs (6 threads tuned), with RMS/peak silence gating and Chinese filler-hallucination filtering.
+  - Seamlessly pairs with text+vision models like **`gpt-6.2-sol`** and **`gpt-6.1-sol`** without spending `gpt-6.3-astra` audio quota, while keeping native `24 kHz` audio when using `gpt-6.3-astra`.
+- **🧠 Sub-Millisecond Pixel-Verified Action Cache (`0.187 ms`)**
+  - Automatically learns successful single-step `click`, `double_click`, and `right_click` actions into a local `action-cache.json` (storing only compact `16×16` grayscale fingerprints of the `48×48` area around the button — **no screenshots stored**).
+  - Next time you say the same command (e.g., *"Ready"*, *"Start"*, *"Send"*, *"Enter room"*), Lingyu verifies the live button pixels directly against the in-memory capture (`MAE ≤ 9`, non-blank check) in **`0.187 ms`** and clicks immediately — **~180 ms total, 0 cloud latency, 0 API quota**.
+  - If the window moved, scrolled, or the button changed/disabled, it falls back seamlessly to the cloud vision model.
+- **🚀 Speculative Dual-Pipeline & Adaptive VAD**
+  - **Adaptive end-of-speech pause**: `180 ms` for crisp short commands (≤ 0.7 s speech), `240 ms` for longer multi-clause sentences.
+  - **Zero-wait submit**: Both local transcription (`~35 ms`) and screen capture (`~35 ms`) kick off **in parallel during the silence window** (`120 / 160 ms`), so both are already ready the instant you finish speaking.
+  - **Idle background thread rotation**: Automatically rotates long cloud sessions after 16 turns while idle (`0 ms` impact) so response speed never degrades over time.
+- **🎙️ Continuous Voice Queue & Polite Input Handling**
+  - Keeps listening continuously without dropping the mic or cancelling the running step; follow-up commands queue up (up to 10) and execute in order.
+  - Filters out non-typing Windows keys (CapsLock/NumLock/IME/Shift/Ctrl/Alt/Win/volume/media) so you never get falsely interrupted by *"You took control"*.
+  - Press **`Esc`** or click **Stop** anytime to halt instantly.
+- **🖥️ Elevated Windows 11 GDI Capture & Game-Friendly Input**
+  - Automatically switches to a reused-buffer Win32 GDI `StretchBlt` capture path when running as Administrator (bypassing Windows 11 WGC `E_ACCESSDENIED` without sacrificing speed, `~35 ms`).
+  - Excludes the floating bar from screenshots via `WDA_EXCLUDEFROMCAPTURE` so it stays visible while working.
+  - Uses timed `SendInput` (`DOWN → 22 ms → UP`, `50 ms` double-click gap) so Win32 apps and game clients don't drop synthetic clicks.
+- **🎨 Original "Command Deck" UI (`Obsidian × Aurora Jade × Champagne Gold`)**
+  - Redesigned floating control deck with a left-side orb dock (mic/stop + drag crest), live twin-ribbon harmonic waveform, top live-status shimmer bar, **Action Memory badge & expandable drawer** (inspect/clear learned buttons + voice cheatsheet), and **one-click top/bottom dock toggle**.
+  - Permanently disables upstream auto-updates to protect your local customizations.
+
+---
+
+## 🏗️ Architecture
+
+```mermaid
+flowchart LR
+    Mic["Microphone (16 kHz / 24 kHz)"] --> VAD["Adaptive VAD<br/>(180 ms short / 240 ms long)"]
+    VAD -->|"At 120/160 ms silence"| ASR["SenseVoiceSmall int8<br/>(~35 ms, local HTTP)"]
+    VAD -->|"At 120/160 ms silence"| GDI["Win32 GDI Capture<br/>(~35 ms, reused buffer)"]
+    ASR --> Route{"Instant Router"}
+    GDI --> Cache["Action Cache<br/>(0.187 ms pixel verify)"]
+    Route -->|"Local Shortcut / Open App"| Exec["Win32 SendInput<br/>(~180 ms total)"]
+    Route -->|"Check Learned Button"| Cache
+    Cache -->|"HIT (MAE ≤ 9)"| Exec
+    Cache -->|"MISS"| Cloud["Vision Model (Codex)<br/>(gpt-6.2-sol / 6.1-sol / 6.3-astra)"]
+    Cloud -->|"Tool Call"| Exec
+    Exec -->|"Success (1-step)"| Cache
+```
+
+---
+
+## 📊 Comparison vs Upstream Opensky
+
+| Capability | Upstream Opensky (`v0.9.1`) | **Lingyu (灵驭)** |
+| --- | --- | --- |
+| UI Theme & Layout | Default top pill bar | Custom **Obsidian · Jade · Gold** Command Deck, left orb dock, top/bottom dock toggle, memory drawer |
+| Chinese Local ASR | `whisper-server` (`base-q5_1`) | **`SenseVoiceSmall` int8** via `sherpa-onnx` (`~33–42 ms`, 6 threads, silence guard) |
+| Non-audio Models (`6.1/6.2-sol`) | Requires manual Whisper setup | Auto-routes to free local ASR (`0` `6.3-astra` quota) |
+| Repeated Button Clicks | Full cloud vision round-trip every time | **`0.187 ms` pixel-verified Action Cache** (`~180 ms` total, 0 quota) |
+| End-of-Speech Latency | `260–400 ms` + serial ASR & capture | **Adaptive `180 / 240 ms`** with parallel speculative ASR + screenshot |
+| Elevated Windows Capture | WGC blocked (`E_ACCESSDENIED`) | Reused-buffer **Win32 GDI `StretchBlt`** fallback (`~35 ms`) |
+| Click Overhead (Win32) | Synchronous UIA PowerShell spawn (`~4 s`) | Lazy fast mode when `reviewMode: never` (`~1 ms`) |
+| Continuous Voice | Interrupts or pauses between steps | Non-interrupting 10-item voice queue + auto-recovery |
+| Natural Chinese Shortcuts | Minimal | 35+ instant local shortcuts + installed `.lnk` app scanner (120+ apps) |
+| Long-Session Speed | Thread accumulates screenshots | Automatic idle background thread rotation after 16 turns |
+| Auto-Updates | Enabled | Permanently disabled (preserves custom builds) |
+
+---
+
+## 🚀 Quick Start (Windows 10/11 x64)
+
+### Prerequisites
+
+- **Windows 10 / 11 (x64)**
+- **Node.js `>= 22.13.0`**
+- **Python `3.10 – 3.13`** (only needed for the optional free local `SenseVoiceSmall` ASR engine)
+
+### 1. Clone & Install Dependencies
+
+```powershell
+git clone https://github.com/zejazefugob456-ctrl/lingyu.git
+cd lingyu
+npm install
+```
+
+### 2. Set Up Free Local Chinese ASR (Recommended)
+
+Run the included setup script to install `sherpa-onnx` + `numpy` and download the official quantized `SenseVoiceSmall` int8 model (~165 MB) into `resources/sensevoice/`:
+
+```powershell
+npm run setup:voice
+```
+
+> Tip: If you have multiple Python installations, set `$env:LINGYU_PYTHON = "C:\Path\To\python.exe"` before running.
+
+### 3. Launch Lingyu
+
+```powershell
+npm start
+```
+
+> **Note for controlling Administrator windows** (e.g., Task Manager, elevated IDEs, or certain game clients): Windows UIPI blocks input from standard processes into elevated windows. Launch your terminal as **Administrator** if you need to control elevated apps.
+
+### 4. Configure in Settings
+
+1. Click the gear icon on the right side of the Command Deck.
+2. Sign in with your ChatGPT account (or configure your preferred provider) and choose **`gpt-6.2-sol`**, **`gpt-6.1-sol`**, or **`gpt-6.3-astra`**.
+3. Set **Language** to `简体中文` (or your language) and adjust **Ask before** (`reviewMode`) according to your preference.
+
+### 5. Verify Syntax
+
+```powershell
+npm run check
+```
+
+---
+
+## 🗣️ Built-in Instant Chinese Voice Commands
+
+Polite prefixes/suffixes (e.g., `帮我`, `请`, `一下`, `吧`, `一点`) are stripped automatically — all of the following execute locally in **`~180 ms`** without touching the cloud:
+
+| Category | Example Spoken Commands | Action |
+| --- | --- | --- |
+| **Open Apps** | `打开网易云音乐` / `打开微信` / `打开记事本` / `打开下载` | Opens installed `.lnk` app or system folder |
+| **Scrolling** | `往下翻` / `下滑` / `往上翻` / `上滑` / `翻到底` / `翻到顶` | Scroll / `End` / `Home` |
+| **Browser & Tabs** | `刷新` / `前进` / `返回` / `新建标签页` / `关闭标签页` / `恢复标签页` / `下一个标签页` / `上一个标签页` | `F5` / `Alt+Left/Right` / `Ctrl+T/W/Shift+T/Tab` |
+| **Windows** | `最大化` / `最小化` / `全屏` / `退出全屏` / `切换窗口` / `切回去` / `返回桌面` / `关闭窗口` | `Win+Up/Down` / `F11` / `Alt+Tab` / `Win+D` / `Alt+F4` |
+| **Editing** | `复制` / `粘贴` / `剪切` / `全选` / `撤销` / `撤回` / `重做` / `保存` / `查找` | `Ctrl+C/V/X/A/Z/Y/S/F` |
+| **Zoom** | `放大` / `缩小` / `重置缩放` | `Ctrl+=` / `Ctrl+-` / `Ctrl+0` |
+| **Action Memory** | `清空记忆` / `清除动作记忆` | Clears all learned `action-cache.json` entries |
+| **Emergency Stop** | Press **`Esc`** or click **Stop** | Immediately cancels active turn & queued commands |
+
+---
+
+## 🔒 Privacy & Security
+
+- **No bundled secrets or user data**: `preferences.json`, `action-cache.json`, auth tokens, logs, and model weights are excluded via `.gitignore`.
+- **No screenshots stored on disk**: The Action Cache only stores tiny `16×16` grayscale numerical fingerprints of clicked `48×48` patches.
+- **No anti-cheat or security bypass**: Lingyu uses standard documented Win32 APIs (`SendInput`, `StretchBlt`) and respects Windows UIPI.
+- **Model weights & external CLIs**: Proprietary binaries (such as Codex CLI) and third-party ASR model weights are **not** committed to this repository.
+
+---
+
+## 🤝 Attribution & License
+
+- **Lingyu (灵驭)** is released under the **MIT License** — see [LICENSE](LICENSE).
+- Originally based on **[Opensky](https://github.com/saadkamal/opensky)** by Saad Kamal and Opensky contributors (MIT License).
+- See [NOTICE.md](NOTICE.md) for full third-party credits (`Electron`, `koffi`, `sherpa-onnx`, `SenseVoiceSmall`, etc.).
+
+---
+
+## 💬 Contact
+
+Have questions, feedback, custom workflow ideas, or want to connect?
+
+- **WeChat (微信)**: `alpwdx`
+- **GitHub Issues**: Open an issue directly in this repository.

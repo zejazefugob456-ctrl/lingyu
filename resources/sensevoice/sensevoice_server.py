@@ -1,0 +1,152 @@
+#!/usr/bin/env python3
+"""Whisper-server-compatible local HTTP wrapper for sherpa-onnx SenseVoiceSmall."""
+import argparse
+import io
+import json
+import os
+import re
+import sys
+import threading
+import wave
+from email.parser import BytesParser
+from email.policy import default
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import numpy as np
+import sherpa_onnx
+
+TAG_RE = re.compile(r"<\|[^|]*\|>")
+
+
+def watch_stdin():
+    try:
+        while sys.stdin.buffer.read(1):
+            pass
+    except Exception:
+        pass
+    os._exit(0)
+
+
+def parse_multipart(content_type: str, body: bytes):
+    raw = b"Content-Type: " + content_type.encode("utf-8", "ignore") + b"\r\nMIME-Version: 1.0\r\n\r\n" + body
+    msg = BytesParser(policy=default).parsebytes(raw)
+    fields = {}
+    file_bytes = None
+    for part in msg.iter_parts():
+        name = part.get_param("name", header="content-disposition")
+        payload = part.get_payload(decode=True) or b""
+        if name == "file":
+            file_bytes = payload
+        elif name:
+            fields[name] = payload.decode("utf-8", "ignore").strip()
+    return file_bytes, fields
+
+
+def decode_wav(wav_bytes: bytes):
+    with wave.open(io.BytesIO(wav_bytes), "rb") as wf:
+        sr = wf.getframerate()
+        ch = wf.getnchannels()
+        sw = wf.getsampwidth()
+        frames = wf.readframes(wf.getnframes())
+    if sw != 2:
+        raise ValueError(f"Unsupported sample width: {sw}")
+    samples = np.frombuffer(frames, dtype=np.int16).astype(np.float32) / 32768.0
+    if ch > 1:
+        samples = samples.reshape(-1, ch).mean(axis=1)
+    return sr, samples
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--host", default="127.0.0.1")
+    ap.add_argument("--port", type=int, default=8178)
+    ap.add_argument("--request-path", default="")
+    ap.add_argument("--model-dir", default=os.path.dirname(os.path.abspath(__file__)))
+    ap.add_argument("--threads", type=int, default=8)
+    ap.add_argument("--language", default="auto")
+    args = ap.parse_args()
+
+    model_path = os.path.join(args.model_dir, "model.int8.onnx")
+    if not os.path.exists(model_path):
+        model_path = os.path.join(args.model_dir, "model.onnx")
+    tokens_path = os.path.join(args.model_dir, "tokens.txt")
+
+    recognizer = sherpa_onnx.OfflineRecognizer.from_sense_voice(
+        model=model_path,
+        tokens=tokens_path,
+        num_threads=args.threads,
+        use_itn=True,
+        language=args.language,
+        provider="cpu",
+    )
+    lock = threading.Lock()
+    prefix = args.request_path.rstrip("/")
+
+    class Handler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def log_message(self, format, *a):
+            return
+
+        def _send_json(self, code: int, obj: dict):
+            data = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.wfile.write(data)
+
+        def do_GET(self):
+            path = self.path.split("?", 1)[0]
+            if path == f"{prefix}/health" or (not prefix and path == "/health"):
+                self._send_json(200, {"status": "ok"})
+            else:
+                self._send_json(404, {"error": "not found"})
+
+        def do_POST(self):
+            path = self.path.split("?", 1)[0]
+            if path != f"{prefix}/inference":
+                self._send_json(404, {"error": "not found"})
+                return
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                body = self.rfile.read(length) if length > 0 else b""
+                ctype = self.headers.get("Content-Type", "")
+                wav_bytes, _ = parse_multipart(ctype, body)
+                if not wav_bytes:
+                    self._send_json(400, {"error": "missing file"})
+                    return
+                sr, samples = decode_wav(wav_bytes)
+                if samples.size < 160:
+                    self._send_json(200, {"text": ""})
+                    return
+                rms = float(np.sqrt(np.mean(samples * samples)))
+                peak = float(np.max(np.abs(samples)))
+                if rms < 0.004 or peak < 0.015:
+                    self._send_json(200, {"text": ""})
+                    return
+                with lock:
+                    stream = recognizer.create_stream()
+                    stream.accept_waveform(sr, samples)
+                    recognizer.decode_stream(stream)
+                    text = TAG_RE.sub("", stream.result.text).strip()
+                self._send_json(200, {"text": text})
+            except Exception as e:
+                self._send_json(500, {"error": str(e)})
+
+    t = threading.Thread(target=watch_stdin, daemon=True)
+    t.start()
+
+    srv = ThreadingHTTPServer((args.host, args.port), Handler)
+    srv.daemon_threads = True
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        srv.server_close()
+
+
+if __name__ == "__main__":
+    main()

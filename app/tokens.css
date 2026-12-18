@@ -1,0 +1,66 @@
+/* Lingyu (灵驭) Design System — Obsidian × Aurora Jade × Champagne Gold */
+:root {
+  --color-text: #f6f3ec;
+  --color-text-2: #d8d1c4d9;
+  --color-text-3: #a8a092b8;
+  --color-on-light: #0a0d12;
+  --color-surface-top: #151923f4;
+  --color-surface-bottom: #080a0ffa;
+  --color-surface-solid: #0f121a;
+  --color-well: #04060ac4;
+  --color-line: #e5c17b36;
+  --color-fill: #e5c17b18;
+  --color-fill-hover: #e5c17b2e;
+  --color-primary: #e8c782;
+  --color-accent: #c8923e;
+  --color-sky: #38d9b5;
+  --color-ice: #7cf8dc;
+  --color-indigo: #13846c;
+  --color-ok: #38d9b5;
+  --color-warn: #f0b85a;
+  --color-stop: #ef6a6a;
+  --color-shadow: #000000c2;
+  --color-glow: #38d9b570;
+  --color-outline: #e8c7828c;
+  --color-off: #545a68;
+  --color-key-face: #f5dfb0;
+  --color-key-side: #9d7738;
+  --color-daylight: #faf6ee;
+  --color-on-light-2: #3d3527;
+  --size-display: 36px;
+  --size-title: 26px;
+  --size-heading: 17px;
+  --size-lead: 16px;
+  --size-body: 15px;
+  --size-label: 14px;
+  --size-caption: 13px;
+  --size-system: 12px;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 40px;
+  --radius-window: 24px;
+  --radius-sheet: 22px;
+  --radius-card: 18px;
+  --radius-tile: 14px;
+  --radius-control: 10px;
+  --radius-small: 8px;
+  --radius-pill: 999px;
+  --motion-quick: 180ms;
+  --motion-move: 320ms;
+  --motion-arrive: 520ms;
+  --motion-climb: 1100ms;
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.win {
+  --radius-window: 18px;
+  --radius-sheet: 20px;
+  --radius-card: 14px;
+  --radius-tile: 12px;
+  --radius-control: 10px;
+  --radius-small: 8px;
+  --radius-pill: 999px;
+}

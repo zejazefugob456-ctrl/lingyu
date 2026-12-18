@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; media-src 'self' blob:; style-src 'self' 'unsafe-inline'"
+    />
+    <title>灵驭</title>
+    <link rel="stylesheet" href="tokens.css" />
+    <link rel="stylesheet" href="ui.css" />
+    <link rel="stylesheet" href="bar.css" />
+  </head>
+  <body>
+    <main id="bar" class="surface lingyu-deck">
+      <div class="ly-accent" aria-hidden="true"></div>
+      <form id="command">
+        <div class="ly-orb-dock">
+          <button
+            id="go"
+            class="rnd mic"
+            title="Start listening"
+            aria-label="Start listening"
+          ></button>
+          <button
+            id="stop"
+            type="button"
+            class="rnd stop"
+            title="Stop"
+            aria-label="Stop"
+            hidden
+          ></button>
+          <img src="../assets/icon.svg" alt="" title="拖动移动灵驭" />
+        </div>
+        <span class="ly-sep" aria-hidden="true"></span>
+        <canvas id="wave" hidden></canvas>
+        <i id="rec" hidden></i>
+        <input
+          id="prompt"
+          dir="auto"
+          placeholder="灵驭待命 · 说话或输入指令…"
+          autocomplete="off"
+          spellcheck="false"
+          aria-label="灵驭指令"
+        />
+        <span id="words" dir="auto" hidden></span>
+        <i id="mark" class="st" hidden></i>
+        <button id="carry" type="button" class="btn pri sm" hidden>
+          Carry on
+        </button>
+        <div class="ly-tools">
+          <button
+            id="mem-pill"
+            type="button"
+            class="ly-pill"
+            title="动作记忆与快捷口令"
+            aria-label="Action memory"
+          >
+            <span class="ly-dot"></span>
+            <span id="mem-count">0</span>
+          </button>
+          <button
+            id="dock-btn"
+            type="button"
+            class="ly-mini"
+            title="切换顶部 / 底部停靠"
+            aria-label="Toggle dock position"
+          >⇅</button>
+          <button
+            id="gear"
+            type="button"
+            class="rnd"
+            title="Settings"
+            aria-label="Settings"
+          ></button>
+        </div>
+      </form>
+      <section id="lingyu-drawer" class="ly-drawer" hidden>
+        <div class="ly-drawer-head">
+          <span>⚡ 动作记忆（<b id="mem-total">0</b> 条指令 · <b id="mem-vars">0</b> 个坐标）</span>
+          <button id="mem-clear" type="button" class="ly-clear">清空</button>
+        </div>
+        <div id="mem-list" class="ly-mem-list"></div>
+        <div class="ly-tips">
+          <span>直达口令：</span>刷新 · 全屏 · 撤回 · 往下翻 · 恢复标签页 · 返回桌面 · 最大化 · 清空记忆
+        </div>
+      </section>
+      <section id="sheet" hidden></section>
+      <section id="settings" hidden></section>
+    </main>
+    <div id="live" class="sr" role="status"></div>
+    <script src="i18n.js"></script>
+    <script src="ai.js"></script>
+    <script src="ui.js"></script>
+    <script src="wave.js"></script>
+    <script src="bar.js"></script>
+    <script src="settings.js"></script>
+    <script src="lingyu/deck.js"></script>
+  </body>
+</html>

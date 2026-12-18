@@ -1,0 +1,54 @@
+{
+  "name": "lingyu",
+  "productName": "灵驭 (Lingyu)",
+  "version": "1.0.0",
+  "private": false,
+  "description": "Ultra-low-latency Windows AI desktop voice & vision controller with free local SenseVoiceSmall ASR and sub-millisecond pixel-verified action cache. Originally based on Opensky.",
+  "author": "Lingyu Contributors (originally based on Opensky by Saad Kamal)",
+  "main": "app/main.js",
+  "dependencies": {
+    "@tesseract.js-data/eng": "1.0.0",
+    "electron-updater": "6.8.11",
+    "koffi": "^3.5.0",
+    "tesseract-wasm": "0.11.0",
+    "ws": "^8.23.2"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/zejazefugob456-ctrl/lingyu.git"
+  },
+  "homepage": "https://github.com/zejazefugob456-ctrl/lingyu#readme",
+  "bugs": {
+    "url": "https://github.com/zejazefugob456-ctrl/lingyu/issues"
+  },
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "overrides": {
+    "@electron/asar": "$@electron/asar",
+    "tar": "8.1.8",
+    "minimatch@>=7": "11.0.13",
+    "semver@7": "7.8.6"
+  },
+  "keywords": [
+    "ai",
+    "desktop-automation",
+    "voice-control",
+    "electron",
+    "sensevoice",
+    "sherpa-onnx",
+    "chinese-asr",
+    "windows",
+    "gui-agent",
+    "lingyu"
+  ],
+  "scripts": {
+    "start": "electron .",
+    "check": "node scripts/check.js",
+    "setup:voice": "powershell -ExecutionPolicy Bypass -File scripts/setup-sensevoice.ps1"
+  },
+  "devDependencies": {
+    "electron": "^35.0.0"
+  }
+}
