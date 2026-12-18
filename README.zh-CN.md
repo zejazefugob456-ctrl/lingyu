@@ -22,6 +22,10 @@
   <img alt="Based on Opensky" src="https://img.shields.io/badge/Based%20on-Opensky%20(MIT)-6b7280.svg" />
 </p>
 
+<p align="center">
+  <img src="assets/preview.png" alt="灵驭 Command Deck 界面预览" width="880" />
+</p>
+
 ---
 
 ## ✨ 什么是灵驭（Lingyu）？

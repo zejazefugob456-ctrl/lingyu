@@ -22,6 +22,10 @@
   <img alt="Based on Opensky" src="https://img.shields.io/badge/Based%20on-Opensky%20(MIT)-6b7280.svg" />
 </p>
 
+<p align="center">
+  <img src="assets/preview.png" alt="Lingyu Command Deck Preview" width="880" />
+</p>
+
 ---
 
 ## ✨ What is Lingyu?
