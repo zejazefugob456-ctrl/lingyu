@@ -198,7 +198,7 @@ function scanInstalledApps() {
   return out;
 }
 const _zhAliases = {
-  "网易云": "网易云音乐", "云音乐": "网易云音乐", "netease": "网易云音乐", "cloudmusic": "网易云音乐",
+  "网易": "网易云音乐", "网易云": "网易云音乐", "网抑云": "网易云音乐", "网一云": "网易云音乐", "云音乐": "网易云音乐", "netease": "网易云音乐", "cloudmusic": "网易云音乐",
   "wechat": "微信", "weixin": "微信",
   "b站": "哔哩哔哩", "bilibili": "哔哩哔哩", "小破站": "哔哩哔哩",
   "douyin": "抖音", "tiktok": "抖音",

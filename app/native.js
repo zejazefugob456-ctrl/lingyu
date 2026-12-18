@@ -125,6 +125,9 @@ function windows() {
   const isIconic = lib.func("int IsIconic(void *)");
   const isVisible = lib.func("int IsWindowVisible(void *)");
   const getWinText = lib.func("int GetWindowTextW(void *, void *, int)");
+  const getClsName = lib.func("int GetClassNameW(void *, void *, int)");
+  const getWinLong = lib.func("int32_t GetWindowLongW(void *, int)");
+  const getWinRect = lib.func("int GetWindowRect(void *, void *)");
   const getTopWin = lib.func("void *GetTopWindow(void *)");
   const getNextWin = lib.func("void *GetWindow(void *, uint32_t)");
   const bringTop = lib.func("int BringWindowToTop(void *)");
@@ -142,6 +145,8 @@ function windows() {
   const gdi = ffi.load("gdi32.dll");
   const adv = ffi.load("advapi32.dll");
   const k32 = ffi.load("kernel32.dll");
+  let dwmAttr = null;
+  try { dwmAttr = ffi.load("dwmapi.dll").func("int32_t DwmGetWindowAttribute(void *, uint32_t, void *, uint32_t)"); } catch {}
   const getDC = lib.func("void *GetDC(void *)");
   const relDC = lib.func("int ReleaseDC(void *, void *)");
   const createCDC = gdi.func("void *CreateCompatibleDC(void *)");
@@ -175,6 +180,45 @@ function windows() {
     );
     if (!send(1, b, 40)) throw Error("Windows blocked input to this window.");
   }
+  const _badCls = new Set([
+    "Windows.UI.Core.CoreWindow", "Shell_TrayWnd", "Shell_SecondaryTrayWnd",
+    "Progman", "WorkerW", "XamlWindow", "Xaml_WindowedPopupClass",
+    "NotifyIconOverflowWindow", "TaskListThumbnailWnd", "MultitaskingViewFrame",
+    "ForegroundStaging", "ApplicationManager_DesktopShellWindow",
+    "EdgeUiInputTopWndClass", "NativeHWNDHost", "Windows.UI.Input.InputSite.WindowClass",
+    "ThumbnailDeviceHelperWnd", "Qt51514QWindowToolSaveBits",
+  ]);
+  const _badTitleRe = /的跳转列表|跳转列表|Jump List|^开始$|^Start$|^搜索$|^Search$|^新通知$|^Windows 输入体验$|^Windows Text Input|^Windows Shell Experience|^Program Manager$|^灵驭$|^Task Switching$|^任务切换$|^Cortana$|^NVIDIA GeForce Overlay$|^file:\/\/|^hexin_UserEnum$|^Default IME$|^MSCTFIME UI$/i;
+  const _txtBuf = Buffer.alloc(512);
+  const _clsBuf = Buffer.alloc(256);
+  const _rectBuf = Buffer.alloc(16);
+  const _cloakBuf = Buffer.alloc(4);
+  function readRealWindowTitle(hwnd) {
+    if (!isVisible(hwnd)) return "";
+    const ex = getWinLong(hwnd, -20); // GWL_EXSTYLE
+    if ((ex & 0x00000080) || (ex & 0x08000000)) return ""; // WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE
+    if (dwmAttr) {
+      _cloakBuf.writeUInt32LE(0, 0);
+      if (dwmAttr(hwnd, 14, _cloakBuf, 4) === 0 && _cloakBuf.readUInt32LE(0) !== 0) return "";
+    }
+    const cn = getClsName(hwnd, _clsBuf, 128);
+    if (cn > 0) {
+      const cls = _clsBuf.toString("utf16le", 0, cn * 2).trim();
+      if (_badCls.has(cls)) return "";
+    }
+    if (!isIconic(hwnd)) {
+      if (getWinRect(hwnd, _rectBuf)) {
+        const w = _rectBuf.readInt32LE(8) - _rectBuf.readInt32LE(0);
+        const h = _rectBuf.readInt32LE(12) - _rectBuf.readInt32LE(4);
+        if (w < 120 || h < 80) return "";
+      }
+    }
+    const n = getWinText(hwnd, _txtBuf, 256);
+    if (n <= 0) return "";
+    const title = _txtBuf.toString("utf16le", 0, n * 2).trim();
+    if (!title || _badTitleRe.test(title)) return "";
+    return title;
+  }
   return {
     active,
     focus,
@@ -184,19 +228,18 @@ function windows() {
       if (q.length < 2) return null;
       const ignore = new Set(["桌面", "下载", "文档", "图片", "视频", "房间", "桌位", "设置", "菜单", "背包", "地图", "商城", "全屏", "新标签页", "标签页", "这个", "那个", "链接", "网址", "网页", "文件", "主页", "首页"]);
       if (ignore.has(q)) return null;
-      const buf = Buffer.alloc(512);
+      const wantBrowser = /chrome|edge|firefox|浏览器/.test(q);
       let best = null; // { hwnd, title, score }
       let hwnd = getTopWin(null);
       let guard = 0;
       while (hwnd && ++guard < 2000) {
         try {
-          if (isVisible(hwnd)) {
-            const n = getWinText(hwnd, buf, 256);
-            if (n > 0) {
-              const title = buf.toString("utf16le", 0, n * 2).trim();
-              if (title && title !== "灵驭" && title !== "Program Manager") {
-                const tl = title.toLowerCase();
-                let score = 0;
+          const title = readRealWindowTitle(hwnd);
+          if (title) {
+            const isBrowserTab = / - (?:Google Chrome|Microsoft Edge)$| — Mozilla Firefox$/i.test(title);
+            if (!wantBrowser && isBrowserTab) { hwnd = getNextWin(hwnd, 2); continue; }
+            const tl = title.toLowerCase();
+            let score = 0;
                 if (tl === q) score = 4;
                 else if (tl.startsWith(q)) score = 3;
                 else if (tl.includes(q)) score = 2;
@@ -207,10 +250,8 @@ function windows() {
                   if (tl.includes(tail) || tl.includes(head)) score = 1;
                 }
                 if (score > 0) {
-                  if (!best || score > best.score || (score === best.score && title.length < best.title.length)) {
-                    best = { hwnd, title, score };
-                  }
-                }
+              if (!best || score > best.score || (score === best.score && title.length < best.title.length)) {
+                best = { hwnd, title, score };
               }
             }
           }
@@ -250,14 +291,11 @@ function windows() {
       let guard = 0;
       while (hwnd && ++guard < 2000) {
         try {
-          if (isVisible(hwnd) && isIconic(hwnd)) {
-            const n = getWinText(hwnd, buf, 256);
-            if (n > 0) {
-              const title = buf.toString("utf16le", 0, n * 2).trim();
-              if (title && title !== "灵驭" && title !== "Program Manager" && !seen.has(title)) {
-                seen.add(title);
-                out.push(title);
-              }
+          if (isIconic(hwnd)) {
+            const title = readRealWindowTitle(hwnd);
+            if (title && !seen.has(title)) {
+              seen.add(title);
+              out.push(title);
             }
           }
         } catch {}
