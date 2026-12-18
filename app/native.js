@@ -121,12 +121,15 @@ function windows() {
   const active = lib.func("void *GetForegroundWindow()");
   const focus = lib.func("int SetForegroundWindow(void *)");
   const showWin = lib.func("int ShowWindow(void *, int)");
+  const showWinAsync = lib.func("int ShowWindowAsync(void *, int)");
   const isIconic = lib.func("int IsIconic(void *)");
   const isVisible = lib.func("int IsWindowVisible(void *)");
   const getWinText = lib.func("int GetWindowTextW(void *, void *, int)");
   const getTopWin = lib.func("void *GetTopWindow(void *)");
   const getNextWin = lib.func("void *GetWindow(void *, uint32_t)");
   const bringTop = lib.func("int BringWindowToTop(void *)");
+  const getWinTid = lib.func("uint32_t GetWindowThreadProcessId(void *, void *)");
+  const attachTid = lib.func("int AttachThreadInput(uint32_t, uint32_t, int)");
   const held = lib.func("int16_t GetAsyncKeyState(int)");
   const metric = lib.func("int GetSystemMetrics(int)");
   const clip = lib.func("int ClipCursor(const void *)");
@@ -150,6 +153,7 @@ function windows() {
   const stretchBlt = gdi.func("int StretchBlt(void *, int, int, int, int, void *, int, int, int, int, uint32_t)");
   const getDIBits = gdi.func("int GetDIBits(void *, void *, uint32_t, uint32_t, _Out_ uint8_t *, const void *, uint32_t)");
   const curProc = k32.func("void *GetCurrentProcess()");
+  const curTidFn = k32.func("uint32_t GetCurrentThreadId()");
   const openTok = adv.func("int OpenProcessToken(void *, uint32_t, _Out_ void **)");
   const getTokInfo = adv.func("int GetTokenInformation(void *, int, _Out_ uint32_t *, uint32_t, _Out_ uint32_t *)");
   const closeH = k32.func("int CloseHandle(void *)");
@@ -209,9 +213,26 @@ function windows() {
       }
       if (!best) return null;
       try {
-        if (isIconic(best.hwnd)) showWin(best.hwnd, 9); // SW_RESTORE
-        bringTop(best.hwnd);
-        focus(best.hwnd);
+        const fg = active();
+        const myTid = curTidFn();
+        const fgTid = fg ? getWinTid(fg, null) : 0;
+        const tgtTid = getWinTid(best.hwnd, null);
+        const attFg = fgTid && fgTid !== myTid ? attachTid(myTid, fgTid, 1) : 0;
+        const attTgt = tgtTid && tgtTid !== myTid && tgtTid !== fgTid ? attachTid(myTid, tgtTid, 1) : 0;
+        try {
+          if (isIconic(best.hwnd)) {
+            showWin(best.hwnd, 9); // SW_RESTORE
+            if (isIconic(best.hwnd)) showWinAsync(best.hwnd, 9);
+          } else {
+            showWin(best.hwnd, 5); // SW_SHOW
+          }
+          bringTop(best.hwnd);
+          focus(best.hwnd);
+          if (isIconic(best.hwnd)) showWinAsync(best.hwnd, 9);
+        } finally {
+          if (attTgt) attachTid(myTid, tgtTid, 0);
+          if (attFg) attachTid(myTid, fgTid, 0);
+        }
       } catch {}
       return { title: best.title };
     },
