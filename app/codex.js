@@ -438,7 +438,7 @@ class Subscription {
         return this.done(result || "Done · " + text);
       }
       if (this.focusWindow) {
-        const fm = /^(?:好的[,，]?|帮我|请)?(?:打开|切回|回到|切换回?|恢复|显示)\s*([^的里面中里并给再]+?)(?:一下|吧|呀|啊)?$/.exec(text.trim());
+        const fm = /^(?:好的[,，]?|帮我|请)?(?:打开|切回|回到|切换回?|恢复|显示)\s*([^的里面中里并给再]+?)(?:一下|吧|呀|啊)?$/.exec(text.trim().replace(/[。！？.!,，]+$/g, ""));
         if (fm && fm[1] && !/然后/.test(fm[1])) {
           const hitWin = this.focusWindow(fm[1].trim());
           if (hitWin) return this.done("已切回 · " + hitWin.title);
