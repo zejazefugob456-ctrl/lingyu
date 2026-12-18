@@ -638,6 +638,8 @@ class Subscription {
               !repeatForWait &&
               "Fresh screenshot is unchanged. Refer to the last image in this turn.",
             hint,
+            active.isCombo &&
+              "（重要：先看图中已高出一截/弹起的牌！若目标牌已全部弹起且合法，请只点亮起的「出牌」按钮文字正中，严禁再次点击已弹起的牌以免退回，也切勿点偏到按钮旁的空白牌桌导致全部取消选中！）",
           ]
             .filter(Boolean)
             .join("\n"),
