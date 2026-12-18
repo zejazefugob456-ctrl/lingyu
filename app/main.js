@@ -1199,7 +1199,7 @@ const media = (kind, arg) =>
 async function takeMedia(kind, arg) {
   if (driver.gnome && kind === "record") shared();
   if (winGdi && kind !== "record") {
-    const raw = driver.capture(kind === "crop" ? 0 : 1280);
+    const raw = driver.capture(kind === "crop" ? 0 : 1600);
     const img = nativeImage.createFromBitmap(raw.bitmap, { width: raw.width, height: raw.height });
     const { width, height } = raw;
     if (kind === "crop") {
@@ -1209,7 +1209,7 @@ async function takeMedia(kind, arg) {
       const h = Math.max(1, Math.min(height - y, Math.floor((height * arg.h) / 1000)));
       return img.crop({ x, y, width: w, height: h }).toDataURL();
     }
-    const dataUrl = "data:image/jpeg;base64," + img.toJPEG(60).toString("base64");
+    const dataUrl = "data:image/jpeg;base64," + img.toJPEG(76).toString("base64");
     actionCache?.setFrame(dataUrl, raw.bitmap, width, height);
     return dataUrl;
   }
@@ -1831,7 +1831,7 @@ ipcMain.on("audio", (_, bytes) => {
     if (live?.speech?.active && (live.speech.voicedBlocks || 0) < 5) live.speech.reset();
     return;
   }
-  if (Date.now() - _lastTypedAt < 300) return;
+  if (Date.now() - _lastTypedAt < 220) return;
   // While a question is open, nothing said reaches the AI.
   if (reviewing()) answer?.audio(bytes);
   else live?.audio(bytes);

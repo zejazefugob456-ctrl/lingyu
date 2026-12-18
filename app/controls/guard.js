@@ -329,7 +329,7 @@ class Guard {
     let same = unchanged(frame);
     const fastAfter = this.reviewMode() === "never" && process.platform === "win32";
     if (same) {
-      await this.delay(fastAfter ? 40 : 60);
+      await this.delay(fastAfter ? 45 : 60);
       frame = await next();
       same = unchanged(frame);
     }

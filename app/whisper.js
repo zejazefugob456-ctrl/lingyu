@@ -91,7 +91,7 @@ class PackagedServer {
     const _pyExe = _pyCandidates.find((p) => existsSync(p));
     const _cmd = _useSv ? (_pyExe || "python") : join(this.dir, program);
     const _argv = _useSv
-      ? [_svScript, "--host", "127.0.0.1", "--port", String(port), "--request-path", path, "--model-dir", _svDir, "--threads", "6", "--language", "auto"]
+      ? [_svScript, "--host", "127.0.0.1", "--port", String(port), "--request-path", path, "--model-dir", _svDir, "--threads", "4", "--language", "auto"]
       : this.args(port, path);
     const child = this.spawn(_cmd, _argv, {
       cwd: this.folder(),

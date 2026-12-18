@@ -117,6 +117,7 @@ function windows() {
     "void mouse_event(uint32_t, uint32_t, uint32_t, uint32_t, uintptr_t)",
   );
   const send = lib.func("uint32_t SendInput(uint32_t, const void *, int)");
+  const mapVk = lib.func("uint32_t MapVirtualKeyW(uint32_t, uint32_t)");
   const active = lib.func("void *GetForegroundWindow()");
   const focus = lib.func("int SetForegroundWindow(void *)");
   const held = lib.func("int16_t GetAsyncKeyState(int)");
@@ -151,7 +152,12 @@ function windows() {
   function key(code, down, unicode = false) {
     const b = Buffer.alloc(40);
     b.writeUInt32LE(1);
-    b.writeUInt16LE(code, unicode ? 10 : 8);
+    if (unicode) {
+      b.writeUInt16LE(code, 10);
+    } else {
+      b.writeUInt16LE(code, 8);
+      b.writeUInt16LE(mapVk(code, 0) & 0xff, 10);
+    }
     b.writeUInt32LE(
       (unicode ? 4 : extended.has(code) ? 1 : 0) | (down ? 0 : 2),
       12,
@@ -258,7 +264,7 @@ function windows() {
       emitMouse(0xc001, true);
       for (let i = 0; i < count; i++) {
         emitMouse(flag);
-        await pause(22);
+        await pause(26);
         emitMouse(flag * 2);
         if (i + 1 < count) await pause(50);
       }
@@ -298,7 +304,7 @@ driver.press = async (value) => {
       driver.key(keys[k][mac ? 0 : 1], true, mask);
       held.unshift(k);
     }
-    if (!mac) await new Promise((r) => setTimeout(r, 10));
+    if (!mac) await new Promise((r) => setTimeout(r, 22));
   } finally {
     for (const k of held) {
       mask &= ~(modifiers[k] || 0);

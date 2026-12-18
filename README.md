@@ -55,7 +55,8 @@ It lets you speak naturally in Chinese or English to control your Windows deskto
 - **🖥️ Elevated Windows 11 GDI Capture & Game-Friendly Input**
   - Automatically switches to a reused-buffer Win32 GDI `StretchBlt` capture path when running as Administrator (bypassing Windows 11 WGC `E_ACCESSDENIED` without sacrificing speed, `~35 ms`).
   - Excludes the floating bar from screenshots via `WDA_EXCLUDEFROMCAPTURE` so it stays visible while working.
-  - Uses timed `SendInput` (`DOWN → 22 ms → UP`, `50 ms` double-click gap) so Win32 apps and game clients don't drop synthetic clicks.
+  - Uses hardware scan-code (`MapVirtualKeyW` `wScan` + `wVk`) keyboard events and frame-safe timed `SendInput` (`22 ms` key hold, `26 ms` click hold, `50 ms` double-click gap) so DirectX / Unity / Unreal / Win32 games don't drop inputs.
+  - Captures at `1600×900` (JPEG 76) during the silence window for crisp small UI text & overlapping playing cards, while tuning `SenseVoiceSmall` to 4 threads (`~33 ms` avg) to leave maximum CPU headroom for games. *(Use Borderless Windowed mode in 3D games; never bypasses anti-cheat.)*
 - **🎨 Original "Command Deck" UI (`Obsidian × Aurora Jade × Champagne Gold`)**
   - Redesigned floating control deck with a left-side orb dock (mic/stop + drag crest), live twin-ribbon harmonic waveform, top live-status shimmer bar, **Action Memory badge & expandable drawer** (inspect/clear learned buttons + voice cheatsheet), and **one-click top/bottom dock toggle**.
   - Permanently disables upstream auto-updates to protect your local customizations.
