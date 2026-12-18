@@ -1301,6 +1301,10 @@ async function openProgram(name) {
     if (driver.focusWindow?.(name)) return;
     const found = findInstalledApp(name);
     if (!found) throw Error("Could not find " + name + ".");
+    if (found.isShell) {
+      execFile("explorer.exe", [found.path], { windowsHide: true }, () => {});
+      return;
+    }
     const err = await shell.openPath(found.path);
     if (err) throw Error("Could not open " + found.name + ".");
     return;

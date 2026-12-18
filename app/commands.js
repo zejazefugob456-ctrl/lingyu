@@ -164,12 +164,17 @@ function local(input, language, platform = process.platform) {
     const arrow = /^按下?向([左右上下])[键鍵][。！.!]?$/.exec(input.trim());
     if (arrow) return { action: "press", text: arrows[arrow[1]] };
     const clean = input.trim().replace(/[。！？.!,，]+$/g, "");
-    const zhOpen = /^(?:帮我|請|请)?(?:打开|打開|开启|開啟|启动|啟動|运行|運行)\s*(.+)$/.exec(clean);
-    if (zhOpen && zhOpen[1] && !/[的里面中里并给再]|然后/.test(zhOpen[1])) {
-      const target = appName(zhOpen[1].replace(/(?:吧|一下|软件|应用|程序)$/, "").trim());
-      if (appNames.includes(target)) return { action: "open", text: target };
-      const found = findInstalledApp(target);
-      if (found) return { action: "open", text: found.name };
+    const zhOpen = /^(?:好的[,，]?|嗯[,，]?|帮我|请你?|给我|麻烦)?(?:打开|打開|开启|開啟|启动|啟動|运行|運行|点开|进一下|进入)\s*(.+)$/.exec(clean);
+    if (zhOpen && zhOpen[1] && !/[并给再]|然后/.test(zhOpen[1])) {
+      let rawT = zhOpen[1].replace(/一下/g, "").replace(/(?:吧|呀|啊|呢)+$/, "").trim();
+      const desktopOnly = /^(?:桌面[上里]?的?|桌面上|桌面里)/.test(rawT);
+      rawT = rawT.replace(/^(?:桌面[上里]?的?|那个|这个)+/, "").trim();
+      if (rawT && !/[的里面中里]/.test(rawT)) {
+        const target = appName(rawT.replace(/(?:文件夹|文档|文件|压缩包|图片|软件|应用|程序|图标)+$/, "").trim());
+        if (!desktopOnly && appNames.includes(target)) return { action: "open", text: target };
+        const found = findInstalledApp(target || rawT, { desktopOnly });
+        if (found) return { action: "open", text: found.name };
+      }
     }
     const zhQuick = {
       "向下滚动": { action: "scroll", dy: 500 }, "往下滚": { action: "scroll", dy: 500 }, "往下滚动": { action: "scroll", dy: 500 }, "下滑": { action: "scroll", dy: 500 }, "往下翻": { action: "scroll", dy: 500 }, "向下翻": { action: "scroll", dy: 500 }, "下拉": { action: "scroll", dy: 500 },

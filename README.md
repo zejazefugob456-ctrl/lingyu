@@ -99,7 +99,7 @@ flowchart LR
 | Elevated Windows Capture | WGC blocked (`E_ACCESSDENIED`) | Reused-buffer **Win32 GDI `StretchBlt`** fallback (`~35 ms`) |
 | Click Overhead (Win32) | Synchronous UIA PowerShell spawn (`~4 s`) | Lazy fast mode when `reviewMode: never` (`~1 ms`) |
 | Continuous Voice | Interrupts or pauses between steps | Non-interrupting 10-item voice queue + auto-recovery |
-| Natural Chinese Shortcuts | Minimal | 35+ instant local shortcuts + installed `.lnk` app scanner (120+ apps) |
+| Natural Chinese Shortcuts | Minimal | 35+ instant local shortcuts + live `fs.watch` desktop & Start Menu index (`.lnk`/`.url`/`.exe`/folders/docs + This PC & Recycle Bin) |
 | Long-Session Speed | Thread accumulates screenshots | Automatic idle background thread rotation after 16 turns |
 | Auto-Updates | Enabled | Permanently disabled (preserves custom builds) |
 

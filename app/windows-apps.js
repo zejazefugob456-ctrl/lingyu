@@ -106,9 +106,46 @@ async function openWindowsApp(
 }
 
 
-const { readdirSync, existsSync: _existsSync } = require("node:fs");
-let _scanCache = null, _scanAt = 0;
-const _skipRe = /卸载|uninstall|readme|帮助|help|manual|website|debug|report|手册|使用说明|有哪些新功能/i;
+const { readdirSync, existsSync: _existsSync, watch: _fsWatch } = require("node:fs");
+let _scanCache = null, _scanAt = 0, _watchersStarted = false, _watchTimer = null;
+const _skipRe = /卸载|uninstall|readme|帮助|help|manual|website|debug|report|手册|使用说明|有哪些新功能|^desktop\.ini$/i;
+const _desktopExts = new Set([".lnk", ".url", ".exe", ".txt", ".md", ".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".csv", ".zip", ".rar", ".7z", ".png", ".jpg", ".jpeg", ".webp", ".mp4", ".mp3"]);
+const _shellSpecials = {
+  "此电脑": { name: "此电脑", path: "shell:MyComputerFolder", isShell: true, desktop: true },
+  "我的电脑": { name: "此电脑", path: "shell:MyComputerFolder", isShell: true, desktop: true },
+  "计算机": { name: "此电脑", path: "shell:MyComputerFolder", isShell: true, desktop: true },
+  "this pc": { name: "此电脑", path: "shell:MyComputerFolder", isShell: true, desktop: true },
+  "回收站": { name: "回收站", path: "shell:RecycleBinFolder", isShell: true, desktop: true },
+  "recycle bin": { name: "回收站", path: "shell:RecycleBinFolder", isShell: true, desktop: true },
+};
+function _compactKey(s) {
+  return s.toLowerCase().replace(/[\s:：\-_·•()（）【】\[\]]+/g, "");
+}
+function _walkDesktop(dir, out) {
+  if (!dir || !_existsSync(dir)) return;
+  let entries;
+  try { entries = readdirSync(dir, { withFileTypes: true }); } catch { return; }
+  for (const e of entries) {
+    if (e.name.startsWith(".") || _skipRe.test(e.name)) continue;
+    const full = path.join(dir, e.name);
+    let base = "";
+    let isDir = false;
+    if (e.isDirectory()) {
+      base = e.name.trim();
+      isDir = true;
+    } else {
+      const ext = path.extname(e.name).toLowerCase();
+      if (!_desktopExts.has(ext)) continue; // skips .bat/.cmd/.ps1/.vbs/.reg/.msi for safety
+      base = e.name.slice(0, -ext.length).trim();
+    }
+    if (!base || _skipRe.test(base)) continue;
+    const key = base.toLowerCase();
+    // Desktop items always take priority over Start Menu items
+    if (!out.has(key) || !out.get(key).desktop) {
+      out.set(key, { name: base, path: full, desktop: true, isDir });
+    }
+  }
+}
 function _walkLnk(dir, out, depth = 0) {
   if (depth > 3 || !dir || !_existsSync(dir)) return;
   let entries;
@@ -120,7 +157,22 @@ function _walkLnk(dir, out, depth = 0) {
     const base = e.name.slice(0, -4).trim();
     if (!base || _skipRe.test(base)) continue;
     const key = base.toLowerCase();
-    if (!out.has(key)) out.set(key, { name: base, path: full });
+    if (!out.has(key)) out.set(key, { name: base, path: full, desktop: false, isDir: false });
+  }
+}
+function _startWatchers(dirs) {
+  if (_watchersStarted || process.platform !== "win32") return;
+  _watchersStarted = true;
+  for (const d of dirs) {
+    if (!d || !_existsSync(d)) continue;
+    try {
+      const w = _fsWatch(d, { persistent: false }, () => {
+        clearTimeout(_watchTimer);
+        _watchTimer = setTimeout(() => { _scanCache = null; _scanAt = 0; }, 300);
+        _watchTimer.unref?.();
+      });
+      w.on("error", () => {});
+    } catch {}
   }
 }
 function scanInstalledApps() {
@@ -129,13 +181,17 @@ function scanInstalledApps() {
   const out = new Map();
   if (process.platform === "win32") {
     const home = process.env.USERPROFILE || "";
-    const dirs = [
+    const desktopDirs = [
       path.join(home, "Desktop"),
       path.join(process.env.PUBLIC || "C:\\Users\\Public", "Desktop"),
+    ];
+    for (const d of desktopDirs) _walkDesktop(d, out);
+    _startWatchers(desktopDirs);
+    const startDirs = [
       path.join(process.env.APPDATA || "", "Microsoft\\Windows\\Start Menu\\Programs"),
       path.join(process.env.ProgramData || "C:\\ProgramData", "Microsoft\\Windows\\Start Menu\\Programs"),
     ];
-    for (const d of dirs) _walkLnk(d, out, 0);
+    for (const d of startDirs) _walkLnk(d, out, 0);
   }
   _scanCache = out;
   _scanAt = now;
@@ -149,6 +205,7 @@ const _zhAliases = {
   "网盘": "百度网盘", "百度云": "百度网盘",
   "quark": "夸克", "wps": "wps office",
   "lol": "英雄联盟", "英雄联盟": "英雄联盟",
+  "cs": "counter-strike 2", "cs2": "counter-strike 2", "csgo": "counter-strike 2", "反恐精英": "counter-strike 2",
   "瓦": "无畏契约", "瓦罗兰特": "无畏契约", "valorant": "valorant",
   "cf": "穿越火线", "完美": "完美世界竞技平台", "完美平台": "完美世界竞技平台",
   "clash": "clash verge", "梯子": "clash verge",
@@ -176,25 +233,38 @@ function installedAppSummary(limit = 75) {
   }
   return names.join("、");
 }
-function findInstalledApp(query) {
+function findInstalledApp(query, { desktopOnly = false } = {}) {
   if (process.platform !== "win32" || typeof query !== "string") return null;
-  let q = query.trim().toLowerCase().replace(/\s+/g, " ").replace(/(?:软件|应用|程序|app|\.exe|\.lnk)$/i, "").trim();
+  let q = query
+    .trim()
+    .toLowerCase()
+    .replace(/^(?:桌面[上里]?的?|那个|这个)+/g, "")
+    .replace(/\s+/g, " ")
+    .replace(/(?:文件夹|文档|文件|压缩包|图片|软件|应用|程序|图标|app|\.exe|\.lnk|\.url)$/i, "")
+    .trim();
   if (!q) return null;
+  if (Object.hasOwn(_shellSpecials, q)) return _shellSpecials[q];
   if (Object.hasOwn(_zhAliases, q)) q = _zhAliases[q];
   const map = scanInstalledApps();
-  if (map.has(q)) return map.get(q);
-  if (q.length >= 2) {
-    let bestPrefix = null, bestSub = null;
-    for (const [k, v] of map) {
-      if (k.startsWith(q)) {
-        if (!bestPrefix || k.length < bestPrefix.k.length) bestPrefix = { k, v };
-      } else if (k.includes(q) && (q.length >= 3 || k.length <= 10)) {
-        if (!bestSub || k.length < bestSub.k.length) bestSub = { k, v };
-      }
+  const exact = map.get(q);
+  if (exact && (!desktopOnly || exact.desktop)) return exact;
+  const qc = _compactKey(q);
+  if (qc.length < 2) return null;
+  let best = null; // { rank, len, v }
+  const consider = (rank, len, v) => {
+    const deskBonus = v.desktop ? 0.5 : 0;
+    const score = rank + deskBonus;
+    if (!best || score > best.score || (score === best.score && len < best.len)) {
+      best = { score, len, v };
     }
-    if (bestPrefix) return bestPrefix.v;
-    if (bestSub) return bestSub.v;
+  };
+  for (const [k, v] of map) {
+    if (desktopOnly && !v.desktop) continue;
+    const kc = _compactKey(k);
+    if (kc === qc) consider(4, kc.length, v);
+    else if (k.startsWith(q) || kc.startsWith(qc)) consider(3, kc.length, v);
+    else if ((k.includes(q) || kc.includes(qc)) && (qc.length >= 3 || kc.length <= 10)) consider(2, kc.length, v);
   }
-  return null;
+  return best ? best.v : null;
 }
 module.exports = { windowsApps, openWindowsApp, findInstalledApp, scanInstalledApps, installedAppSummary };
