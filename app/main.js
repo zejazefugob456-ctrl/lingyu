@@ -1728,6 +1728,7 @@ function connect() {
     remember: (text, step, url) => (guard.unverified || guard.unverifiedClick) ? false : (actionCache ??= new ActionCache(path.join(app.getPath("userData"), "action-cache.json"))).remember(text, step, url),
     clearMemory: () => (actionCache ??= new ActionCache(path.join(app.getPath("userData"), "action-cache.json"))).clear(),
     focusWindow: (q) => driver.focusWindow?.(q) || null,
+    listMinimized: () => driver.listMinimizedWindows?.() || [],
     numbers: (text) => {
       const command = numberCommand(text, numbers.active, config.language);
       if (command !== undefined) return navigate(command);

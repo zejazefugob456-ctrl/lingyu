@@ -180,7 +180,7 @@ function windows() {
     focus,
     focusWindow(query) {
       if (typeof query !== "string") return null;
-      const q = query.trim().toLowerCase().replace(/(?:窗口|软件|应用|程序|一下|吧)$/g, "").trim();
+      const q = query.trim().toLowerCase().replace(/^(?:任务栏[上里]?的?|最小化了?的?|下面的?|底部的?|后台的?|刚才的?|那个|这个)+/g, "").replace(/(?:小?图标|窗口|标签|栏|软件|应用|程序|一下|吧)+$/g, "").trim();
       if (q.length < 2) return null;
       const ignore = new Set(["桌面", "下载", "文档", "图片", "视频", "房间", "桌位", "设置", "菜单", "背包", "地图", "商城", "全屏", "新标签页", "标签页", "这个", "那个", "链接", "网址", "网页", "文件", "主页", "首页"]);
       if (ignore.has(q)) return null;
@@ -197,9 +197,15 @@ function windows() {
               if (title && title !== "灵驭" && title !== "Program Manager") {
                 const tl = title.toLowerCase();
                 let score = 0;
-                if (tl === q) score = 3;
-                else if (tl.startsWith(q)) score = 2;
-                else if (tl.includes(q)) score = 1;
+                if (tl === q) score = 4;
+                else if (tl.startsWith(q)) score = 3;
+                else if (tl.includes(q)) score = 2;
+                else if (isIconic(hwnd) && q.length >= 3 && /^[\u4e00-\u9fff]+$/.test(q)) {
+                  // 1-char ASR homophone fallback for minimized windows (e.g. 逗地主 -> 欢乐斗地主)
+                  const tail = q.slice(1);
+                  const head = q.slice(0, -1);
+                  if (tl.includes(tail) || tl.includes(head)) score = 1;
+                }
                 if (score > 0) {
                   if (!best || score > best.score || (score === best.score && title.length < best.title.length)) {
                     best = { hwnd, title, score };
@@ -235,6 +241,29 @@ function windows() {
         }
       } catch {}
       return { title: best.title };
+    },
+    listMinimizedWindows() {
+      const buf = Buffer.alloc(512);
+      const out = [];
+      const seen = new Set();
+      let hwnd = getTopWin(null);
+      let guard = 0;
+      while (hwnd && ++guard < 2000) {
+        try {
+          if (isVisible(hwnd) && isIconic(hwnd)) {
+            const n = getWinText(hwnd, buf, 256);
+            if (n > 0) {
+              const title = buf.toString("utf16le", 0, n * 2).trim();
+              if (title && title !== "灵驭" && title !== "Program Manager" && !seen.has(title)) {
+                seen.add(title);
+                out.push(title);
+              }
+            }
+          }
+        } catch {}
+        hwnd = getNextWin(hwnd, 2);
+      }
+      return out;
     },
     isElevated() {
       const tok = [null];

@@ -385,6 +385,27 @@ class Subscription {
     }
     return false;
   }
+  _tryFocusWindow(text) {
+    if (!this.focusWindow || typeof text !== "string") return false;
+    const raw = text.trim().replace(/[。！？.!,，]+$/g, "");
+    if (/[并给再]|然后/.test(raw)) return false;
+    const fc = raw
+      .replace(/^(?:好的[,，]?|嗯[,，]?|帮我|请你?|给我|麻烦)+/, "")
+      .replace(/(?:一下|吧|呀|啊|呢)+$/, "").replace(/一下/g, "")
+      .replace(/(?:任务栏[上里]?的?|最小化了?的?|下面的?|底部的?|后台的?|刚才的?|那个|这个)/g, "")
+      .replace(/(?:小?图标|窗口|标签)/g, "")
+      .replace(/\s+/g, "")
+      .trim();
+    const fm =
+      /^(?:打开|点开|开启|点击|单击|点|切回|切到|切换到|切换回|切换|回到|换到|换回|跳到|转到|去|恢复|还原|显示|展开|拉出来|弹出|切出|唤起|唤醒|召回|激活)([^的里面中里]+)$/.exec(fc) ||
+      /^把([^的里面中里]+?)(?:打开|点开|点击|切出来|切回来|切回|还原|恢复|显示|展开|拉出来|弹出来|最大化)$/.exec(fc) ||
+      /^([^的里面中里]+?)(?:打开|点开|还原|恢复|切出来|切回来)$/.exec(fc);
+    if (!fm || !fm[1]) return false;
+    const hitWin = this.focusWindow(fm[1].trim());
+    if (!hitWin) return false;
+    this.done("已切回 · " + hitWin.title);
+    return true;
+  }
   async ask(text, audio, pending) {
     if (this.closed) return;
     const g = this.generation;
@@ -437,17 +458,7 @@ class Subscription {
         this.shortcuts.completed(step);
         return this.done(result || "Done · " + text);
       }
-      if (this.focusWindow) {
-        const fc = text.trim().replace(/[。！？.!,，]+$/g, "").replace(/^(?:好的[,，]?|嗯[,，]?|帮我|请你?|给我|麻烦)+/, "").replace(/(?:一下|吧|呀|啊|呢)+$/, "").trim();
-        const fm =
-          /^(?:打开|点开|开启|切回|切到|切换到|切换回|切换|回到|换到|换回|跳到|转到|去|恢复|还原|显示|展开|拉出来|弹出|切出)\s*([^的里面中里并给再]+)$/.exec(fc) ||
-          /^把([^的里面中里并给再]+?)(?:打开|点开|切出来|切回来|切回|切出来|还原|恢复|显示|展开|拉出来|弹出来|最大化)$/.exec(fc) ||
-          /^([^的里面中里并给再]+?)(?:打开|还原|恢复|切出来|切回来)$/.exec(fc);
-        if (fm && fm[1] && !/然后/.test(fm[1])) {
-          const hitWin = this.focusWindow(fm[1].trim());
-          if (hitWin) return this.done("已切回 · " + hitWin.title);
-        }
-      }
+      if (this._tryFocusWindow(text)) return;
       if (this.recall) {
         const snap = localShotPromise ? await localShotPromise : "";
         if (this.closed || g !== this.generation) return;
@@ -505,6 +516,7 @@ class Subscription {
       audio = null;
     }
     this.status("Looking…");
+    if (!turnController && this._tryFocusWindow(text)) return;
     const cleanCmd = typeof text === "string" ? text.replace(/\s+/g, "") : "";
     const isCardCmd = cleanCmd && cleanCmd !== "出牌" && cleanCmd !== "不出" && /^(?:帮我|请)?(?:出|打|压|拆|选|跟|扔)?(?:[一二两三四]?[个张对把])?(?:10|[2-9ajqk]|一|二|三|四|五|六|七|八|九|十|钩|圈|尖|对子?|三带|四带|顺子|连对|飞机|通天顺|一条龙|炸弹|炸|王炸|双王|大王|小王|单张?|散牌|最小|最大)/i.test(cleanCmd);
     const isCombo = isCardCmd && /(?:顺子|连对|飞机|三带|四带|通天顺|一条龙|[3-9ajqk]{5,}|(?:[3-9]|10|[jqka])到(?:[3-9]|10|[jqka]))/i.test(cleanCmd);
@@ -520,9 +532,16 @@ class Subscription {
         ? { type: "audio", url: audio }
         : {
             type: "text",
-            text: isCardCmd
-              ? text + "（图底已叠加 0-1000 精确坐标尺：青色竖线每20一格，上下黄色数字=精确x，左右青色数字=精确y。直接读目标牌左上角数字条对应的黄色x点击，勿估算！若点乱请先点牌桌上方空白处取消全选再重选，或点「提示」。）"
-              : text,
+            text: (() => {
+              let t = isCardCmd
+                ? text + "（图底已叠加 0-1000 精确坐标尺：青色竖线每20一格，上下黄色数字=精确x，左右青色数字=精确y。直接读目标牌左上角数字条对应的黄色x点击，勿估算！若点乱请先点牌桌上方空白处取消全选再重选，或点「提示」。）"
+                : text;
+              if (!isCardCmd && this.listMinimized) {
+                const mins = this.listMinimized();
+                if (mins.length) t += "（当前任务栏最小化窗口：" + mins.slice(0, 12).join("、") + "）";
+              }
+              return t;
+            })(),
             text_elements: [],
           },
     ];
@@ -608,7 +627,13 @@ class Subscription {
       active.pending = true;
       let result, toolOk = true;
       try {
-        result = await this.act(validate(steps));
+        if (Array.isArray(steps) && steps.length === 1 && steps[0]?.action === "open" && this.focusWindow) {
+          const fw = this.focusWindow(steps[0].text);
+          if (fw) { result = "已切回 · " + fw.title; }
+          else result = await this.act(validate(steps));
+        } else {
+          result = await this.act(validate(steps));
+        }
       } catch (e) {
         if (this.current !== active) return;
         const msg = e?.message || "Action failed.";
