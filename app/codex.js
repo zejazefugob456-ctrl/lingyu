@@ -8,6 +8,7 @@ const { tool, validate, maxSteps, LocalCommands } = require("./commands");
 const { ready, transcribe } = require("./local-services");
 const { instructions } = require("./realtime");
 const { Speech, noTranscript } = require("./speech");
+const { describeStep } = require("./sequence-cache");
 const { takeProviderEnvironment } = require("./providers");
 const { connectorPath } = require("./connector");
 
@@ -418,6 +419,7 @@ class Subscription {
     await this.ready;
     if (this.closed || g !== this.generation) return;
     this.arm();
+    let prefetchedUrl = "";
     let localShotPromise = null;
     if (turnController) {
       this.status("Transcribing locally…");
@@ -469,6 +471,46 @@ class Subscription {
           if (this.closed || g !== this.generation) return;
           return this.done(result || "秒执行 · " + text);
         }
+        const seq = snap && this.matchSequence?.(text, snap);
+        if (seq) {
+          const doneDesc = [];
+          let failedAt = -1;
+          for (let si = 0; si < seq.steps.length; si++) {
+            if (this.closed || g !== this.generation) return;
+            const st = seq.steps[si];
+            if (si > 0 && st.buf) {
+              const deadline = performance.now() + st.maxWaitMs;
+              let matched = false;
+              while (performance.now() <= deadline) {
+                if (this.closed || g !== this.generation) return;
+                const curSnap = await this.frame(true).catch(() => "");
+                if (curSnap && this.verifySeqStep?.(st, curSnap)) { matched = true; break; }
+                await new Promise((r) => setTimeout(r, 60));
+              }
+              if (!matched) { failedAt = si; break; }
+            }
+            try {
+              this.status(`连放 ${si + 1}/${seq.steps.length}…`);
+              await this.act(validate([st.act]), true);
+              doneDesc.push(describeStep(st.act));
+            } catch {
+              failedAt = si;
+              break;
+            }
+          }
+          if (this.closed || g !== this.generation) return;
+          if (failedAt === -1) {
+            this.reportSequence?.(seq.key, true);
+            return this.done(`连放完成 (${seq.steps.length}步) · ` + text);
+          }
+          this.reportSequence?.(seq.key, false);
+          // Seamless self-healing handoff to cloud from the exact failed step!
+          if (failedAt > 0) {
+            text = `${text}（续接：本地已自动完成前 ${failedAt}/${seq.steps.length} 步：${doneDesc.join(" → ")}；第 ${failedAt + 1} 步界面未匹配，请直接基于当前最新截图继续完成剩余部分，切勿重复已完成步骤！）`;
+          }
+          localShotPromise = null;
+          prefetchedUrl = "";
+        }
       }
       if (this.point && (await this.point(text))) {
         if (!this.closed && g === this.generation) this.done("Marked");
@@ -477,7 +519,6 @@ class Subscription {
       if (this.closed || g !== this.generation) return;
       audio = null;
     }
-    let prefetchedUrl = "";
     if (audio && this.useAstraEar) {
       this.status("聆听识别中…");
       const [heard, shot] = await Promise.all([
@@ -568,6 +609,10 @@ class Subscription {
       stepCount: 0,
       singleStep: null,
       isCombo: isCardCmd,
+      seqSteps: [],
+      seqDirty: isCardCmd || !text || typeof text !== "string",
+      stepFrameUrl: url,
+      lastStepAt: performance.now(),
     };
   }
   async receive({ id, method, params: p }) {
@@ -676,6 +721,22 @@ class Subscription {
       ];
       if (!unchanged || repeatForWait)
         contentItems.push({ type: "inputImage", imageUrl });
+      const nowMs = performance.now();
+      if (!toolOk || this.isUnverified?.()) active.seqDirty = true;
+      if (!active.seqDirty && Array.isArray(steps)) {
+        const nonWait = steps.filter((s) => s && s.action !== "wait");
+        if (nonWait.length === 1 && active.seqSteps.length < 8) {
+          active.seqSteps.push({
+            act: nonWait[0],
+            frameUrl: active.stepFrameUrl,
+            elapsedMs: Math.round(nowMs - (active.lastStepAt || nowMs)),
+          });
+        } else if (nonWait.length > 1) {
+          active.seqDirty = true; // only memorize clean 1-step-per-frame transitions so each has a verified pixel anchor
+        }
+      }
+      active.lastStepAt = nowMs;
+      if (imageUrl) active.stepFrameUrl = imageUrl;
       active.stepCount = (active.stepCount || 0) + (Array.isArray(steps) ? steps.length : 0);
       if (toolOk && active.stepCount === 1 && Array.isArray(steps) && steps.length === 1)
         active.singleStep = steps[0];
@@ -714,6 +775,8 @@ class Subscription {
       }
       if (active.stepCount === 1 && active.singleStep && active.queryText && active.initialUrl)
         this.remember?.(active.queryText, active.singleStep, active.initialUrl);
+      else if (!active.seqDirty && active.seqSteps?.length >= 2 && active.queryText)
+        this.rememberSequence?.(active.queryText, active.seqSteps);
       this.done(active.reply || "Done");
     }
   }

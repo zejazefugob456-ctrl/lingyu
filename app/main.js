@@ -42,8 +42,9 @@ const {
 } = require("./languages");
 const { LocalCommands, folders, programs, validate } = require("./commands");
 const { ActionCache } = require("./action-cache");
+const { SequenceCache } = require("./sequence-cache");
 const { applyCardRuler } = require("./ruler");
-let actionCache;
+let actionCache, sequenceCache;
 const { windowsApps, openWindowsApp, findInstalledApp, installedAppSummary } = require("./windows-apps");
 const { builtinRules } = require("./lingyu/defaults");
 const Live = require("./realtime");
@@ -179,7 +180,8 @@ function setupHandler(name, fn) {
 }
 const shortcuts = new LocalCommands();
 actionCache = new ActionCache(path.join(app.getPath("userData"), "action-cache.json"));
-app.on("before-quit", () => actionCache?.flush());
+sequenceCache = new SequenceCache(path.join(app.getPath("userData"), "sequence-cache.json"), actionCache);
+app.on("before-quit", () => { actionCache?.flush(); sequenceCache?.flush(); });
 // Keep overlay bounds and input transparency under XWayland. Hyprland handles
 // actual input and capture, including native Wayland clients.
 // GNOME does the same through its desktop portal.
@@ -1726,7 +1728,15 @@ function connect() {
     partial: (text) => ui("partial", text),
     recall: (text, url) => (actionCache ??= new ActionCache(path.join(app.getPath("userData"), "action-cache.json"))).match(text, url),
     remember: (text, step, url) => (guard.unverified || guard.unverifiedClick) ? false : (actionCache ??= new ActionCache(path.join(app.getPath("userData"), "action-cache.json"))).remember(text, step, url),
-    clearMemory: () => (actionCache ??= new ActionCache(path.join(app.getPath("userData"), "action-cache.json"))).clear(),
+    clearMemory: () => {
+      (actionCache ??= new ActionCache(path.join(app.getPath("userData"), "action-cache.json"))).clear();
+      (sequenceCache ??= new SequenceCache(path.join(app.getPath("userData"), "sequence-cache.json"), actionCache)).clear();
+    },
+    matchSequence: (text, url) => (sequenceCache ??= new SequenceCache(path.join(app.getPath("userData"), "sequence-cache.json"), actionCache)).match(text, url),
+    verifySeqStep: (step, url) => sequenceCache?.verifyStep(step, url) ?? false,
+    rememberSequence: (text, steps) => (guard.unverified || guard.unverifiedClick) ? false : sequenceCache?.remember(text, steps),
+    reportSequence: (key, ok) => sequenceCache?.report(key, ok),
+    isUnverified: () => !!(guard.unverified || guard.unverifiedClick),
     focusWindow: (q) => driver.focusWindow?.(q) || null,
     listMinimized: () => driver.listMinimizedWindows?.() || [],
     numbers: (text) => {
@@ -1779,11 +1789,12 @@ function connect() {
 }
 ipcMain.handle("settings", settings);
 ipcMain.handle("memoryStats", () =>
-  (actionCache ??= new ActionCache(path.join(app.getPath("userData"), "action-cache.json"))).stats(),
+  ({ ...(actionCache ??= new ActionCache(path.join(app.getPath("userData"), "action-cache.json"))).stats(), ...(sequenceCache?.stats() || { sequences: 0 }) }),
 );
 ipcMain.handle("memoryClear", () => {
   (actionCache ??= new ActionCache(path.join(app.getPath("userData"), "action-cache.json"))).clear();
-  return { commands: 0, variants: 0, items: [] };
+  sequenceCache?.clear();
+  return { commands: 0, variants: 0, items: [], sequences: 0 };
 });
 let _dockEdge = "top";
 ipcMain.handle("dock", () => {

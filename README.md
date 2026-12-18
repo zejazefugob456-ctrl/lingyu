@@ -47,6 +47,7 @@ It lets you speak naturally in Chinese or English to control your Windows deskto
   - Automatically learns successful single-step `click`, `double_click`, and `right_click` actions into a local `action-cache.json` (storing only compact `16×16` grayscale fingerprints of the `48×48` area around the button — **no screenshots stored**).
   - Next time you say the same command (e.g., *"Ready"*, *"Start"*, *"Send"*, *"Enter room"*), Lingyu verifies the live button pixels directly against the in-memory capture (`MAE ≤ 9`, non-blank check) in **`0.187 ms`** and clicks immediately — **~180 ms total, 0 cloud latency, 0 API quota**.
   - If the window moved, scrolled, or the button changed/disabled, it falls back seamlessly to the cloud vision model.
+  - **Self-healing multi-step workflow memory (`app/lingyu/sequence-cache.js`)**: Automatically learns clean 2–8 step sequences (with per-step pixel anchors, `0.2 ms` Step-0 instant gate, adaptive wait, auto-prune after 2 consecutive failures, detour rejection, high-risk action blacklist for pay/delete/send, and seamless mid-sequence cloud handoff).
 - **🚀 Speculative Dual-Pipeline & Adaptive VAD**
   - **Adaptive end-of-speech pause**: `180 ms` for crisp short commands (≤ 0.7 s speech), `240 ms` for longer multi-clause sentences.
   - **Zero-wait submit**: Both local transcription (`~35 ms`) and screen capture (`~35 ms`) kick off **in parallel during the silence window** (`120 / 160 ms`), so both are already ready the instant you finish speaking.
