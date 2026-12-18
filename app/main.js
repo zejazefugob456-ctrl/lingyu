@@ -1293,6 +1293,7 @@ async function openProgram(name) {
   if (process.platform === "win32" && windowsApps.includes(name))
     return openWindowsApp(name);
   if (process.platform === "win32" && !Object.hasOwn(programs, name)) {
+    if (driver.focusWindow?.(name)) return;
     const found = findInstalledApp(name);
     if (!found) throw Error("Could not find " + name + ".");
     const err = await shell.openPath(found.path);
@@ -1723,6 +1724,7 @@ function connect() {
     recall: (text, url) => (actionCache ??= new ActionCache(path.join(app.getPath("userData"), "action-cache.json"))).match(text, url),
     remember: (text, step, url) => (guard.unverified || guard.unverifiedClick) ? false : (actionCache ??= new ActionCache(path.join(app.getPath("userData"), "action-cache.json"))).remember(text, step, url),
     clearMemory: () => (actionCache ??= new ActionCache(path.join(app.getPath("userData"), "action-cache.json"))).clear(),
+    focusWindow: (q) => driver.focusWindow?.(q) || null,
     numbers: (text) => {
       const command = numberCommand(text, numbers.active, config.language);
       if (command !== undefined) return navigate(command);

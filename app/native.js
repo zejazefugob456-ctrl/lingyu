@@ -120,6 +120,13 @@ function windows() {
   const mapVk = lib.func("uint32_t MapVirtualKeyW(uint32_t, uint32_t)");
   const active = lib.func("void *GetForegroundWindow()");
   const focus = lib.func("int SetForegroundWindow(void *)");
+  const showWin = lib.func("int ShowWindow(void *, int)");
+  const isIconic = lib.func("int IsIconic(void *)");
+  const isVisible = lib.func("int IsWindowVisible(void *)");
+  const getWinText = lib.func("int GetWindowTextW(void *, _Out_ uint16_t *, int)");
+  const bringTop = lib.func("int BringWindowToTop(void *)");
+  const EnumWindowsProc = ffi.proto("bool __stdcall EnumWindowsProc(void *, intptr_t)");
+  const enumWins = lib.func("int EnumWindows(EnumWindowsProc *, intptr_t)");
   const held = lib.func("int16_t GetAsyncKeyState(int)");
   const metric = lib.func("int GetSystemMetrics(int)");
   const clip = lib.func("int ClipCursor(const void *)");
@@ -167,6 +174,47 @@ function windows() {
   return {
     active,
     focus,
+    focusWindow(query) {
+      if (typeof query !== "string") return null;
+      const q = query.trim().toLowerCase().replace(/(?:窗口|软件|应用|程序|一下|吧)$/g, "").trim();
+      if (q.length < 2) return null;
+      const ignore = new Set(["桌面", "下载", "文档", "图片", "视频", "房间", "桌位", "设置", "菜单", "背包", "地图", "商城", "全屏", "新标签页", "标签页", "这个", "那个", "链接", "网址", "网页", "文件", "主页", "首页"]);
+      if (ignore.has(q)) return null;
+      const buf = new Uint16Array(256);
+      let best = null; // { hwnd, title, score }
+      const cb = ffi.register((hwnd) => {
+        try {
+          if (!isVisible(hwnd)) return true;
+          const n = getWinText(hwnd, buf, 256);
+          if (n <= 0) return true;
+          const title = Buffer.from(buf.buffer, 0, n * 2).toString("utf16le").trim();
+          if (!title || title === "灵驭" || title === "Program Manager") return true;
+          const tl = title.toLowerCase();
+          let score = 0;
+          if (tl === q) score = 3;
+          else if (tl.startsWith(q)) score = 2;
+          else if (tl.includes(q)) score = 1;
+          if (score > 0) {
+            if (!best || score > best.score || (score === best.score && title.length < best.title.length)) {
+              best = { hwnd, title, score };
+            }
+          }
+        } catch {}
+        return true;
+      }, ffi.pointer(EnumWindowsProc));
+      try {
+        enumWins(cb, 0);
+      } finally {
+        ffi.unregister(cb);
+      }
+      if (!best) return null;
+      try {
+        if (isIconic(best.hwnd)) showWin(best.hwnd, 9); // SW_RESTORE
+        bringTop(best.hwnd);
+        focus(best.hwnd);
+      } catch {}
+      return { title: best.title };
+    },
     isElevated() {
       const tok = [null];
       if (!openTok(curProc(), 8, tok) || !tok[0]) return false;
