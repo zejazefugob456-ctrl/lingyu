@@ -85,6 +85,27 @@ class Wave {
     this.level = this.target = 0;
   }
 }
+function hash(n) {
+  const s = Math.sin(n * 127.1 + 311.7) * 43758.5453123;
+  return s - Math.floor(s);
+}
+function ridge(x, seed = 0) {
+  const f = (t, s) => {
+    const i = Math.floor(t);
+    const u = t - i;
+    const w = u * u * (3 - 2 * u);
+    return hash(i + s) * (1 - w) + hash(i + 1 + s) * w;
+  };
+  let sum = 0;
+  let amp = 0.55;
+  let freq = 1;
+  for (let o = 0; o < 4; o++) {
+    sum += (1 - Math.abs(f(x * freq, seed + o * 31) * 2 - 1)) * amp;
+    freq *= 2.05;
+    amp *= 0.48;
+  }
+  return Math.max(0, Math.min(1, sum));
+}
 function loudness(bytes) {
   const samples = new Int16Array(bytes.buffer ?? bytes);
   let power = 0;
@@ -92,4 +113,4 @@ function loudness(bytes) {
   const db = 10 * Math.log10(power / samples.length / 2 ** 30 + 1e-9);
   return Math.max(0, Math.min(1, (db + 52) / 36));
 }
-if (typeof module !== "undefined") module.exports = { loudness, ridge: () => 0 };
+if (typeof module !== "undefined") module.exports = { loudness, ridge, hash };
