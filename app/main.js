@@ -1204,9 +1204,9 @@ const media = (kind, arg) =>
 async function takeMedia(kind, arg) {
   if (driver.gnome && kind === "record") shared();
   if (winGdi && kind !== "record") {
-    const raw = driver.capture(kind === "crop" ? 0 : 1600);
-    const { width, height } = raw;
     const isHd = kind === "frame_hd";
+    const raw = driver.capture(kind === "crop" ? 0 : isHd ? 1600 : 1280);
+    const { width, height } = raw;
     const bmp = isHd ? applyCardRuler(raw.bitmap, width, height) : raw.bitmap;
     const img = nativeImage.createFromBitmap(bmp, { width, height });
     if (kind === "crop") {
@@ -1216,7 +1216,7 @@ async function takeMedia(kind, arg) {
       const h = Math.max(1, Math.min(height - y, Math.floor((height * arg.h) / 1000)));
       return img.crop({ x, y, width: w, height: h }).toDataURL();
     }
-    const dataUrl = "data:image/jpeg;base64," + img.toJPEG(isHd ? 78 : 76).toString("base64");
+    const dataUrl = "data:image/jpeg;base64," + img.toJPEG(isHd ? 78 : 72).toString("base64");
     actionCache?.setFrame(dataUrl, raw.bitmap, width, height);
     return dataUrl;
   }

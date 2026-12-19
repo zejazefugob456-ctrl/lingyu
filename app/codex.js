@@ -59,6 +59,8 @@ class Server {
         "-c",
         'model_provider="openai"',
         "-c",
+        'model_reasoning_effort="low"',
+        "-c",
         'web_search="disabled"',
         "-c",
         "features.shell_tool=false",
@@ -338,6 +340,7 @@ class Subscription {
       const { thread } = await this.server.request("thread/start", {
         model: this.modelId,
         modelProvider: "openai",
+        ...(this.tier ? { serviceTier: this.tier } : {}),
         ephemeral: true,
         cwd: tmpdir(),
         sandbox: "read-only",
