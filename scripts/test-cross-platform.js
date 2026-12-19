@@ -66,8 +66,8 @@ try {
   const wsMac = new WhisperServer(path.join(fakeRes, "whisper"), { platform: "darwin" });
   assert.strictEqual(wsMac.available(), true, "macOS must detect SenseVoiceSmall");
 
-  // 5. Commands validation
-  assert.deepStrictEqual(local("打开控制面板", "zh-Hans", "win32")?.action, "open");
+  // 5. Commands validation (platform-aware)
+  assert.strictEqual(local("打开计算器", "zh-Hans", process.platform)?.action, "open");
   assert.strictEqual(validate([{ action: "click", x: 500, y: 500, effect: "none" }]).length, 1);
 
   // 6. Native module load check on macOS CI
