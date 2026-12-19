@@ -13,10 +13,21 @@ const path = require("node:path");
 const REPO = "zejazefugob456-ctrl/lingyu";
 const RELEASE_PAGE = `https://github.com/${REPO}/releases/latest`;
 const MANIFEST_URLS = [
-  `https://ghfast.top/https://github.com/${REPO}/releases/latest/download/update-manifest.json`,
   `https://github.com/${REPO}/releases/latest/download/update-manifest.json`,
+  `https://ghfast.top/https://github.com/${REPO}/releases/latest/download/update-manifest.json`,
+  `https://gh-proxy.com/https://github.com/${REPO}/releases/latest/download/update-manifest.json`,
 ];
 const CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
+
+function defaultRequest() {
+  try {
+    const { net } = require("electron");
+    if (net && typeof net.fetch === "function") {
+      return (url, opts) => net.fetch(url, opts);
+    }
+  } catch {}
+  return fetch;
+}
 
 function compareSemver(a, b) {
   const pa = String(a || "").replace(/^v/i, "").split(".").map((n) => parseInt(n, 10) || 0);
@@ -63,7 +74,7 @@ function installsItself() {
   }
 }
 
-async function fetchWithFallback(urls, request = fetch, timeoutMs = 15000) {
+async function fetchWithFallback(urls, request = defaultRequest(), timeoutMs = 15000) {
   let lastErr;
   for (const url of urls) {
     try {
@@ -80,10 +91,32 @@ async function fetchWithFallback(urls, request = fetch, timeoutMs = 15000) {
   throw lastErr || Error("Update server unreachable.");
 }
 
+async function fetchFastest(urls, request = defaultRequest(), timeoutMs = 12000) {
+  // If a custom mock request is passed (e.g. unit test), preserve deterministic sequential fallback
+  if (request !== fetch && !request._isElectronNet) {
+    return fetchWithFallback(urls, request, timeoutMs);
+  }
+  const attempts = urls.map(async (url) => {
+    const res = await request(url, {
+      headers: { "User-Agent": "Lingyu-Updater" },
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (!res.ok) throw Error("HTTP " + res.status);
+    return res;
+  });
+  return Promise.any(attempts);
+}
+
 class Updates {
   constructor(opts = {}) {
     this.opts = opts;
-    this.request = opts.request || fetch;
+    if (opts.request) {
+      this.request = opts.request;
+    } else {
+      const fn = defaultRequest();
+      if (fn !== fetch) fn._isElectronNet = true;
+      this.request = fn;
+    }
     this.currentVersion = opts.version || require("../package.json").version;
     this.ready = false;
     this.offer = null;
@@ -138,7 +171,7 @@ class Updates {
   }
 
   async latest() {
-    const res = await fetchWithFallback(MANIFEST_URLS, this.request, 10000);
+    const res = await fetchFastest(MANIFEST_URLS, this.request, 12000);
     const json = await res.json();
     return findUpdate(this.currentVersion, json);
   }
@@ -194,8 +227,9 @@ class Updates {
 
   async download(update) {
     const urls = [
-      `https://ghfast.top/${update.asarUrl}`,
       update.asarUrl,
+      `https://ghfast.top/${update.asarUrl}`,
+      `https://gh-proxy.com/${update.asarUrl}`,
     ];
     const res = await fetchWithFallback(urls, this.request, 90000);
     const buf = Buffer.from(await res.arrayBuffer());
