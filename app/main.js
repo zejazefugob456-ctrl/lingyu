@@ -1599,7 +1599,7 @@ async function execute(steps, localOnly, resolveStep) {
       if (p) last = p;
       await shown;
       await check();
-      if (pointerInput && visibility.park(at)) await delay(15);
+      if (pointerInput && visibility.park(at)) await delay(45);
       if (a.includes("click") && !localOnly) await guard.recheck(before, s);
       const send = (place) => {
         if (a === "scroll") return driver.scroll(s.dy);

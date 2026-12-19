@@ -27,7 +27,7 @@ class Pointer {
       // Windows can keep it there, whatever the hand does.
       this.driver.pin?.(place);
       // Apps need a moment to notice what is under the pointer.
-      await this.delay(20);
+      await this.delay(22);
       await check();
       // A hand on the mouse may have moved it meanwhile. Moving again is safe.
       // The click itself says where it belongs.
@@ -35,7 +35,8 @@ class Pointer {
       if (now.x !== target.x || now.y !== target.y)
         await this.driver.move(place);
       await act(place);
-      await this.delay(35);
+      // Keep the real cursor on the button briefly so apps/web frameworks finish dispatching click on mouseup
+      await this.delay(55);
     } finally {
       this.driver.unpin?.();
       const now = this.cursor();
