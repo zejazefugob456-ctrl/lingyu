@@ -88,8 +88,10 @@ class PackagedServer {
       const pFile = join(_svDir, "python_path.txt");
       if (existsSync(pFile)) _pinnedPy = readFileSync(pFile, "utf8").trim();
     } catch {}
+    const _bundledPy = join(_svDir, "..", "python", "python.exe");
     const _pyCandidates = [
       process.env.LINGYU_PYTHON,
+      _bundledPy,
       _pinnedPy,
       process.env.LOCALAPPDATA && join(process.env.LOCALAPPDATA, "Programs", "Python", "Python312", "python.exe"),
       process.env.LOCALAPPDATA && join(process.env.LOCALAPPDATA, "Programs", "Python", "Python311", "python.exe"),
@@ -107,7 +109,7 @@ class PackagedServer {
       ? [_svScript, "--host", "127.0.0.1", "--port", String(port), "--request-path", path, "--model-dir", _svDir, "--threads", _threads, "--language", "auto"]
       : this.args(port, path);
     const child = this.spawn(_cmd, _argv, {
-      cwd: this.folder(),
+      cwd: _useSv ? _svDir : this.folder(),
       windowsHide: true,
       // The server exits when this pipe closes, even if Opensky crashes.
       stdio: ["pipe", "ignore", "ignore"],

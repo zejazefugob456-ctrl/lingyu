@@ -1313,6 +1313,15 @@ async function openProgram(name) {
       return;
     }
     const err = await shell.openPath(found.path);
+    if (err && /\.lnk$/i.test(found.path)) {
+      // Ask Windows to open the same verified shortcut as Explorer does.
+      try {
+        const execute = require("koffi").load("shell32.dll").func(
+          "intptr_t __stdcall ShellExecuteW(void *, const char16_t *, const char16_t *, const char16_t *, const char16_t *, int)",
+        );
+        if (execute(null, "open", found.path, null, null, 1) > 32) return;
+      } catch {}
+    }
     if (err) throw Error("Could not open " + found.name + ".");
     return;
   }

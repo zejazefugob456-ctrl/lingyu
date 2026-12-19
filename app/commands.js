@@ -169,7 +169,7 @@ function local(input, language, platform = process.platform) {
       let rawT = zhOpen[1].replace(/一下/g, "").replace(/(?:吧|呀|啊|呢)+$/, "").trim();
       const desktopOnly = /^(?:桌面[上里]?的?|桌面上|桌面里)/.test(rawT);
       rawT = rawT.replace(/^(?:桌面[上里]?的?|那个|这个)+/, "").trim();
-      if (rawT && !/[的里面中里]/.test(rawT)) {
+      if (rawT && (rawT === "控制面板" || rawT === "控制面板应用" || !/(?:的|里面|中|里)/.test(rawT))) {
         const target = appName(rawT.replace(/(?:文件夹|文档|文件|压缩包|图片|软件|应用|程序|图标)+$/, "").trim());
         if (!desktopOnly && appNames.includes(target)) return { action: "open", text: target };
         const found = findInstalledApp(target || rawT, { desktopOnly });
