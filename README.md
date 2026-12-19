@@ -56,8 +56,12 @@ Download the latest release (~120 MB, with built-in 22 MB OTA auto-updates) for 
 | **Free 35 ms Local Multilingual ASR** | **✅ SenseVoiceSmall 1-click** | ❌ | ❌ | Manual |
 | **Win + Mac 1-Click Installer + OTA** | **✅ 22 MB SHA-256 OTA** | Manual | Python CLI | CLI |
 
-### Key Highlights (v1.7.0 Moat Features)
+### Key Highlights (v1.8.0 Original Moat Features)
 
+- **🎭 Voice Personas + Natural-Language Voice Scheduled Automation + Combo Badges (`0.002 ms` overhead)**
+  - Instantly switch between 6 built-in AI personalities by voice or 1 click in Command Deck (Minimalist, Sarcastic Butler, Dongbei Buddy, Cyber Commander, Warm Assistant, Esports Caster).
+  - Original **zero-token voice scheduler**: say *"5 seconds later boss key"*, *"20 minutes later mute"*, or *"remind me to drink water in 3 minutes"* to automatically fire reminders, desktop actions, or saved skills right on time.
+  - Live **Combo Streak**, **Best Speed (ms)**, and local **Achievement Badges** right inside the floating Command Deck.
 - **🧩 Voice Skill Workshop & Zero-Token Compound Command Chaining**
   - Chain multiple actions naturally in one sentence (e.g., *"Open WeChat then open browser and mute"*) and execute locally in **<100 ms with 0 tokens**.
   - Create custom multi-step macros by voice and **1-click export/import `.lingyu-skill.json` community skill packs** directly from the Command Deck (with strict step-type allowlist validation) alongside a live **Zero-Token Telemetry HUD**.

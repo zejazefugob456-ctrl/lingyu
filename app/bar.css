@@ -421,3 +421,50 @@
   font-size: 11px;
   margin: -2px 0 6px;
 }
+.ly-combo {
+  color: #f6c96b;
+  font-size: 11px;
+  font-weight: 700;
+}
+.ly-persona-chip {
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 999px;
+  color: #cfd6e4;
+  cursor: pointer;
+  font-size: 11px;
+  padding: 2px 8px;
+  transition: all 0.15s ease;
+}
+.ly-persona-chip.active {
+  background: rgba(56, 217, 181, 0.2);
+  border-color: rgba(56, 217, 181, 0.65);
+  color: #7ef9dd;
+  font-weight: 600;
+}
+.ly-timer-bar {
+  align-items: center;
+  background: rgba(232, 199, 130, 0.1);
+  border: 1px solid rgba(232, 199, 130, 0.28);
+  border-radius: 7px;
+  color: #f6e0ae;
+  display: flex;
+  font-size: 11px;
+  justify-content: space-between;
+  margin-bottom: 7px;
+  padding: 4px 8px;
+}
+.ly-badge-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-bottom: 7px;
+}
+.ly-badge {
+  background: rgba(124, 102, 255, 0.16);
+  border: 1px solid rgba(154, 136, 255, 0.35);
+  border-radius: 999px;
+  color: #dcd4ff;
+  font-size: 10px;
+  padding: 1px 7px;
+}

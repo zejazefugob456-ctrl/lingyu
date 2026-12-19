@@ -44,6 +44,8 @@ contextBridge.exposeInMainWorld("sky", {
         "skillExport",
         "skillImport",
         "skillDelete",
+        "personaSet",
+        "timersCancel",
       ].includes(name)
     )
       return ipc.invoke(name, ...args);

@@ -17,6 +17,12 @@
   const skillMsgEl = document.getElementById("skill-msg");
   const skillExportBtn = document.getElementById("skill-export");
   const skillImportBtn = document.getElementById("skill-import");
+  const personaListEl = document.getElementById("persona-list");
+  const hudCombo = document.getElementById("hud-combo");
+  const timerBar = document.getElementById("timer-bar");
+  const timerText = document.getElementById("timer-text");
+  const timerCancelBtn = document.getElementById("timer-cancel");
+  const badgeListEl = document.getElementById("badge-list");
   if (!pill || !drawer || !window.sky?.invoke) return;
 
   function showSkillMsg(text) {
@@ -41,6 +47,50 @@
     if (hudVp) {
       hudVp.textContent = s.voiceprintOn ? "声纹护盾开" : "声纹未启";
       hudVp.classList.toggle("on", !!s.voiceprintOn);
+    }
+    if (s.playground) {
+      const pg = s.playground;
+      if (hudCombo) {
+        const best = pg.bestMs ? ` · 最快 ${pg.bestMs}ms` : "";
+        hudCombo.textContent = `连击 ×${pg.combo || 0}${best}`;
+      }
+      if (personaListEl && Array.isArray(pg.personas)) {
+        personaListEl.innerHTML = "";
+        for (const p of pg.personas) {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "ly-persona-chip" + (pg.persona?.id === p.id ? " active" : "");
+          btn.textContent = `${p.icon} ${p.name}`;
+          btn.onclick = async () => {
+            try {
+              await window.sky.invoke("personaSet", p.id);
+              await refresh();
+              showSkillMsg(`已切换灵魂人格：${p.icon} ${p.name}`);
+            } catch {}
+          };
+          personaListEl.appendChild(btn);
+        }
+      }
+      if (timerBar && timerText) {
+        const timers = pg.activeTimers || [];
+        if (timers.length) {
+          timerBar.hidden = false;
+          timerText.textContent = `⏰ ${timers[0].remainingSec}s 后${timers[0].isReminder ? "提醒" : "执行"}「${timers[0].actionText}」` + (timers.length > 1 ? ` 等${timers.length}项` : "");
+        } else {
+          timerBar.hidden = true;
+        }
+      }
+      if (badgeListEl) {
+        const badges = pg.badges || [];
+        badgeListEl.hidden = !badges.length;
+        badgeListEl.innerHTML = "";
+        for (const b of badges) {
+          const el = document.createElement("span");
+          el.className = "ly-badge";
+          el.textContent = b;
+          badgeListEl.appendChild(el);
+        }
+      }
     }
     if (skillListEl && Array.isArray(s.skills)) {
       skillListEl.innerHTML = "";
@@ -95,6 +145,14 @@
     } catch (e) {
       showSkillMsg(e?.message || "请先复制有效的 .lingyu-skill.json 再点导入");
     }
+  });
+
+  timerCancelBtn?.addEventListener("click", async () => {
+    try {
+      const res = await window.sky.invoke("timersCancel");
+      await refresh();
+      showSkillMsg(`已取消 ${res.cancelled} 个定时任务`);
+    } catch {}
   });
 
   function syncHeight() {

@@ -19,6 +19,11 @@ const {
   parseVoiceSkillCommand,
   matchSelectionMagic,
 } = require("../app/lingyu/skills");
+const {
+  PlaygroundEngine,
+  parsePersonaCommand,
+  parseScheduleCommand,
+} = require("../app/lingyu/playground");
 
 // 1. ActionCache synonyms + atomic flush
 assert.strictEqual(normalize("取消托管"), "取消托管");
@@ -207,6 +212,42 @@ try {
     () => skStore2.importPack(JSON.stringify({ skills: [{ name: "恶意", steps: [{ type: "exec", value: "rm -rf /" }] }] })),
     /安全校验/,
   );
+
+  // 11. Playground Engine: Voice Personas, Scheduled Voice Automation, Combo & Badges
+  assert.strictEqual(parsePersonaCommand("切换人格 东北老铁")?.persona?.id, "dongbei");
+  assert.strictEqual(parsePersonaCommand("切换人设 毒舌管家")?.persona?.id, "butler");
+  assert.strictEqual(parsePersonaCommand("恢复默认人格")?.persona?.id, "minimal");
+
+  const s1 = parseScheduleCommand("5秒后老板键");
+  assert.strictEqual(s1?.kind, "schedule");
+  assert.strictEqual(s1?.delayMs, 5000);
+  assert.strictEqual(s1?.isReminder, false);
+  assert.strictEqual(s1?.actionText, "老板键");
+
+  const s2 = parseScheduleCommand("三分钟后提醒我喝水");
+  assert.strictEqual(s2?.delayMs, 180000);
+  assert.strictEqual(s2?.isReminder, true);
+  assert.strictEqual(s2?.actionText, "喝水");
+
+  const s3 = parseScheduleCommand("10 seconds later mute");
+  assert.strictEqual(s3?.delayMs, 10000);
+  assert.strictEqual(s3?.actionText, "mute");
+  assert.strictEqual(parseScheduleCommand("取消所有定时")?.kind, "cancelAll");
+
+  const pg = new PlaygroundEngine(path.join(tmpDir, "playground.json"));
+  assert.strictEqual(pg.setPersona("dongbei")?.id, "dongbei");
+  for (let i = 0; i < 5; i++) pg.recordAction({ elapsedMs: 2, zeroToken: true, skillCount: 5, voiceprintOn: true });
+  const pgSum = pg.summary();
+  assert.strictEqual(pgSum.combo, 5);
+  assert.strictEqual(pgSum.bestMs, 2);
+  assert.ok(pgSum.badges.includes("🎭 百变戏精"));
+  assert.ok(pgSum.badges.includes("🔥 五连击手速王"));
+  assert.ok(pgSum.badges.includes("⚡ 零延迟闪电侠"));
+  assert.ok(pgSum.badges.includes("🛡️ 声纹特工"));
+  pg.schedule({ delayMs: 60000, label: "1分钟", isReminder: true, actionText: "测试" }, () => {});
+  assert.strictEqual(pg.listTimers().length, 1);
+  assert.strictEqual(pg.cancelAllTimers(), 1);
+  assert.strictEqual(pg.listTimers().length, 0);
 
   let reqCount = 0;
   const mockReq = async (url) => {

@@ -101,11 +101,19 @@ const {
   parseVoiceSkillCommand,
   matchSelectionMagic,
 } = require("./lingyu/skills");
+const {
+  PlaygroundEngine,
+  parsePersonaCommand,
+  parseScheduleCommand,
+} = require("./lingyu/playground");
 const voiceprint = new VoiceprintStore(
   path.join(app.getPath("userData"), "voiceprint.json"),
 );
 const skillStore = new SkillStore(
   path.join(app.getPath("userData"), "skills.json"),
+);
+const playground = new PlaygroundEngine(
+  path.join(app.getPath("userData"), "playground.json"),
 );
 const { permissions, requestMicrophone, OldAccess } = require("./permissions");
 const { compact, BarBounds } = require("./bar-bounds");
@@ -1859,6 +1867,7 @@ function connect() {
     language: languageCode(config.language),
     preferences: [
       languageInstructions(config.language),
+      playground.persona().prompt,
       builtinRules(config.language, process.platform === "win32" ? installedAppSummary(75) : ""),
       config.preferences,
     ]
@@ -1949,8 +1958,19 @@ ipcMain.handle("memoryStats", () =>
     telemetry: skillStore.telemetry(),
     skills: skillStore.list(),
     voiceprintOn: config.voiceprintEnabled === true && voiceprint.enrolled(),
+    playground: playground.summary(),
   }),
 );
+handle("personaSet", (id) => {
+  const p = playground.setPersona(id);
+  if (!p) throw Error("未找到该人格");
+  if (!voice && !busy) { live?.close(); live = null; }
+  return { ok: true, persona: p, playground: playground.summary() };
+});
+handle("timersCancel", () => {
+  const n = playground.cancelAllTimers();
+  return { ok: true, cancelled: n, playground: playground.summary() };
+});
 handle("skillList", () => ({ skills: skillStore.list(), telemetry: skillStore.telemetry() }));
 handle("skillRun", async (nameOrId) => {
   const found = skillStore.list().find((s) => s.id === nameOrId || s.name === nameOrId);
@@ -2304,10 +2324,55 @@ async function executeLingyuSkill(skill) {
   skillStore.markUsed(skill.id);
   const elapsed = Math.max(1, Date.now() - t0);
   skillStore.recordZeroTokenHit(`技能:${skill.name}`, elapsed, batch.length * 1600);
+  playground.recordAction({
+    elapsedMs: elapsed,
+    zeroToken: true,
+    skillCount: skillStore.list().length,
+    voiceprintOn: config.voiceprintEnabled === true && voiceprint.enrolled(),
+  });
   return `已完成「${skill.name}」(${elapsed}ms · 0 Token)`;
 }
 
 function tryLingyuSkillOrCompound(input) {
+  const personaCmd = parsePersonaCommand(input);
+  if (personaCmd?.kind === "set") {
+    return (async () => {
+      const p = playground.setPersona(personaCmd.persona.id);
+      skillStore.recordZeroTokenHit(`人格:${p.name}`, 1, 1000);
+      playground.recordAction({ elapsedMs: 1, zeroToken: true, skillCount: skillStore.list().length });
+      return `${p.icon} ${p.greeting}`;
+    })();
+  }
+  const schedCmd = parseScheduleCommand(input);
+  if (schedCmd) {
+    return (async () => {
+      if (schedCmd.kind === "list") {
+        const list = playground.listTimers();
+        if (!list.length) return "当前没有运行中的定时任务。";
+        return list.map((t, i) => `${i + 1}. ${t.remainingSec}秒后 ${t.isReminder ? "提醒" : "执行"}「${t.actionText}」`).join("；");
+      }
+      if (schedCmd.kind === "cancelAll") {
+        const n = playground.cancelAllTimers();
+        return n ? `已取消全部 ${n} 个定时任务。` : "当前没有可取消的定时任务。";
+      }
+      playground.schedule(schedCmd, async (fired) => {
+        try { shell.beep?.(); } catch {}
+        if (fired.isReminder) {
+          await show();
+          end("notice", {
+            title: "⏰ 灵驭定时提醒",
+            text: fired.actionText,
+            right: { label: "知道了", act: "dismiss" },
+          });
+        } else {
+          await run(fired.actionText);
+        }
+      });
+      skillStore.recordZeroTokenHit(`定时:${schedCmd.label}`, 1, 1500);
+      playground.recordAction({ elapsedMs: 1, zeroToken: true, skillCount: skillStore.list().length });
+      return `⏰ 已设好：${schedCmd.label}后${schedCmd.isReminder ? "提醒你" : "自动执行"}「${schedCmd.actionText}」`;
+    })();
+  }
   const manage = parseVoiceSkillCommand(input);
   if (manage) {
     return (async () => {
