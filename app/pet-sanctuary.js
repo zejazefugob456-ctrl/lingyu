@@ -48,12 +48,12 @@
     const c = snap.currencies;
     $("res-strip").innerHTML = `
       <span class="res-pill" style="border-color:rgba(56,217,181,0.45)">🎖️ 铲屎官 <b>Lv.${snap.trainerLv || 1}</b></span>
+      <span class="res-pill" title="使用灵驭语音/文字控电脑获得">⚡ <b>${c.spirit || 0}</b></span>
       <span class="res-pill">🐟 <b>${c.fish}</b></span>
       <span class="res-pill">💎 <b>${c.gem}</b></span>
       <span class="res-pill">🌟 <b>${c.stardust || 0}</b></span>
       <span class="res-pill">🔮 <b>${c.cores || 0}</b></span>
       <span class="res-pill">🎫 <b>${c.tickets}</b></span>
-      <span class="res-pill">💠 <b>${c.stones}</b></span>
     `;
     $("toggle-desktop").textContent = snap.desktopVisible ? "桌面小猫：开" : "桌面小猫：关";
   }
@@ -64,6 +64,8 @@
     const elInfo = snap.catalog.elements[cat.element];
     const nextEvo = snap.catalog.evolutions[(cat.evo || 0) + 1];
     const inv = snap.inventory || {};
+    const dl = snap.progress?.dailyLimits || {};
+    const lim = snap.dailyLimits || { pet: 5, bathe: 3, play: 3, train: 5 };
 
     const bar = (label, val, color) => `
       <div class="bar-row">
@@ -105,18 +107,18 @@
 
         <div style="display:flex;flex-direction:column;gap:12px">
           <div class="card">
-            <div class="card-title"><span>🍽️ 日常喂养与亲密互动</span><small style="color:#9aa6bf">被动：${cat.passive}</small></div>
+            <div class="card-title"><span>🍽️ 日常喂养与亲密互动（用灵驭控电脑可赚⚡灵气/回体/加速打工）</span><small style="color:#9aa6bf">被动：${cat.passive}</small></div>
             <div class="btn-grid">
-              <button class="act-btn" data-care="pet">🤚 撸猫呼噜<small>心情+12 亲密+</small></button>
-              <button class="act-btn" data-care="bathe">🫧 洗澡香波<small>剩余 ${inv.bubble_bath || 0}</small></button>
-              <button class="act-btn" data-care="play">🪄 激光逗猫<small>剩余 ${inv.catnip_toy || 0}</small></button>
-              <button class="act-btn" data-care="feed" data-item="fish_dried">🐟 小鱼干<small>剩余 ${inv.fish_dried || 0}</small></button>
+              <button class="act-btn" data-care="pet">🤚 撸猫 (${dl.pet || 0}/${lim.pet})<small>30秒冷却 · 防连点</small></button>
+              <button class="act-btn" data-care="bathe">🫧 洗澡 (${dl.bathe || 0}/${lim.bathe})<small>香波 ${inv.bubble_bath || 0}</small></button>
+              <button class="act-btn" data-care="play">🪄 逗猫 (${dl.play || 0}/${lim.play})<small>逗猫棒 ${inv.catnip_toy || 0}</small></button>
+              <button class="act-btn" data-care="feed" data-item="fish_dried">🐟 小鱼干<small>剩余 ${inv.fish_dried || 0} (饱食&lt;95)</small></button>
               <button class="act-btn" data-care="feed" data-item="salmon">🍣 三文鱼<small>剩余 ${inv.salmon || 0}</small></button>
               <button class="act-btn" data-care="feed" data-item="king_crab">🦀 帝王蟹罐<small>剩余 ${inv.king_crab || 0}</small></button>
               <button class="act-btn" data-care="exp" data-item="exp_small">📘 初级经验<small>剩余 ${inv.exp_small || 0}</small></button>
               <button class="act-btn" data-care="exp" data-item="exp_large">📙 大师秘籍<small>剩余 ${inv.exp_large || 0}</small></button>
             </div>
-            <div class="card-title" style="margin-top:6px"><span>🏋️ 灵猫特训道场（80🐟 + 15体力 → 永久加属性）</span></div>
+            <div class="card-title" style="margin-top:6px"><span>🏋️ 灵猫特训道场（今日 ${dl.train || 0}/${lim.train} · 120🐟 + 10⚡灵气 + 20体力）</span></div>
             <div class="btn-grid">
               <button class="act-btn" data-care="train" data-item="hp">❤️ 生命特训<small>永久HP +18</small></button>
               <button class="act-btn" data-care="train" data-item="atk">⚔️ 攻击特训<small>永久ATK +4</small></button>
@@ -271,13 +273,16 @@
           </div>` : ""}
         ${battleSub === "daily" ? `
           <div class="list-grid-3">
-            ${snap.catalog.dailyDungeons.map((d) => `
-              <div class="item-row" style="flex-direction:column;align-items:flex-start">
-                <h4>${d.icon} ${d.name}</h4>
-                <p>${d.desc}（今日已通关 ${snap.progress.dailyCleared?.[d.id] || 0} 次）</p>
-                <button class="sm-btn" style="margin-top:6px" data-start-battle="daily:${d.id}">立即挑战</button>
-              </div>
-            `).join("")}
+            ${snap.catalog.dailyDungeons.map((d) => {
+              const used = snap.progress.dailyCleared?.[d.id] || 0;
+              const cap = snap.dailyLimits?.dailyDungeon || 2;
+              return `
+                <div class="item-row" style="flex-direction:column;align-items:flex-start">
+                  <h4>${d.icon} ${d.name}</h4>
+                  <p>${d.desc}（今日 ${used}/${cap} 次）</p>
+                  <button class="sm-btn" style="margin-top:6px" data-start-battle="daily:${d.id}" ${used >= cap ? "disabled" : ""}>${used >= cap ? "今日已满" : "立即挑战"}</button>
+                </div>`;
+            }).join("")}
           </div>` : ""}
         ${battleSub === "tower" ? `
           <div class="item-row">
@@ -417,6 +422,21 @@
           </div>
         </div>
         <div class="card">
+          <div class="card-title">
+            <span>⚡ 灵驭人猫共振里程碑（累计控电脑 ${snap.progress.totalVoiceCount || 0} 次 · 打工收益永久 +${snap.voiceJobBonusPct || 0}%）</span>
+          </div>
+          <div style="display:grid;grid-template-columns:repeat(5,1fr);gap:6px">
+            ${(snap.milestones || []).map((m) => `
+              <div class="item-row" style="flex-direction:column;text-align:center;padding:8px">
+                <b style="font-size:11px;color:#5ef5d3">${m.title}</b>
+                <p>${m.count} 次 · 打工+${m.jobBonusPct}%</p>
+                <p style="color:#f6d38b">${m.rewardTickets}🎫 ${m.rewardCores}🔮</p>
+                <button class="sm-btn" style="margin-top:4px" data-milestone="${m.count}" ${m.claimed || !m.unlocked ? "disabled" : ""}>${m.claimed ? "已领" : m.unlocked ? "领取" : "未达"}</button>
+              </div>
+            `).join("")}
+          </div>
+        </div>
+        <div class="card">
           <div class="card-title"><span>🎯 每日任务（免费赚灵晶、活跃度与扭蛋券）</span></div>
           <div class="list-grid">
             ${snap.quests.map((q) => `
@@ -541,6 +561,9 @@
     });
     document.querySelectorAll("[data-stardust]").forEach((el) => {
       el.onclick = () => call("pet:buyStardust", el.dataset.stardust);
+    });
+    document.querySelectorAll("[data-milestone]").forEach((el) => {
+      el.onclick = () => call("pet:claimMilestone", Number(el.dataset.milestone));
     });
     if ($("btn-redeem")) {
       $("btn-redeem").onclick = () => {

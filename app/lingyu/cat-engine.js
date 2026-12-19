@@ -26,6 +26,8 @@ const {
   CHECKIN_REWARDS,
   ACTIVITY_CHESTS,
   STARDUST_SHOP,
+  VOICE_MILESTONES,
+  DAILY_LIMITS,
 } = require("./cat-data");
 const { writeVault, readVault, verifyGiftCode } = require("./cat-vault");
 
@@ -111,6 +113,7 @@ class CatSanctuary {
         stones: 6,
         stardust: 40,
         cores: 2,
+        spirit: 30,
       },
       pity: {
         cat: 0,
@@ -157,6 +160,10 @@ class CatSanctuary {
         dailyDate: todayKey(),
         dailyCleared: {},
         dailyVoiceCount: 0,
+        totalVoiceCount: 0,
+        milestonesClaimed: {},
+        dailyLimits: { pet: 0, bathe: 0, play: 0, train: 0 },
+        lastPetAt: 0,
         dailyActivity: 0,
         activityClaimed: {},
         checkInDay: 0,
@@ -264,8 +271,15 @@ class CatSanctuary {
       this.state.progress.dailyDate = today;
       this.state.progress.dailyCleared = {};
       this.state.progress.dailyVoiceCount = 0;
+      this.state.progress.dailyLimits = { pet: 0, bathe: 0, play: 0, train: 0 };
       this.state.progress.dailyActivity = 0;
       this.state.progress.activityClaimed = {};
+    }
+    if (!this.state.progress.dailyLimits) {
+      this.state.progress.dailyLimits = { pet: 0, bathe: 0, play: 0, train: 0 };
+    }
+    if (!this.state.progress.milestonesClaimed) {
+      this.state.progress.milestonesClaimed = {};
     }
     if (this.state.progress.questDate !== today) {
       this.state.progress.questDate = today;
@@ -422,49 +436,80 @@ class CatSanctuary {
     return this.snapshot();
   }
 
-  care(action, itemId = "") {
-    this.tick();
+  care(action, itemId = "", now = Date.now()) {
+    this.tick(now);
+    this.ensureDailyReset();
     const cat = this.state.cats[this.state.activeCatId];
     if (!cat) throw Error("未找到当前猫咪");
+    const dl = this.state.progress.dailyLimits;
     let msg = "";
 
     if (action === "pet") {
+      const cdLeft = Math.ceil(((this.state.progress.lastPetAt || 0) + DAILY_LIMITS.petCooldownMs - now) / 1000);
+      if (cdLeft > 0) {
+        return {
+          message: `${cat.nickname} 正在享受刚才的抚摸~（${cdLeft}秒后可再次获得收益）`,
+          cooldownSec: cdLeft,
+          snapshot: this.snapshot(),
+        };
+      }
+      if ((dl.pet || 0) >= DAILY_LIMITS.pet) {
+        return {
+          message: `今日抚摸收益已满（${DAILY_LIMITS.pet}/${DAILY_LIMITS.pet}），多用灵驭语音控电脑可继续获得大量经验与灵气！`,
+          capped: true,
+          snapshot: this.snapshot(),
+        };
+      }
+      dl.pet = (dl.pet || 0) + 1;
+      this.state.progress.lastPetAt = now;
       const bondGain = cat.id === "sr_calico" ? 8 : 6;
-      cat.mood = clamp(cat.mood + 12, 0, 100);
+      cat.mood = clamp(cat.mood + 10, 0, 100);
       cat.bond = Math.min(999, (cat.bond || 0) + bondGain);
       cat.fatigue = clamp(cat.fatigue - 5, 0, 100);
-      this.addExp(cat.id, 18);
+      this.addExp(cat.id, 20);
       this.bumpQuest("q_care", 1);
-      msg = `撸了撸${cat.nickname}，发出满足的呼噜声~ 心情+12 亲密+${bondGain}`;
+      this.addActivity(5);
+      msg = `撸了撸${cat.nickname}，呼噜呼噜~ 心情+10 亲密+${bondGain}（今日 ${dl.pet}/${DAILY_LIMITS.pet}）`;
     } else if (action === "bathe") {
+      if ((dl.bathe || 0) >= DAILY_LIMITS.bathe) {
+        throw Error(`今日洗澡次数已达上限（${DAILY_LIMITS.bathe}/${DAILY_LIMITS.bathe}），洗太勤毛会干哦~`);
+      }
+      dl.bathe = (dl.bathe || 0) + 1;
       if ((this.state.inventory.bubble_bath || 0) > 0) {
         this.state.inventory.bubble_bath--;
         cat.hygiene = 100;
-        cat.mood = clamp(cat.mood + 18, 0, 100);
+        cat.mood = clamp(cat.mood + 16, 0, 100);
         cat.bond += 8;
-        msg = `用樱花香波给${cat.nickname}洗得香喷喷！清洁度回满！`;
+        this.addExp(cat.id, 30);
+        this.bumpQuest("q_care", 1);
+        this.addActivity(6);
+        msg = `用樱花香波洗得香喷喷！清洁回满 经验+30（今日 ${dl.bathe}/${DAILY_LIMITS.bathe}）`;
       } else {
-        cat.hygiene = clamp(cat.hygiene + 35, 0, 100);
-        cat.mood = clamp(cat.mood + 6, 0, 100);
-        msg = `给${cat.nickname}擦了擦毛，清洁度+35！`;
+        cat.hygiene = clamp(cat.hygiene + 30, 0, 100);
+        msg = `用清水给${cat.nickname}擦了擦毛，清洁+30（使用香波可获亲密与经验）`;
       }
-      this.bumpQuest("q_care", 1);
     } else if (action === "play") {
+      if ((dl.play || 0) >= DAILY_LIMITS.play) {
+        throw Error(`今日玩耍次数已达上限（${DAILY_LIMITS.play}/${DAILY_LIMITS.play}），让小猫歇会儿吧~`);
+      }
+      dl.play = (dl.play || 0) + 1;
       if ((this.state.inventory.catnip_toy || 0) > 0) {
         this.state.inventory.catnip_toy--;
         cat.mood = 100;
-        cat.stamina = clamp(cat.stamina + 25, 0, 100);
-        cat.bond += 18;
+        cat.stamina = clamp(cat.stamina + 20, 0, 100);
+        cat.bond += 15;
         this.addExp(cat.id, 45);
-        msg = `挥舞激光逗猫棒！${cat.nickname}开心疯了，心情回满、经验+45！`;
+        this.bumpQuest("q_care", 1);
+        this.addActivity(6);
+        msg = `挥舞激光逗猫棒！心情回满 经验+45（今日 ${dl.play}/${DAILY_LIMITS.play}）`;
       } else {
-        cat.mood = clamp(cat.mood + 20, 0, 100);
-        cat.bond += 6;
-        this.addExp(cat.id, 22);
-        msg = `陪${cat.nickname}玩了一会儿，心情+20、经验+22！`;
+        cat.mood = clamp(cat.mood + 15, 0, 100);
+        msg = `陪${cat.nickname}玩了一会儿，心情+15（使用激光逗猫棒可获经验与体力）`;
       }
-      this.bumpQuest("q_care", 1);
     } else if (action === "feed") {
+      if (cat.hunger >= 95) {
+        throw Error(`${cat.nickname} 已经吃得圆滚滚啦（饱食 ${Math.round(cat.hunger)}/100），消化一会儿再喂吧！`);
+      }
       const fid = itemId || "fish_dried";
       const item = ITEM_BY_ID[fid];
       if (!item || item.kind !== "food") throw Error("无效食物");
@@ -483,6 +528,7 @@ class CatSanctuary {
       cat.bond += Math.round((item.bond || 5) * (cat.id === "sr_calico" ? 1.25 : 1));
       this.addExp(cat.id, 30);
       this.bumpQuest("q_care", 1);
+      this.addActivity(5);
       msg = `投喂了${item.icon}${item.name}！${cat.nickname}大口干饭，饱食+${item.hunger}！`;
     } else if (action === "exp") {
       const eid = itemId || "exp_small";
@@ -491,18 +537,25 @@ class CatSanctuary {
       if ((this.state.inventory[eid] || 0) <= 0) throw Error(`背包中没有「${item.name}」`);
       this.state.inventory[eid]--;
       const res = this.addExp(cat.id, item.exp);
-      msg = `${cat.nickname}吸收了${item.name}（+${item.exp} EXP）${res.leveledUp ? `，升级到 Lv.${res.lv}！` : ""}`;
+      msg = `${cat.nickname}吸收了${item.name}（+${item.exp} EXP）${res.leveledUp ? `，升级到 Lv.${res.lv}！` : res.capped ? `（已达 Lv.${res.maxLv} 上限，请先突破！）` : ""}`;
     } else if (action === "train") {
+      if ((dl.train || 0) >= DAILY_LIMITS.train) {
+        throw Error(`今日特训次数已达上限（${DAILY_LIMITS.train}/${DAILY_LIMITS.train}），明天再来训练吧！`);
+      }
       const stat = ["hp", "atk", "def", "spd"].includes(itemId) ? itemId : "atk";
-      if (cat.stamina < 15) throw Error("猫咪体力不足（需要15体力），先喂食或休息吧！");
-      if (this.state.currencies.fish < 80) throw Error("特训需要 80 小鱼干");
-      cat.stamina -= 15;
-      cat.fatigue = clamp(cat.fatigue + 10, 0, 100);
-      this.state.currencies.fish -= 80;
+      if (cat.stamina < 20) throw Error("猫咪体力不足（需要20体力，使用灵驭语音控电脑可快速回体！）");
+      if (this.state.currencies.fish < 120) throw Error("特训需要 120 小鱼干");
+      if ((this.state.currencies.spirit || 0) < 10) throw Error("灵气不足（需要 10⚡，使用灵驭语音/文字控电脑即可获得灵气！）");
+      dl.train = (dl.train || 0) + 1;
+      cat.stamina -= 20;
+      cat.fatigue = clamp(cat.fatigue + 12, 0, 100);
+      this.state.currencies.fish -= 120;
+      this.state.currencies.spirit -= 10;
       const gain = stat === "hp" ? 18 : stat === "atk" ? 4 : stat === "def" ? 3 : 2;
       cat.trainBonus[stat] = (cat.trainBonus[stat] || 0) + gain;
-      const res = this.addExp(cat.id, 65);
-      msg = `完成特训！${stat.toUpperCase()} 永久 +${gain}，经验 +65${res.leveledUp ? `（升至 Lv.${res.lv}！）` : ""}`;
+      const res = this.addExp(cat.id, 75);
+      this.addActivity(8);
+      msg = `完成特训！${stat.toUpperCase()} 永久 +${gain}（今日 ${dl.train}/${DAILY_LIMITS.train}）${res.leveledUp ? ` 升至 Lv.${res.lv}！` : ""}`;
     } else if (action === "evolve") {
       const nextEvo = EVOLUTIONS[(cat.evo || 0) + 1];
       if (!nextEvo) throw Error("已进化至最高形态「宇宙猫神」！");
@@ -717,7 +770,7 @@ class CatSanctuary {
       const cat = this.state.cats[active.catId];
       if (!job || !cat) continue;
       const evt = JOB_EVENTS[Math.floor(rng() * JOB_EVENTS.length)];
-      const cyberMult = cat.id === "ssr_cyber" ? 1.18 : (cat.id === "r_tuxedo" && job.id === "mouse_ops" ? 1.15 : 1.0);
+      const cyberMult = (cat.id === "ssr_cyber" ? 1.18 : (cat.id === "r_tuxedo" && job.id === "mouse_ops" ? 1.15 : 1.0)) * (1 + this.voiceJobBonusPct() / 100);
       const fish = Math.round(job.fish * evt.fishMult * cyberMult);
       const gem = Math.round(job.gem * evt.gemMult * cyberMult);
       const stone = (job.stone || 0) + (evt.extraStone || 0);
@@ -748,10 +801,20 @@ class CatSanctuary {
     let rewardBase;
     if (mode === "story") {
       const st = STAGE_BY_ID[stageId] || ALL_STORY_STAGES[0];
+      const alreadyCleared = this.state.progress.clearedStages.includes(st.id);
+      if (alreadyCleared) {
+        if (cat.stamina < 12) throw Error("重复挑战已通关关卡需消耗 12 体力（用灵驭控电脑可快速恢复体力！）");
+        cat.stamina -= 12;
+      }
       enemy = { name: st.enemy, icon: st.icon, lv: st.lv, element: st.element, hp: st.hp, maxHp: st.hp, atk: st.atk, def: st.def, spd: st.spd, boss: !!st.boss };
-      rewardBase = { stageId: st.id, fish: st.fish, gem: st.gem, exp: st.exp, stone: st.boss ? 2 : 0, firstClear: !this.state.progress.clearedStages.includes(st.id) };
+      rewardBase = { stageId: st.id, fish: st.fish, gem: st.gem, exp: st.exp, stone: st.boss ? 2 : 0, firstClear: !alreadyCleared };
     } else if (mode === "daily") {
+      this.ensureDailyReset();
       const d = DAILY_DUNGEONS.find((x) => x.id === stageId) || DAILY_DUNGEONS[0];
+      const used = this.state.progress.dailyCleared?.[d.id] || 0;
+      if (used >= DAILY_LIMITS.dailyDungeon) {
+        throw Error(`「${d.name}」今日挑战次数已用完（${used}/${DAILY_LIMITS.dailyDungeon}），明天 0 点刷新！`);
+      }
       const scale = 1 + Math.max(0, cat.lv - 1) * 0.12;
       enemy = { name: d.enemy, icon: d.iconEnemy, lv: cat.lv, element: "water", hp: Math.round(320 * scale), maxHp: Math.round(320 * scale), atk: Math.round(42 * scale), def: Math.round(16 * scale), spd: 105 };
       rewardBase = { dailyId: d.id, rewardType: d.rewardType, fish: d.rewardType === "fish" ? Math.round(700 * scale) : 150, gem: 45, exp: d.rewardType === "exp" ? Math.round(450 * scale) : 120, stone: d.rewardType === "stone" ? 4 : 0 };
@@ -1077,23 +1140,76 @@ class CatSanctuary {
     };
   }
 
-  onLingyuVoiceUsed(zeroToken = false) {
+  voiceJobBonusPct() {
+    const total = this.state.progress.totalVoiceCount || 0;
+    let pct = 0;
+    for (const m of VOICE_MILESTONES) {
+      if (total >= m.count) pct = m.jobBonusPct;
+    }
+    return pct;
+  }
+
+  claimVoiceMilestone(count) {
+    const m = VOICE_MILESTONES.find((x) => x.count === Number(count));
+    if (!m) throw Error("里程碑不存在");
+    if (this.state.progress.milestonesClaimed?.[m.count]) throw Error("已领取过该里程碑奖励");
+    const total = this.state.progress.totalVoiceCount || 0;
+    if (total < m.count) throw Error(`累计使用灵驭指令不足（${total}/${m.count}）`);
+    this.state.progress.milestonesClaimed[m.count] = true;
+    this.state.currencies.fish += m.rewardFish;
+    this.state.currencies.gem += m.rewardGem;
+    this.state.currencies.tickets += m.rewardTickets;
+    this.state.currencies.cores = (this.state.currencies.cores || 0) + m.rewardCores;
+    this.save();
+    return {
+      message: `🏆 领取灵驭里程碑【${m.title}】：+${m.rewardFish}🐟 +${m.rewardGem}💎 +${m.rewardTickets}🎫 +${m.rewardCores}🔮（打工收益永久 +${m.jobBonusPct}%！）`,
+      snapshot: this.snapshot(),
+    };
+  }
+
+  onLingyuVoiceUsed(zeroToken = false, rng = Math.random) {
     this.ensureDailyReset();
     this.state.progress.dailyVoiceCount = (this.state.progress.dailyVoiceCount || 0) + 1;
+    this.state.progress.totalVoiceCount = (this.state.progress.totalVoiceCount || 0) + 1;
     const cnt = this.state.progress.dailyVoiceCount;
     // Anti-inflation soft cap: 1-30 = 100%, 31-60 = 50%, 61+ = 20%
     const decay = cnt <= 30 ? 1.0 : cnt <= 60 ? 0.5 : 0.2;
     const trainerBoost = 1 + ((this.state.trainerLv || 1) - 1) * 0.02;
-    this.state.currencies.fish += Math.max(2, Math.round((zeroToken ? 18 : 12) * decay * trainerBoost));
-    this.state.currencies.gem += Math.max(1, Math.round((zeroToken ? 5 : 3) * decay));
+    const fishGain = Math.max(2, Math.round((zeroToken ? 26 : 16) * decay * trainerBoost));
+    const gemGain = Math.max(1, Math.round((zeroToken ? 8 : 5) * decay));
+    const spiritGain = Math.max(2, Math.round((zeroToken ? 22 : 14) * decay));
+    const expGain = Math.max(5, Math.round((zeroToken ? 45 : 25) * decay));
+
+    this.state.currencies.fish += fishGain;
+    this.state.currencies.gem += gemGain;
+    this.state.currencies.spirit = (this.state.currencies.spirit || 0) + spiritGain;
+
+    let bonusDrop = "";
+    if (zeroToken && cnt <= 30 && rng() < 0.15) {
+      if (rng() < 0.5) {
+        this.state.currencies.cores = (this.state.currencies.cores || 0) + 1;
+        bonusDrop = " +1🔮灵核";
+      } else {
+        this.state.currencies.stones += 1;
+        bonusDrop = " +1💠强化石";
+      }
+    }
+
+    // Core Software Synergy: each real Lingyu command restores +5 stamina & speeds up active jobs by 15s!
     const cat = this.state.cats[this.state.activeCatId];
     if (cat) {
       cat.bond = Math.min(999, (cat.bond || 0) + 2);
       cat.mood = clamp(cat.mood + 2, 0, 100);
+      cat.stamina = clamp(cat.stamina + 5, 0, 100);
+      this.addExp(cat.id, expGain);
+    }
+    for (const j of this.state.jobs || []) {
+      j.endAt = Math.max(Date.now(), j.endAt - 15000);
     }
     this.bumpQuest("q_voice", 1);
-    if (cnt <= 10) this.addActivity(3);
+    if (cnt <= 12) this.addActivity(4);
     this.save();
+    return { fishGain, gemGain, spiritGain, expGain, bonusDrop };
   }
 
   snapshot() {
@@ -1151,6 +1267,13 @@ class CatSanctuary {
       gears,
       activeJobs,
       progress: this.state.progress,
+      dailyLimits: DAILY_LIMITS,
+      voiceJobBonusPct: this.voiceJobBonusPct(),
+      milestones: VOICE_MILESTONES.map((m) => ({
+        ...m,
+        unlocked: (this.state.progress.totalVoiceCount || 0) >= m.count,
+        claimed: !!this.state.progress.milestonesClaimed?.[m.count],
+      })),
       checkedInToday: this.state.progress.lastCheckInDate === todayKey(),
       synergies: SYNERGIES.map((s) => ({ ...s, unlocked: this.activeSynergies().some((a) => a.id === s.id) })),
       quests,

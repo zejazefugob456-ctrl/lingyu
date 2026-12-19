@@ -321,6 +321,23 @@ const STARDUST_SHOP = [
   { id: "sd_ssr",    name: "SSR 灵猫召唤箱", icon: "🎁", cost: 680, desc: "必得一只随机 SSR 稀有灵猫！" },
 ];
 
+const VOICE_MILESTONES = [
+  { count: 10,   title: "灵驭见习生", jobBonusPct: 5,  rewardFish: 400,  rewardGem: 120, rewardTickets: 1, rewardCores: 1 },
+  { count: 50,   title: "声控达人",   jobBonusPct: 10, rewardFish: 900,  rewardGem: 260, rewardTickets: 2, rewardCores: 2 },
+  { count: 150,  title: "零延迟大师", jobBonusPct: 15, rewardFish: 1800, rewardGem: 450, rewardTickets: 4, rewardCores: 4 },
+  { count: 500,  title: "人猫合一境", jobBonusPct: 20, rewardFish: 3500, rewardGem: 800, rewardTickets: 6, rewardCores: 8 },
+  { count: 1500, title: "灵驭至尊",   jobBonusPct: 25, rewardFish: 8000, rewardGem: 1600,rewardTickets: 10,rewardCores: 15 },
+];
+
+const DAILY_LIMITS = {
+  pet: 5,
+  petCooldownMs: 30 * 1000,
+  bathe: 3,
+  play: 3,
+  train: 5,
+  dailyDungeon: 2,
+};
+
 module.exports = {
   ELEMENTS,
   RARITIES,
@@ -339,4 +356,6 @@ module.exports = {
   CHECKIN_REWARDS,
   ACTIVITY_CHESTS,
   STARDUST_SHOP,
+  VOICE_MILESTONES,
+  DAILY_LIMITS,
 };

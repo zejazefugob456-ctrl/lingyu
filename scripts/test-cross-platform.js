@@ -295,8 +295,24 @@ try {
 
   const pet = new CatSanctuary(path.join(tmpDir, "cat-pet.json"));
   const p0 = pet.snapshot().activeCat.stats.power;
-  pet.care("pet");
+  const now0 = Date.now();
+  const pet1 = pet.care("pet", "", now0);
+  const expAfterPet1 = pet.snapshot().activeCat.exp;
+  // Immediate second pet must hit 30s cooldown & grant 0 EXP
+  const petCd = pet.care("pet", "", now0 + 5000);
+  assert.ok(petCd.cooldownSec > 0, "Immediate repeat pet must trigger 30s cooldown");
+  assert.strictEqual(pet.snapshot().activeCat.exp, expAfterPet1, "Cooldown pet must grant 0 EXP");
+  // Exhaust 5/day pet cap
+  for (let i = 1; i < 5; i++) pet.care("pet", "", now0 + i * 35000);
+  const expAtCap = pet.snapshot().activeCat.exp;
+  const petCap = pet.care("pet", "", now0 + 6 * 35000);
+  assert.strictEqual(petCap.capped, true, "6th pet must hit 5/day cap");
+  assert.strictEqual(pet.snapshot().activeCat.exp, expAtCap, "Capped pet must grant 0 EXP");
+
+  // Feeding fullness cap (>=95 rejects overfeeding)
   pet.care("feed", "fish_dried");
+  assert.throws(() => pet.care("feed", "fish_dried"), /圆滚滚/);
+
   pet.care("bathe");
   pet.care("play");
   pet.care("train", "atk");
@@ -373,12 +389,23 @@ try {
   }
   assert.ok(pet.snapshot().progress.bestBossDamage.wb_dogking > 0, "World Boss damage must be recorded");
 
-  // Daily quest & Lingyu voice synergy
-  pet.onLingyuVoiceUsed(true);
-  pet.onLingyuVoiceUsed(true);
-  pet.onLingyuVoiceUsed(true);
+  // Daily quest & Lingyu voice synergy + job speedup + 10-use milestone
+  pet.startJob("cafe", "r_mimi");
+  const endBefore = pet.state.jobs[0].endAt;
+  for (let i = 0; i < 10; i++) pet.onLingyuVoiceUsed(true);
+  assert.ok(pet.state.jobs[0].endAt < endBefore, "Using Lingyu must speed up active cat jobs");
+  const msRes = pet.claimVoiceMilestone(10);
+  assert.ok(msRes.message.includes("灵驭见习生"));
   const qRes = pet.claimQuest("q_voice");
   assert.ok(qRes.message.includes("灵驭人猫合一"));
+
+  // Daily dungeon 2/day limit enforcement
+  pet.startBattle({ mode: "daily", stageId: "daily_fish", catId: "r_mimi" });
+  while (!pet.activeBattle.over) pet.battleAction("auto");
+  assert.throws(
+    () => pet.startBattle({ mode: "daily", stageId: "daily_fish", catId: "r_mimi" }),
+    /今日挑战次数已用完/,
+  );
 
   // Real async ScreenWatcher + real MCP Stdio JSON-RPC 2.0 round-trip
   const mcpServerJs = path.join(tmpDir, "echo-mcp.js");

@@ -1212,6 +1212,9 @@ function finish(message, kind = "done") {
   presence?.setToolTip(voice ? listeningTip() : "Opensky");
   disarm();
   busy = false;
+  if (kind === "done" || kind === "reply") {
+    try { cheerPet("", String(message || "").includes("0 Token")); } catch {}
+  }
   end(kind, message);
   ui("busy", false);
   if (!voice) {
@@ -2005,10 +2008,15 @@ function broadcastPet(snap) {
   if (petSanctuaryWin && !petSanctuaryWin.isDestroyed()) petSanctuaryWin.webContents.send("pet:update", s);
 }
 
-function cheerPet(msg) {
-  catSanctuary.onLingyuVoiceUsed(true);
+let _lastPetCheerAt = 0;
+function cheerPet(msg, zeroToken = false) {
+  const now = Date.now();
+  if (now - _lastPetCheerAt < 3000) return;
+  _lastPetCheerAt = now;
+  const gain = catSanctuary.onLingyuVoiceUsed(zeroToken);
   if (petOverlayWin && !petOverlayWin.isDestroyed()) {
-    petOverlayWin.webContents.send("pet:cheer", msg || "主人太强啦！+18🐟");
+    const tip = msg || `⚡共振 +${gain.fishGain}🐟 +${gain.spiritGain}⚡${gain.bonusDrop} (打工-15s)`;
+    petOverlayWin.webContents.send("pet:cheer", tip);
   }
   broadcastPet();
 }
@@ -2099,6 +2107,7 @@ if (!waylandOnly) {
   ipcMain.handle("pet:claimActivity", (_, pts) => { const r = catSanctuary.claimActivityChest(pts); broadcastPet(r.snapshot); return r; });
   ipcMain.handle("pet:buyStardust", (_, itemId) => { const r = catSanctuary.buyStardustItem(itemId); broadcastPet(r.snapshot); return r; });
   ipcMain.handle("pet:redeemCode", (_, code) => { const r = catSanctuary.redeemCode(code); broadcastPet(r.snapshot); return r; });
+  ipcMain.handle("pet:claimMilestone", (_, count) => { const r = catSanctuary.claimVoiceMilestone(count); broadcastPet(r.snapshot); return r; });
   ipcMain.handle("pet:openSanctuary", (_, tab) => { openPetSanctuary(tab); return { ok: true }; });
   ipcMain.handle("pet:closeSanctuary", () => { petSanctuaryWin?.close(); return { ok: true }; });
   ipcMain.handle("pet:toggleDesktop", () => {
@@ -2479,7 +2488,7 @@ async function executeLingyuSkill(skill) {
   skillStore.markUsed(skill.id);
   const elapsed = Math.max(1, Date.now() - t0);
   skillStore.recordZeroTokenHit(`技能:${skill.name}`, elapsed, batch.length * 1600);
-  cheerPet(`技能「${skill.name}」太快啦！+18🐟`);
+  cheerPet(`技能「${skill.name}」⚡共振！打工-15s`, true);
   playground.recordAction({
     elapsedMs: elapsed,
     zeroToken: true,

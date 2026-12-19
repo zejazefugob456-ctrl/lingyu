@@ -19,6 +19,7 @@ const ALLOWED_INVOKE = [
   "pet:claimActivity",
   "pet:buyStardust",
   "pet:redeemCode",
+  "pet:claimMilestone",
   "pet:toggleDesktop",
   "pet:openSanctuary",
   "pet:closeSanctuary",
