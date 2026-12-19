@@ -5,8 +5,8 @@
 <h1 align="center">灵驭 · Lingyu</h1>
 
 <p align="center">
-  <strong>极低延迟的 Windows AI 桌面语音与视觉控制系统</strong><br />
-  免费本地 <code>SenseVoiceSmall</code> 中文识别（~33–42 ms） · <code>0.187 ms</code> 像素校验动作记忆 · 连续语音队列 · 提权 GDI 截屏
+  <strong>极低延迟的 Windows &amp; macOS AI 桌面语音与视觉控制系统</strong><br />
+  免费本地 <code>SenseVoiceSmall</code> 中文识别（~33–42 ms） · <code>0.1 ms</code> 像素校验动作记忆 · 自愈多步连放 · 棋牌手牌放大镜
 </p>
 
 <p align="center">
@@ -16,7 +16,7 @@
 
 <p align="center">
   <img alt="License: GPL-3.0" src="https://img.shields.io/badge/License-GPL--3.0-38d9b5.svg" />
-  <img alt="Platform: Windows 11/10" src="https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-e8c782.svg" />
+  <img alt="Platform: Windows & macOS" src="https://img.shields.io/badge/Platform-Windows%2010%2F11%20%7C%20macOS%20(Apple%20Silicon%20%26%20Intel)-e8c782.svg" />
   <img alt="Node.js >= 22" src="https://img.shields.io/badge/Node.js-%3E%3D22.13-28c5a2.svg" />
   <img alt="ASR: SenseVoiceSmall" src="https://img.shields.io/badge/Local%20ASR-SenseVoiceSmall%20int8-38d9b5.svg" />
   <img alt="Based on Opensky" src="https://img.shields.io/badge/Based%20on-Opensky%20(MIT)-6b7280.svg" />
@@ -33,9 +33,25 @@
 
 ## ✨ 什么是灵驭（Lingyu）？
 
-**灵驭（Lingyu）** 是基于开源项目 [Opensky](https://github.com/saadkamal/opensky)（MIT 协议）深度重构的 **Windows 优先独立开源发行版**。
+**灵驭（Lingyu）** 是基于开源项目 [Opensky](https://github.com/saadkamal/opensky)（MIT 协议）深度重构的 **Windows & macOS（Apple Silicon & Intel）双平台独立开源发行版**。
 
-你可以直接用自然中文或英文语音操控电脑桌面、常用软件、浏览器与客户端——核心围绕 **“极致响应速度”“免费高精度本地中文耳朵”“不中断的连续执行”“绝不误点”** 四个目标进行了全面工程化升级。
+你可以直接用自然中文或英文语音操控电脑桌面、常用软件、浏览器与客户端——核心围绕 **“极致响应速度”“免费高精度本地中文耳朵”“不中断的连续执行”“绝不误点/漏点”** 四个目标进行了全面工程化升级。
+
+### 🚀 快速下载与安装（Windows & macOS）
+
+前往 **[GitHub Releases](https://github.com/zejazefugob456-ctrl/lingyu/releases)** 免费下载对应系统的安装包：
+
+- **Windows 10/11 (x64)**：下载全离线压缩包，**右键全部解压缩**后双击 `0-一键全部安装灵驭.bat`，5 秒完成零依赖部署（内置便携 Python、SenseVoiceSmall 中文模型与 Codex 连接器）。
+- **macOS (Apple Silicon M1–M4 & Intel)**：下载 `Lingyu-v1.6.0-mac-arm64.dmg`（M 芯片）或 `Lingyu-v1.6.0-mac-x64.dmg`（Intel 芯片），拖入「应用程序」文件夹：
+  1. 首次打开若提示“无法验证开发者 / 已损坏”，在终端运行一行命令解除隔离属性即可：
+     ```bash
+     xattr -cr /Applications/Lingyu.app
+     ```
+  2. 首次启动按引导在 **系统设置 → 隐私与安全性** 中勾选 **辅助功能**、**录屏与系统录音** 与 **麦克风** 权限；
+  3. 如需开启免费 35ms 本地中文识别，在终端执行安装包内附带的脚本：
+     ```bash
+     bash /Applications/Lingyu.app/Contents/Resources/scripts/setup-sensevoice.sh
+     ```
 
 ### 核心亮点
 
@@ -60,8 +76,9 @@
   - 管理员权限运行时自动切换至复用缓冲区的 Win32 GDI `StretchBlt` 截屏（`~35 ms`），避免 Windows 11 WGC 的 `E_ACCESSDENIED` 报错。
   - 通过 `WDA_EXCLUDEFROMCAPTURE` 让悬浮条不被截进屏幕画面，工作期间始终常驻可见。
   - 通过 `MapVirtualKeyW` 为键盘事件同时写入 `wVk` 与硬件扫描码 `wScan`，并采用跨帧安全驻留时长（按键 `22 ms`、点击 `26 ms`、双击间隔 `50 ms`），全面兼容 DirectX / Unity / Unreal / Win32 游戏不吞键、不丢点击。
-  - 停顿期抢跑截屏采用 `1600×900`（JPEG 76），遇到顺子/连对/飞机等多张组合牌时**自动升级为 `1920×1080`（`HALFTONE` 抗锯齿，JPEG 82）**并启用 **“两步核对出牌”**；`SenseVoiceSmall` 调优为 4 线程（均耗时 `~33 ms` 持平），为大型游戏留出充足 CPU 核心。*（3D 游戏建议开启无边框窗口模式；绝不绕过任何反作弊机制。）*
-  - **开箱即用的内置智能（`app/lingyu/defaults.js`）**：每次启动会话自动注入精简后的本机常用软件清单（会话级缓存，每轮 `0 ms` 损耗）、智能最短匹配、全类目防张冠李戴规则（绝不把炒股软件当棋牌游戏，子游戏优先开宿主大厅，找不到直接提示不乱点替代品）与通用游戏规则——任何人下载 `npm start` 即可直接生效，无需手动配置。
+  - **棋牌/斗地主 Set-of-Mark 手牌引擎（`v1.5.3+`）**：自动检测底部重叠手牌左边缘并编号 `#1..#N`（黄标=未选、绿标=已弹起），在截图顶部自动拼贴 **1.8× 超清手牌放大镜** 并将精确坐标表直喂模型（0 像素估算误差）；支持 **0ms 紧急游戏口令抢占打断**（不出/取消托管/提示/管上/出牌）与 **260ms 本地一键管上连招**。
+  - **零丢点输入引擎（`v1.6.0`）**：Windows 端点击前通过 `WindowFromPoint` 自动激活非前台目标窗口、精确虚拟桌面绝对坐标 + 悬停就位等待 + 点后 55ms 防吞点击驻留；macOS 端通过 Quartz `CGEvent` + 动作记忆/手牌放大镜全栈打通。
+  - **开箱即用的内置智能（`app/lingyu/defaults.js`）**：每次启动会话自动注入精简后的本机常用软件清单（会话级缓存，每轮 `0 ms` 损耗）、智能最短匹配、全类目防张冠李戴规则（绝不把炒股软件当棋牌游戏，子游戏优先开宿主大厅，找不到直接提示不乱点替代品）与通用游戏规则——任何人下载即可直接生效，无需手动配置。
 - **🎨 原创「玄曜 · 青金」Command Deck 控制台**
   - 全新布局：左侧品牌操作舱（麦克风/停止按钮 + 可拖动徽章）、顶部双色状态光带、居中实时双丝带谐波波形、右侧 **动作记忆计数徽章** 与 **顶部/底部一键停靠按钮**。
   - 点击记忆徽章即可展开 **动作记忆与快捷口令抽屉**，随时查看已学按钮、一键清空记忆或查阅常用直达词。

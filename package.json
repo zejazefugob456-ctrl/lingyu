@@ -1,9 +1,9 @@
 {
   "name": "lingyu",
   "productName": "灵驭 (Lingyu)",
-  "version": "1.5.1",
+  "version": "1.6.0",
   "private": false,
-  "description": "Ultra-low-latency Windows AI desktop voice & vision controller with free local SenseVoiceSmall ASR and sub-millisecond pixel-verified action cache. Originally based on Opensky.",
+  "description": "Ultra-low-latency Windows & macOS AI desktop voice & vision controller with free local SenseVoiceSmall ASR, 0.1ms pixel-verified action memory, self-healing multi-step workflows, and card-game SoM magnifier. Originally based on Opensky.",
   "author": "Lingyu Contributors (originally based on Opensky by Saad Kamal)",
   "main": "app/main.js",
   "dependencies": {
@@ -40,15 +40,82 @@
     "sherpa-onnx",
     "chinese-asr",
     "windows",
+    "macos",
     "gui-agent",
     "lingyu"
   ],
   "scripts": {
     "start": "electron .",
     "check": "node scripts/check.js",
-    "setup:voice": "powershell -ExecutionPolicy Bypass -File scripts/setup-sensevoice.ps1"
+    "test:mac": "node scripts/test-cross-platform.js",
+    "setup:voice": "powershell -ExecutionPolicy Bypass -File scripts/setup-sensevoice.ps1",
+    "setup:voice:mac": "bash scripts/setup-sensevoice.sh",
+    "build:mac": "electron-builder --mac dmg zip"
+  },
+  "build": {
+    "appId": "io.github.zejazefugob456.lingyu",
+    "productName": "Lingyu",
+    "copyright": "Copyright (c) 2026 Lingyu Contributors (GPL-3.0-only)",
+    "asar": true,
+    "asarUnpack": [
+      "node_modules/@koromix/**"
+    ],
+    "files": [
+      "app/**/*",
+      "assets/**/*",
+      "package.json",
+      "LICENSE",
+      "LICENSE-UPSTREAM-MIT",
+      "NOTICE.md"
+    ],
+    "extraResources": [
+      {
+        "from": "resources/sensevoice",
+        "to": "sensevoice",
+        "filter": [
+          "sensevoice_server.py"
+        ]
+      },
+      {
+        "from": "scripts/setup-sensevoice.sh",
+        "to": "scripts/setup-sensevoice.sh"
+      }
+    ],
+    "mac": {
+      "category": "public.app-category.productivity",
+      "icon": "assets/lingyu.icns",
+      "hardenedRuntime": false,
+      "gatekeeperAssess": false,
+      "identity": null,
+      "artifactName": "Lingyu-v${version}-mac-${arch}.${ext}",
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        }
+      ],
+      "extendInfo": {
+        "NSMicrophoneUsageDescription": "灵驭 (Lingyu) 需要访问麦克风以接收您的本地语音指令。",
+        "NSScreenCaptureUsageDescription": "灵驭 (Lingyu) 需要录屏权限以识别当前屏幕内容并执行操作。",
+        "NSAppleEventsUsageDescription": "灵驭 (Lingyu) 需要辅助功能与系统事件权限以控制桌面窗口与应用。"
+      }
+    },
+    "dmg": {
+      "title": "灵驭 Lingyu v${version}"
+    }
   },
   "devDependencies": {
-    "electron": "^35.0.0"
+    "electron": "^35.0.0",
+    "electron-builder": "^25.1.8"
   }
 }

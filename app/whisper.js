@@ -82,29 +82,42 @@ class PackagedServer {
     const _svDir = existsSync(join(this.dir, "..", "sensevoice", "sensevoice_server.py")) ? join(this.dir, "..", "sensevoice") : join(__dirname, "..", "resources", "sensevoice");
     const _svScript = join(_svDir, "sensevoice_server.py");
     const _svModel = join(_svDir, "model.int8.onnx");
-    const _useSv = this.platform === "win32" && existsSync(_svScript) && existsSync(_svModel);
+    const _useSv = (this.platform === "win32" || this.platform === "darwin") && existsSync(_svScript) && existsSync(_svModel);
     let _pinnedPy = "";
     try {
       const pFile = join(_svDir, "python_path.txt");
       if (existsSync(pFile)) _pinnedPy = readFileSync(pFile, "utf8").trim();
     } catch {}
-    const _bundledPy = join(_svDir, "..", "python", "python.exe");
-    const _pyCandidates = [
-      process.env.LINGYU_PYTHON,
-      _bundledPy,
-      _pinnedPy,
-      process.env.LOCALAPPDATA && join(process.env.LOCALAPPDATA, "Programs", "Python", "Python312", "python.exe"),
-      process.env.LOCALAPPDATA && join(process.env.LOCALAPPDATA, "Programs", "Python", "Python311", "python.exe"),
-      process.env.LOCALAPPDATA && join(process.env.LOCALAPPDATA, "Programs", "Python", "Python313", "python.exe"),
-      process.env.LOCALAPPDATA && join(process.env.LOCALAPPDATA, "Programs", "Python", "Python310", "python.exe"),
-      "C:\\Python312\\python.exe",
-      "C:\\Python311\\python.exe",
-      "C:\\Program Files\\Python312\\python.exe",
-      "C:\\Program Files\\Python311\\python.exe",
-    ].filter(Boolean);
+    const _bundledPy = this.platform === "win32"
+      ? join(_svDir, "..", "python", "python.exe")
+      : join(_svDir, "..", "python", "bin", "python3");
+    const _pyCandidates = (this.platform === "win32"
+      ? [
+          process.env.LINGYU_PYTHON,
+          _bundledPy,
+          _pinnedPy,
+          process.env.LOCALAPPDATA && join(process.env.LOCALAPPDATA, "Programs", "Python", "Python312", "python.exe"),
+          process.env.LOCALAPPDATA && join(process.env.LOCALAPPDATA, "Programs", "Python", "Python311", "python.exe"),
+          process.env.LOCALAPPDATA && join(process.env.LOCALAPPDATA, "Programs", "Python", "Python313", "python.exe"),
+          process.env.LOCALAPPDATA && join(process.env.LOCALAPPDATA, "Programs", "Python", "Python310", "python.exe"),
+          "C:\\Python312\\python.exe",
+          "C:\\Python311\\python.exe",
+          "C:\\Program Files\\Python312\\python.exe",
+          "C:\\Program Files\\Python311\\python.exe",
+        ]
+      : [
+          process.env.LINGYU_PYTHON,
+          _bundledPy,
+          _pinnedPy,
+          "/opt/homebrew/bin/python3",
+          "/usr/local/bin/python3",
+          "/Library/Frameworks/Python.framework/Versions/Current/bin/python3",
+          "/usr/bin/python3",
+        ]
+    ).filter(Boolean);
     const _pyExe = _pyCandidates.find((p) => existsSync(p));
     const _threads = String(Math.min(4, Math.max(2, Math.floor((cpus()?.length || 4) / 2))));
-    const _cmd = _useSv ? (_pyExe || "python") : join(this.dir, program);
+    const _cmd = _useSv ? (_pyExe || (this.platform === "win32" ? "python" : "python3")) : join(this.dir, program);
     const _argv = _useSv
       ? [_svScript, "--host", "127.0.0.1", "--port", String(port), "--request-path", path, "--model-dir", _svDir, "--threads", _threads, "--language", "auto"]
       : this.args(port, path);
@@ -179,7 +192,7 @@ class PackagedServer {
 
 class WhisperServer extends PackagedServer {
   available() {
-    if (this.platform === "win32") {
+    if (this.platform === "win32" || this.platform === "darwin") {
       const svDir = existsSync(join(this.dir, "..", "sensevoice", "sensevoice_server.py"))
         ? join(this.dir, "..", "sensevoice")
         : join(__dirname, "..", "resources", "sensevoice");

@@ -1254,10 +1254,33 @@ async function takeMedia(kind, arg) {
     requests.set(id, (value, error) => {
       clearTimeout(timer);
       requests.delete(id);
-      if (error) reject(Error(error));
-      else resolve(value);
+      if (error) return reject(Error(error));
+      if (
+        mac &&
+        typeof value === "string" &&
+        value.startsWith("data:image/") &&
+        (kind === "frame" || kind === "frame_hd")
+      ) {
+        try {
+          const img = nativeImage.createFromDataURL(value);
+          const { width, height } = img.getSize();
+          if (width > 0 && height > 0) {
+            const rawBmp = img.toBitmap();
+            if (kind === "frame_hd") {
+              const ann = annotateCards(rawBmp, width, height);
+              lastCardSlots = ann.slotText || "";
+              const outImg = nativeImage.createFromBitmap(ann.bitmap, { width, height });
+              const outUrl = "data:image/jpeg;base64," + outImg.toJPEG(78).toString("base64");
+              actionCache?.setFrame(outUrl, rawBmp, width, height);
+              return resolve(outUrl);
+            }
+            actionCache?.setFrame(value, rawBmp, width, height);
+          }
+        } catch {}
+      }
+      resolve(value);
     });
-    ui("media", { id, kind, arg, fresh: driver.gnome && kind === "record" });
+    ui("media", { id, kind: kind === "frame_hd" ? "frame" : kind, arg, fresh: driver.gnome && kind === "record" });
   });
 }
 function mark(s) {
@@ -1360,8 +1383,19 @@ async function openProgram(name) {
     if (windowsApps.includes(name)) return openWindowsApp(name);
     if (!Object.hasOwn(programs, name)) throw Error("Could not find " + name + ".");
   }
-  const target = programs[name][mac ? 0 : 1];
-  if (mac) await promisify(execFile)("/usr/bin/open", ["-a", target]);
+  const target = programs[name]?.[mac ? 0 : 1] || name;
+  if (mac) {
+    const macAliases = {
+      "微信": "WeChat", "qq": "QQ", "网易云音乐": "NeteaseMusic", "网易云": "NeteaseMusic",
+      "谷歌浏览器": "Google Chrome", "chrome": "Google Chrome", "edge": "Microsoft Edge",
+      "safari": "Safari", "访达": "Finder", "终端": "Terminal", "备忘录": "Notes",
+      "日历": "Calendar", "计算器": "Calculator", "系统设置": "System Settings",
+      "设置": "System Settings", "steam": "Steam", "vscode": "Visual Studio Code",
+      "wps": "wpsoffice", "腾讯视频": "TencentVideo", "哔哩哔哩": "哔哩哔哩",
+    };
+    const appTarget = macAliases[String(target).toLowerCase()] || target;
+    await promisify(execFile)("/usr/bin/open", ["-a", appTarget]);
+  }
   else if (target.endsWith(".exe"))
     await new Promise((resolve, reject) => {
       const child = require("node:child_process").spawn(target, [], {
@@ -1843,7 +1877,8 @@ function connect() {
       if (token !== epoch || reviewing()) return "";
       const count = reviewCount();
       const frame =
-        (!hd && background !== true && guard.takeFrame()) || (await media(hd && winGdi ? "frame_hd" : "frame"));
+        (!hd && background !== true && guard.takeFrame()) ||
+        (await media(hd && (winGdi || mac) ? "frame_hd" : "frame"));
       return token === epoch && count === reviewCount() && !reviewing()
         ? frame
         : "";

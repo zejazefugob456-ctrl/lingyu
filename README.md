@@ -5,8 +5,8 @@
 <h1 align="center">灵驭 · Lingyu</h1>
 
 <p align="center">
-  <strong>Ultra-low-latency Windows AI desktop voice &amp; vision controller.</strong><br />
-  Free local <code>SenseVoiceSmall</code> ASR (~33–42 ms) · <code>0.187 ms</code> pixel-verified action cache · Continuous voice queue · Elevated GDI capture.
+  <strong>Ultra-low-latency Windows &amp; macOS AI desktop voice &amp; vision controller.</strong><br />
+  Free local <code>SenseVoiceSmall</code> ASR (~33–42 ms) · <code>0.1 ms</code> pixel-verified action memory · Self-healing workflows · Card-game SoM magnifier.
 </p>
 
 <p align="center">
@@ -16,7 +16,7 @@
 
 <p align="center">
   <img alt="License: GPL-3.0" src="https://img.shields.io/badge/License-GPL--3.0-38d9b5.svg" />
-  <img alt="Platform: Windows 11/10" src="https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-e8c782.svg" />
+  <img alt="Platform: Windows & macOS" src="https://img.shields.io/badge/Platform-Windows%2010%2F11%20%7C%20macOS%20(Apple%20Silicon%20%26%20Intel)-e8c782.svg" />
   <img alt="Node.js >= 22" src="https://img.shields.io/badge/Node.js-%3E%3D22.13-28c5a2.svg" />
   <img alt="ASR: SenseVoiceSmall" src="https://img.shields.io/badge/Local%20ASR-SenseVoiceSmall%20int8-38d9b5.svg" />
   <img alt="Based on Opensky" src="https://img.shields.io/badge/Based%20on-Opensky%20(MIT)-6b7280.svg" />
@@ -33,9 +33,25 @@
 
 ## ✨ What is Lingyu?
 
-**Lingyu (灵驭)** is an independent, Windows-first open-source AI desktop assistant originally based on [Opensky](https://github.com/saadkamal/opensky) (MIT).
+**Lingyu (灵驭)** is an independent **Windows & macOS (Apple Silicon & Intel)** open-source AI desktop assistant originally based on [Opensky](https://github.com/saadkamal/opensky) (MIT).
 
-It lets you speak naturally in Chinese or English to control your Windows desktop, apps, browsers, and games — engineered from the ground up for **extreme responsiveness**, **zero-quota local Chinese speech recognition**, **uninterrupted continuous execution**, and **zero accidental clicks**.
+It lets you speak naturally in Chinese or English to control your desktop, apps, browsers, and games — engineered from the ground up for **extreme responsiveness**, **zero-quota local Chinese speech recognition**, **uninterrupted continuous execution**, and **zero accidental or missed clicks**.
+
+### 🚀 Quick Download & Install (Windows & macOS)
+
+Download the prebuilt packages for free from **[GitHub Releases](https://github.com/zejazefugob456-ctrl/lingyu/releases)**:
+
+- **Windows 10/11 (x64)**: Download the full offline archive, **extract all files**, and double-click `0-一键全部安装灵驭.bat` (bundles portable Python, SenseVoiceSmall model, and Codex connector).
+- **macOS (Apple Silicon M1–M4 & Intel)**: Download `Lingyu-v1.6.0-mac-arm64.dmg` (Apple Silicon) or `Lingyu-v1.6.0-mac-x64.dmg` (Intel), drag `Lingyu.app` into **Applications**:
+  1. Because community builds are unsigned, clear the quarantine flag on first launch:
+     ```bash
+     xattr -cr /Applications/Lingyu.app
+     ```
+  2. Grant **Accessibility**, **Screen Recording**, and **Microphone** permissions in **System Settings → Privacy & Security**.
+  3. Enable free 35 ms local Chinese ASR with one command:
+     ```bash
+     bash /Applications/Lingyu.app/Contents/Resources/scripts/setup-sensevoice.sh
+     ```
 
 ### Key Highlights
 
@@ -60,8 +76,9 @@ It lets you speak naturally in Chinese or English to control your Windows deskto
   - Automatically switches to a reused-buffer Win32 GDI `StretchBlt` capture path when running as Administrator (bypassing Windows 11 WGC `E_ACCESSDENIED` without sacrificing speed, `~35 ms`).
   - Excludes the floating bar from screenshots via `WDA_EXCLUDEFROMCAPTURE` so it stays visible while working.
   - Uses hardware scan-code (`MapVirtualKeyW` `wScan` + `wVk`) keyboard events and frame-safe timed `SendInput` (`22 ms` key hold, `26 ms` click hold, `50 ms` double-click gap) so DirectX / Unity / Unreal / Win32 games don't drop inputs.
-  - Captures at `1600×900` (JPEG 76) during the silence window, and **automatically upgrades to `1920×1080` (`HALFTONE` anti-aliased, JPEG 82)** for multi-card combos (straights/pairs) with **2-step raised-card verification**. Tunes `SenseVoiceSmall` to 4 threads (`~33 ms` avg) to leave maximum CPU headroom for games. *(Use Borderless Windowed mode in 3D games; never bypasses anti-cheat.)*
-  - **Zero-config built-in intelligence (`app/lingyu/defaults.js`)**: Automatically injects a compact list of your installed Windows apps once per session (`0 ms` per-turn cost), closest-length alias matching, anti-confusion app guards (e.g., never misclicking a stock app for a card game, preferring host launchers for sub-games), and gaming rules — every user gets it out of the box with zero manual prompt editing.
+  - **Card-Game Set-of-Mark Engine (`v1.5.3+`)**: Detects overlapping hand cards (`#1..#N`, yellow=unraised, green=raised), renders a crisp **1.8× top hand magnifier**, and feeds exact coordinates to the vision model with zero coordinate guessing — paired with **0 ms urgent-command preemption** and a **260 ms local auto-beat combo**.
+  - **Zero-Missed-Click Input Engine (`v1.6.0`)**: On Windows, auto-focuses unfocused target windows via `WindowFromPoint` before clicking, uses exact virtual-desktop coordinates + hover settle + 55 ms post-click dwell; on macOS, pairs Quartz `CGEvent` input with full Action Cache, Sequence Cache, and SoM card magnifier support.
+  - **Zero-config built-in intelligence (`app/lingyu/defaults.js`)**: Automatically injects a compact list of your installed apps once per session (`0 ms` per-turn cost), closest-length alias matching, anti-confusion app guards, and gaming rules — out of the box with zero manual prompt editing.
 - **🎨 Original "Command Deck" UI (`Obsidian × Aurora Jade × Champagne Gold`)**
   - Redesigned floating control deck with a left-side orb dock (mic/stop + drag crest), live twin-ribbon harmonic waveform, top live-status shimmer bar, **Action Memory badge & expandable drawer** (inspect/clear learned buttons + voice cheatsheet), and **one-click top/bottom dock toggle**.
   - Permanently disables upstream auto-updates to protect your local customizations.
