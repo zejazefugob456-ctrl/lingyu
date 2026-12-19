@@ -1308,21 +1308,17 @@ async function openProgram(name) {
     if (driver.focusWindow?.(name)) return;
     const found = findInstalledApp(name);
     if (!found) throw Error("Could not find " + name + ".");
-    if (found.isShell) {
+    if (found.isShell || /\.(?:lnk|url)$/i.test(found.path)) {
+      // Launch shortcuts via explorer.exe so they inherit standard user integrity
+      // (avoids UIPI / single-instance wake failures for tray apps like QQLive, WeChat, QQ, NetEase).
       execFile("explorer.exe", [found.path], { windowsHide: true }, () => {});
       return;
     }
     const err = await shell.openPath(found.path);
-    if (err && /\.lnk$/i.test(found.path)) {
-      // Ask Windows to open the same verified shortcut as Explorer does.
-      try {
-        const execute = require("koffi").load("shell32.dll").func(
-          "intptr_t __stdcall ShellExecuteW(void *, const char16_t *, const char16_t *, const char16_t *, const char16_t *, int)",
-        );
-        if (execute(null, "open", found.path, null, null, 1) > 32) return;
-      } catch {}
+    if (err) {
+      execFile("explorer.exe", [found.path], { windowsHide: true }, () => {});
+      return;
     }
-    if (err) throw Error("Could not open " + found.name + ".");
     return;
   }
   const target = programs[name][mac ? 0 : 1];
