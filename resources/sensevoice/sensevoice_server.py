@@ -68,14 +68,14 @@ def main():
     ap.add_argument("--language", default="auto")
     args = ap.parse_args()
 
-    model_path = os.path.join(args.model_dir, "model.int8.onnx")
-    if not os.path.exists(model_path):
-        model_path = os.path.join(args.model_dir, "model.onnx")
-    tokens_path = os.path.join(args.model_dir, "tokens.txt")
+    model_dir = os.path.abspath(args.model_dir)
+    os.chdir(model_dir)
+    model_name = "model.int8.onnx" if os.path.exists("model.int8.onnx") else "model.onnx"
+    tokens_name = "tokens.txt"
 
     recognizer = sherpa_onnx.OfflineRecognizer.from_sense_voice(
-        model=model_path,
-        tokens=tokens_path,
+        model=model_name,
+        tokens=tokens_name,
         num_threads=args.threads,
         use_itn=True,
         language=args.language,
