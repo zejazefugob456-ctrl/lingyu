@@ -95,8 +95,17 @@ const { normalizeBaseUrl } = require("./gateway-url");
 const { Updates } = require("./updates");
 const { setSpeechGuard } = require("./speech");
 const { VoiceprintStore, analyzeUtterance } = require("./lingyu/voiceprint");
+const {
+  SkillStore,
+  splitCompoundCommand,
+  parseVoiceSkillCommand,
+  matchSelectionMagic,
+} = require("./lingyu/skills");
 const voiceprint = new VoiceprintStore(
   path.join(app.getPath("userData"), "voiceprint.json"),
+);
+const skillStore = new SkillStore(
+  path.join(app.getPath("userData"), "skills.json"),
 );
 const { permissions, requestMicrophone, OldAccess } = require("./permissions");
 const { compact, BarBounds } = require("./bar-bounds");
@@ -1860,6 +1869,8 @@ function connect() {
     workflow: (text) => {
       request = text;
       acted = false;
+      const skillPromise = tryLingyuSkillOrCompound(text);
+      if (skillPromise) return skillPromise;
       return isWorkflow(text) ? runWorkflow(text, true) : undefined;
     },
     observe: (frame, share = true) =>
@@ -1932,8 +1943,36 @@ function connect() {
 }
 ipcMain.handle("settings", settings);
 ipcMain.handle("memoryStats", () =>
-  ({ ...(actionCache ??= new ActionCache(path.join(app.getPath("userData"), "action-cache.json"))).stats(), ...(sequenceCache?.stats() || { sequences: 0 }) }),
+  ({
+    ...(actionCache ??= new ActionCache(path.join(app.getPath("userData"), "action-cache.json"))).stats(),
+    ...(sequenceCache?.stats() || { sequences: 0 }),
+    telemetry: skillStore.telemetry(),
+    skills: skillStore.list(),
+    voiceprintOn: config.voiceprintEnabled === true && voiceprint.enrolled(),
+  }),
 );
+handle("skillList", () => ({ skills: skillStore.list(), telemetry: skillStore.telemetry() }));
+handle("skillRun", async (nameOrId) => {
+  const found = skillStore.list().find((s) => s.id === nameOrId || s.name === nameOrId);
+  if (!found) throw Error("未找到该技能");
+  const msg = await executeLingyuSkill(found);
+  finish(msg, "done");
+  return { ok: true, message: msg, telemetry: skillStore.telemetry() };
+});
+handle("skillDelete", (nameOrId) => {
+  skillStore.remove(nameOrId);
+  return { skills: skillStore.list(), telemetry: skillStore.telemetry() };
+});
+handle("skillExport", () => {
+  const pack = skillStore.exportPack();
+  clipboard.writeText(pack);
+  return { ok: true, count: skillStore.list().length };
+});
+handle("skillImport", () => {
+  const text = clipboard.readText();
+  const res = skillStore.importPack(text);
+  return { ok: true, ...res, skills: skillStore.list(), telemetry: skillStore.telemetry() };
+});
 ipcMain.handle("memoryClear", () => {
   (actionCache ??= new ActionCache(path.join(app.getPath("userData"), "action-cache.json"))).clear();
   sequenceCache?.clear();
@@ -2230,8 +2269,127 @@ ipcMain.on("next", (event, act) => {
           request,
   );
 });
+function resolveLocalStep(cmdText) {
+  const matched = shortcuts.match(cmdText, config.language);
+  if (matched) return matched;
+  const openMatch = /^(?:打开|启动|切到|切换到)\s*(.+)$/.exec(String(cmdText || "").trim());
+  if (openMatch && process.platform === "win32") {
+    const appName = openMatch[1].trim();
+    if (findInstalledApp(appName)) {
+      return { action: "open", text: appName };
+    }
+  }
+  return null;
+}
+
+async function executeLingyuSkill(skill) {
+  const t0 = Date.now();
+  const batch = [];
+  for (const s of skill.steps) {
+    if (s.type === "wait") {
+      batch.push({ action: "wait", ms: s.ms || 250 });
+    } else if (s.type === "open") {
+      batch.push({ action: "open", text: s.value });
+    } else if (s.type === "hotkey") {
+      batch.push({ action: "press", keys: s.value.split("+").map((k) => k.trim()).filter(Boolean) });
+    } else if (s.type === "text") {
+      batch.push({ action: "type", text: s.value });
+    } else if (s.type === "command") {
+      const localStep = resolveLocalStep(s.value);
+      if (localStep) batch.push(localStep);
+    }
+  }
+  if (!batch.length) return `技能「${skill.name}」无可执行的本地步骤`;
+  await act(batch, true);
+  skillStore.markUsed(skill.id);
+  const elapsed = Math.max(1, Date.now() - t0);
+  skillStore.recordZeroTokenHit(`技能:${skill.name}`, elapsed, batch.length * 1600);
+  return `已完成「${skill.name}」(${elapsed}ms · 0 Token)`;
+}
+
+function tryLingyuSkillOrCompound(input) {
+  const manage = parseVoiceSkillCommand(input);
+  if (manage) {
+    return (async () => {
+      if (manage.kind === "create") {
+        const saved = skillStore.upsert({ name: manage.name, steps: manage.steps });
+        skillStore.recordZeroTokenHit(`新建:${saved.name}`, 2, 1200);
+        return `已保存技能「${saved.name}」（${saved.steps.length} 步）`;
+      }
+      const removed = skillStore.remove(manage.name);
+      return removed ? `已删除技能「${manage.name}」` : `未找到技能「${manage.name}」`;
+    })();
+  }
+  const skill = skillStore.match(input);
+  if (skill) return executeLingyuSkill(skill);
+
+  const parts = splitCompoundCommand(input);
+  if (parts.length >= 2) {
+    const batch = [];
+    for (const p of parts) {
+      const subSkill = skillStore.match(p);
+      if (subSkill) {
+        for (const s of subSkill.steps) {
+          if (s.type === "command") {
+            const ls = resolveLocalStep(s.value);
+            if (!ls) return null;
+            batch.push(ls);
+          } else if (s.type === "hotkey") {
+            batch.push({ action: "press", keys: s.value.split("+").map((k) => k.trim()).filter(Boolean) });
+          } else if (s.type === "open") {
+            batch.push({ action: "open", text: s.value });
+          } else if (s.type === "wait") {
+            batch.push({ action: "wait", ms: s.ms || 200 });
+          }
+        }
+        continue;
+      }
+      const ls = resolveLocalStep(p);
+      if (!ls) return null;
+      batch.push(ls);
+    }
+    if (!batch.length) return null;
+    return (async () => {
+      const t0 = Date.now();
+      await act(batch, true);
+      const elapsed = Math.max(1, Date.now() - t0);
+      skillStore.recordZeroTokenHit(`连发×${parts.length}`, elapsed, parts.length * 1800);
+      return `已连发执行 ${parts.length} 步 (${elapsed}ms · 0 Token)`;
+    })();
+  }
+  return null;
+}
+
+async function grabSelectionForMagic(input) {
+  const magic = matchSelectionMagic(input);
+  if (!magic) return input;
+  try {
+    const prev = clipboard.readText();
+    const copyKeys = process.platform === "darwin" ? ["Command", "c"] : ["Ctrl", "c"];
+    await driver.press?.(copyKeys);
+    await delay(90);
+    const next = clipboard.readText();
+    if (next && next.trim() && next !== prev) {
+      return `${magic.instruction}\n\n${next.trim().slice(0, 4000)}`;
+    }
+    if (prev && prev.trim()) {
+      return `${magic.instruction}\n\n${prev.trim().slice(0, 4000)}`;
+    }
+  } catch {}
+  return input;
+}
+
 async function run(input) {
   acted = false;
+  const skillExec = tryLingyuSkillOrCompound(input);
+  if (skillExec) {
+    const msg = await skillExec;
+    if (typeof msg === "string") {
+      finish(msg, "done");
+      return;
+    }
+  }
+  input = await grabSelectionForMagic(input);
   const command = numberCommand(input, numbers.active, config.language);
   if (command === undefined) numbers.clear();
   const step =

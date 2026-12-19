@@ -39,6 +39,11 @@ contextBridge.exposeInMainWorld("sky", {
         "dock",
         "voiceprintEnroll",
         "voiceprintClear",
+        "skillList",
+        "skillRun",
+        "skillExport",
+        "skillImport",
+        "skillDelete",
       ].includes(name)
     )
       return ipc.invoke(name, ...args);

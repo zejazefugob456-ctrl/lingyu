@@ -37,24 +37,35 @@
 
 It lets you speak naturally in Chinese or English to control your desktop, apps, browsers, and games — engineered from the ground up for **extreme responsiveness**, **zero-quota local Chinese speech recognition**, **uninterrupted continuous execution**, and **zero accidental or missed clicks**.
 
-### 🚀 Quick Download & Install (Windows & macOS)
+### 🚀 Quick Download & One-Click Install (Windows & macOS · Auto OTA Updates)
 
-Download the prebuilt packages for free from **[GitHub Releases](https://github.com/zejazefugob456-ctrl/lingyu/releases)**:
+Download the latest release (~120 MB, with built-in 22 MB OTA auto-updates) for free from **[GitHub Releases](https://github.com/zejazefugob456-ctrl/lingyu/releases)**:
 
-- **Windows 10/11 (x64)**: Download the full offline archive, **extract all files**, and double-click `0-一键全部安装灵驭.bat` (bundles portable Python, SenseVoiceSmall model, and Codex connector).
-- **macOS (Apple Silicon M1–M4 & Intel)**: Download `Lingyu-v1.6.0-mac-arm64.dmg` (Apple Silicon) or `Lingyu-v1.6.0-mac-x64.dmg` (Intel), drag `Lingyu.app` into **Applications**:
-  1. Because community builds are unsigned, clear the quarantine flag on first launch:
-     ```bash
-     xattr -cr /Applications/Lingyu.app
-     ```
-  2. Grant **Accessibility**, **Screen Recording**, and **Microphone** permissions in **System Settings → Privacy & Security**.
-  3. Enable free 35 ms local Chinese ASR with one command:
-     ```bash
-     bash /Applications/Lingyu.app/Contents/Resources/scripts/setup-sensevoice.sh
-     ```
+- **Windows 10/11 (x64)**: Download `Lingyu-v*-win-x64.zip`, **extract all**, and double-click `0-一键全部安装灵驭.bat` (auto-installs the app, configures Python + SenseVoiceSmall local ASR via fast mirrors, and creates admin shortcuts).
+- **macOS (Apple Silicon M1–M4 & Intel)**: Download `Lingyu-v*-mac-arm64.dmg` or `Lingyu-v*-mac-x64.dmg`, open it, and double-click **`一键安装灵驭与本地语音.command`** (auto-installs into `/Applications`, clears Gatekeeper quarantine, creates an isolated Python venv immune to PEP 668, and sets up free local SenseVoiceSmall ASR).
 
-### Key Highlights
+### 🏆 Why Lingyu v1.7.0 Outperforms Other Open-Source GUI Agents
 
+| Capability | Lingyu v1.7.0 | UI-TARS-desktop | Microsoft UFO | Self-Operating / Open Interpreter |
+| :--- | :---: | :---: | :---: | :---: |
+| **Repeated Click / Command Speed** | **0.18 ms pixel cache (~180 ms)** | 2–5 s (VLM every step) | 2–4 s | 3–8 s |
+| **Zero-Token Compound Command Chaining** | **✅ Native (<100 ms, 0 tokens)** | ❌ | ❌ | ❌ |
+| **Shareable Voice Skill Workshop** | **✅ 1-click `.json` export/import** | ❌ | Partial | ❌ |
+| **Local Voiceprint + Anti-Cough Guard** | **✅ <8 ms pure DSP, 0 uploads** | ❌ | ❌ | ❌ |
+| **Lossless Selection Magic (No Screenshot)** | **✅ Translate/Summarize/Polish** | ❌ | ❌ | ❌ |
+| **Free 35 ms Local Multilingual ASR** | **✅ SenseVoiceSmall 1-click** | ❌ | ❌ | Manual |
+| **Win + Mac 1-Click Installer + OTA** | **✅ 22 MB SHA-256 OTA** | Manual | Python CLI | CLI |
+
+### Key Highlights (v1.7.0 Moat Features)
+
+- **🧩 Voice Skill Workshop & Zero-Token Compound Command Chaining**
+  - Chain multiple actions naturally in one sentence (e.g., *"Open WeChat then open browser and mute"*) and execute locally in **<100 ms with 0 tokens**.
+  - Create custom multi-step macros by voice and **1-click export/import `.lingyu-skill.json` community skill packs** directly from the Command Deck (with strict step-type allowlist validation) alongside a live **Zero-Token Telemetry HUD**.
+- **🛡️ Local Speaker Verification (Voiceprint) + 3-Layer Anti-Cough Protection**
+  - Pure local `<8 ms` MFCC + F0 voiceprint verification (3-sentence enrollment in Settings) silently ignores other speakers and TV audio — zero audio ever leaves your machine.
+  - Frame-level ZCR/crest gating + utterance harmonic periodicity + native SenseVoice `<|Cough|>` event filtering prevent coughs, sneezes, and keyboard clicks from ever interrupting active tasks.
+- **✨ Lossless Selection Magic (Zero-Screenshot Text Transform)**
+  - Highlight any text or code and say *"translate selection"* / *"summarize selection"* / *"polish selection"* to pass exact lossless text to the LLM (3× faster, 90% fewer tokens, zero OCR typos).
 - **⚡ Free, Ultra-Fast Local Chinese ASR (`0` cloud audio quota)**
   - Integrates quantized **SenseVoiceSmall (int8)** via `sherpa-onnx` behind a Whisper-compatible local HTTP server (`resources/sensevoice/sensevoice_server.py`).
   - Averages **33–42 ms** per utterance on modern CPUs (6 threads tuned), with RMS/peak silence gating and Chinese filler-hallucination filtering.

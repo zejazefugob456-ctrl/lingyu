@@ -10,14 +10,57 @@
   const clearBtn = document.getElementById("mem-clear");
   const dockBtn = document.getElementById("dock-btn");
   const drawer = document.getElementById("lingyu-drawer");
-  const bar = document.getElementById("bar");
+  const hudHits = document.getElementById("hud-hits");
+  const hudTokens = document.getElementById("hud-tokens");
+  const hudVp = document.getElementById("hud-vp");
+  const skillListEl = document.getElementById("skill-list");
+  const skillMsgEl = document.getElementById("skill-msg");
+  const skillExportBtn = document.getElementById("skill-export");
+  const skillImportBtn = document.getElementById("skill-import");
   if (!pill || !drawer || !window.sky?.invoke) return;
+
+  function showSkillMsg(text) {
+    if (!skillMsgEl) return;
+    skillMsgEl.textContent = text;
+    skillMsgEl.hidden = !text;
+    if (text) setTimeout(() => { skillMsgEl.hidden = true; requestAnimationFrame(syncHeight); }, 3000);
+    requestAnimationFrame(syncHeight);
+  }
 
   function render(stats) {
     const s = stats || { commands: 0, variants: 0, items: [] };
     countEl.textContent = String(s.commands);
     totalEl.textContent = String(s.commands);
     varsEl.textContent = String(s.variants);
+
+    if (s.telemetry && hudHits && hudTokens) {
+      hudHits.textContent = String(s.telemetry.zeroTokenHits || 0);
+      const tk = s.telemetry.tokensSaved || 0;
+      hudTokens.textContent = tk >= 1000 ? `${(tk / 1000).toFixed(1)}k` : String(tk);
+    }
+    if (hudVp) {
+      hudVp.textContent = s.voiceprintOn ? "声纹护盾开" : "声纹未启";
+      hudVp.classList.toggle("on", !!s.voiceprintOn);
+    }
+    if (skillListEl && Array.isArray(s.skills)) {
+      skillListEl.innerHTML = "";
+      for (const sk of s.skills) {
+        const chip = document.createElement("button");
+        chip.type = "button";
+        chip.className = "ly-skill-chip";
+        chip.textContent = sk.uses > 0 ? `▶ ${sk.name} ×${sk.uses}` : `▶ ${sk.name}`;
+        chip.title = `点击立即零Token执行（${sk.steps?.length || 1} 步）`;
+        chip.onclick = async () => {
+          try {
+            drawer.hidden = true;
+            requestAnimationFrame(syncHeight);
+            await window.sky.invoke("skillRun", sk.id);
+          } catch {}
+        };
+        skillListEl.appendChild(chip);
+      }
+    }
+
     listEl.innerHTML = "";
     if (!s.items || !s.items.length) {
       const empty = document.createElement("span");
@@ -34,6 +77,25 @@
       listEl.appendChild(chip);
     }
   }
+
+  skillExportBtn?.addEventListener("click", async () => {
+    try {
+      const res = await window.sky.invoke("skillExport");
+      showSkillMsg(`已复制 ${res.count} 个技能包 JSON 到剪贴板，可直接分享！`);
+    } catch {
+      showSkillMsg("导出失败");
+    }
+  });
+
+  skillImportBtn?.addEventListener("click", async () => {
+    try {
+      const res = await window.sky.invoke("skillImport");
+      await refresh();
+      showSkillMsg(`成功安全导入 ${res.imported} 个社区技能！`);
+    } catch (e) {
+      showSkillMsg(e?.message || "请先复制有效的 .lingyu-skill.json 再点导入");
+    }
+  });
 
   function syncHeight() {
     window.__lingyuFit?.();

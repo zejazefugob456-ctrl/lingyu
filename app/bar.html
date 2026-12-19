@@ -76,13 +76,27 @@
         </div>
       </form>
       <section id="lingyu-drawer" class="ly-drawer" hidden>
+        <div class="ly-hud" id="ly-hud">
+          <span>⚡ 0-Token直达 <b id="hud-hits">0</b>次</span>
+          <span>· 省 <b id="hud-tokens">0</b> Token</span>
+          <span id="hud-vp" class="ly-vp-tag">声纹未启</span>
+        </div>
+        <div class="ly-drawer-head">
+          <span>🧩 语音技能工坊（点击直达）</span>
+          <div class="ly-btn-group">
+            <button id="skill-export" type="button" class="ly-clear" title="复制技能包 JSON 分享给社区">导出</button>
+            <button id="skill-import" type="button" class="ly-clear" title="从剪贴板导入 .lingyu-skill.json">导入</button>
+          </div>
+        </div>
+        <div id="skill-list" class="ly-mem-list"></div>
+        <div id="skill-msg" class="ly-skill-msg" hidden></div>
         <div class="ly-drawer-head">
           <span>⚡ 动作记忆（<b id="mem-total">0</b> 条指令 · <b id="mem-vars">0</b> 个坐标）</span>
           <button id="mem-clear" type="button" class="ly-clear">清空</button>
         </div>
         <div id="mem-list" class="ly-mem-list"></div>
         <div class="ly-tips">
-          <span>直达口令：</span>刷新 · 全屏 · 撤回 · 往下翻 · 恢复标签页 · 返回桌面 · 最大化 · 清空记忆
+          <span>超越玩法：</span>说「新建技能 晚安：静音，返回桌面」·「打开微信然后打开浏览器」·「翻译选中 / 总结选中」
         </div>
         <div class="ly-brand-foot">官方免费开源 (GPL-3.0) · 谨防倒卖 · 微信：alpwdx</div>
       </section>

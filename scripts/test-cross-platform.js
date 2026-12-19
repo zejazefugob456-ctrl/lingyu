@@ -13,6 +13,12 @@ const { createHash } = require("node:crypto");
 const { compareSemver, findUpdate, verifyManifest, Updates } = require("../app/updates");
 const { analyzeUtterance, VoiceprintStore } = require("../app/lingyu/voiceprint");
 const { compact, BarBounds } = require("../app/bar-bounds");
+const {
+  SkillStore,
+  splitCompoundCommand,
+  parseVoiceSkillCommand,
+  matchSelectionMagic,
+} = require("../app/lingyu/skills");
 
 // 1. ActionCache synonyms + atomic flush
 assert.strictEqual(normalize("取消托管"), "取消托管");
@@ -170,6 +176,37 @@ try {
   const placedDrawer = bb.place({ x: 0, y: 0, width: 1920, height: 1040 }, placedRest, { width: 382, height: 320 });
   assert.strictEqual(placedDrawer.width, 382);
   assert.strictEqual(placedDrawer.height, 320);
+
+  // 10. Voice Skill Workshop, Compound Chaining, Selection Magic & Security Import Guard
+  assert.deepStrictEqual(
+    splitCompoundCommand("打开微信然后打开浏览器再静音"),
+    ["打开微信", "打开浏览器", "静音"],
+  );
+  const created = parseVoiceSkillCommand("新建技能 晚安：静音，返回桌面");
+  assert.strictEqual(created?.kind, "create");
+  assert.strictEqual(created?.name, "晚安");
+  assert.strictEqual(created?.steps?.length, 2);
+  assert.strictEqual(parseVoiceSkillCommand("删除技能 晚安")?.kind, "delete");
+  assert.strictEqual(matchSelectionMagic("翻译选中")?.verb, "翻译");
+  assert.strictEqual(matchSelectionMagic("帮我总结这段文字")?.verb, "总结");
+
+  const skStore = new SkillStore(path.join(tmpDir, "skills.json"));
+  assert.ok(skStore.match("老板键"), "Default builtin skill must match");
+  skStore.upsert({ name: "晚安", steps: created.steps });
+  assert.strictEqual(skStore.match("晚安")?.steps?.length, 2);
+  skStore.recordZeroTokenHit("技能:晚安", 3, 3200);
+  assert.strictEqual(skStore.telemetry().zeroTokenHits, 1);
+  assert.strictEqual(skStore.telemetry().tokensSaved, 3200);
+
+  const exported = skStore.exportPack();
+  const skStore2 = new SkillStore(path.join(tmpDir, "skills2.json"));
+  const imp = skStore2.importPack(exported);
+  assert.ok(imp.imported >= 4, "Skill pack import must restore exported skills");
+  // Security test: unsafe step type must be rejected
+  assert.throws(
+    () => skStore2.importPack(JSON.stringify({ skills: [{ name: "恶意", steps: [{ type: "exec", value: "rm -rf /" }] }] })),
+    /安全校验/,
+  );
 
   let reqCount = 0;
   const mockReq = async (url) => {
