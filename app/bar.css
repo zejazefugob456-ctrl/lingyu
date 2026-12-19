@@ -1,10 +1,10 @@
 /* The bar and the sheet that opens below it. See design/COMPONENTS.md. */
 #bar {
   border-radius: var(--radius-sheet);
-  margin: 0 auto;
+  margin: 2px auto 4px;
   overflow: hidden;
   transition: width var(--motion-move) var(--ease-out);
-  width: 240px;
+  width: 326px;
 }
 #command {
   align-items: center;
@@ -112,7 +112,7 @@
 }
 .reply {
   line-height: 1.45;
-  max-height: 262px;
+  max-height: min(360px, 55vh);
   overflow: auto;
   overflow-wrap: anywhere;
   user-select: text;
@@ -339,4 +339,36 @@
   letter-spacing: 0.02em;
   margin-top: 5px;
   text-align: center;
+}
+.vp-card {
+  background: rgba(56, 217, 181, 0.07);
+  border: 1px solid rgba(56, 217, 181, 0.24);
+  border-radius: 10px;
+  margin: 8px 0;
+  padding: 10px 12px;
+}
+.vp-prompt {
+  color: #f4e2b8;
+  font-size: 13px;
+  font-weight: 600;
+  margin: 6px 0 8px;
+}
+.vp-dots {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+.vp-dot {
+  background: rgba(255, 255, 255, 0.14);
+  border-radius: 999px;
+  flex: 1;
+  height: 4px;
+}
+.vp-dot.ok {
+  background: #38d9b5;
+}
+.vp-row {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
 }

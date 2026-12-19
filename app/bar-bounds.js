@@ -1,5 +1,5 @@
-// The bar at rest. It only grows when there is something to show.
-const compact = { width: 240, height: 42 };
+// The bar at rest. Matches Lingyu Command Deck minimum size + DPI safety buffer.
+const compact = { width: 332, height: 52 };
 
 // Keep the bar's top center as its anchor. A panel that grows near a
 // display edge may have to shift, but closing it should undo that shift.
@@ -27,7 +27,7 @@ class BarBounds {
   place(area, current, size = compact) {
     const within = (value, low, high) =>
       Math.min(high, Math.max(low, Math.ceil(value)));
-    const width = within(size.width, 180, Math.min(area.width, 480));
+    const width = within(size.width, 308, Math.min(area.width - 16, 540));
     const height = within(size.height, compact.height, area.height - 24);
     if (!current) {
       this.center = area.x + area.width / 2;

@@ -18,6 +18,8 @@ import numpy as np
 import sherpa_onnx
 
 TAG_RE = re.compile(r"<\|[^|]*\|>")
+NON_SPEECH_TAG_RE = re.compile(r"<\|(?:Cough|Sneezing|Laughter|Applause|BGM|Cry|Event_UNK)\|>", re.I)
+FILLER_ONLY_RE = re.compile(r"^[\s\.,!?，。！？、…~·\-嗯啊哦呃咳哈嘶哎唉唔呵嘿呜喂]+$")
 
 
 def watch_stdin():
@@ -132,7 +134,20 @@ def main():
                     stream = recognizer.create_stream()
                     stream.accept_waveform(sr, samples)
                     recognizer.decode_stream(stream)
-                    text = TAG_RE.sub("", stream.result.text).strip()
+                    raw_text = stream.result.text or ""
+                    event_tag = getattr(stream.result, "event", "") or ""
+                    text = TAG_RE.sub("", raw_text).strip()
+                dur_sec = samples.size / float(sr or 16000)
+                has_non_speech_event = bool(NON_SPEECH_TAG_RE.search(raw_text) or NON_SPEECH_TAG_RE.search(event_tag))
+                if not text:
+                    self._send_json(200, {"text": ""})
+                    return
+                if has_non_speech_event and (len(text) <= 2 or FILLER_ONLY_RE.match(text)):
+                    self._send_json(200, {"text": "", "ignored": "non_speech_event"})
+                    return
+                if dur_sec < 1.1 and FILLER_ONLY_RE.match(text):
+                    self._send_json(200, {"text": "", "ignored": "filler_noise"})
+                    return
                 self._send_json(200, {"text": text})
             except Exception as e:
                 self._send_json(500, {"error": str(e)})

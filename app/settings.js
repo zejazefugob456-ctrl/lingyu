@@ -337,6 +337,13 @@ const pages = {
     ];
   },
   voice() {
+    const vp = prefs.voiceprint || {};
+    const vpLevelNames = { loose: "宽松", normal: "标准", strict: "严格" };
+    const vpDetail = !vp.enrolled
+      ? "未录入（点击录入只听本人说话）"
+      : prefs.voiceprintEnabled
+        ? `已开启 · ${vpLevelNames[prefs.voiceprintLevel] || "标准"}`
+        : "已录入 · 暂未开启";
     return [
       toggles(
         tr("Voice"),
@@ -345,6 +352,14 @@ const pages = {
         attempt((on) => set("voice", on)),
       ),
       section("language", tr("Language"), languageName(prefs.language)),
+      prefs.voice &&
+        toggles(
+          "防咳嗽与杂音误打断",
+          "自动过滤咳嗽、清嗓、敲键盘和突发杂音，不打断正在执行的任务",
+          prefs.antiNoiseInterrupt !== false,
+          attempt((on) => set("antiNoiseInterrupt", on)),
+        ),
+      prefs.voice && section("voiceprint", "声纹检测（防他人干扰）", vpDetail),
       prefs.voice &&
         toggles(
           tr("Start listening when Opensky opens"),
@@ -357,6 +372,111 @@ const pages = {
           attempt((on) => set("autoListen", on)),
         ),
       hearing(),
+    ];
+  },
+  voiceprint() {
+    const vp = prefs.voiceprint || { enrolled: false, samples: 0 };
+    const prompts = [
+      "灵驭你好，帮我打开浏览器",
+      "今天天气不错，查一下最新消息",
+      "关闭当前窗口，回到桌面",
+    ];
+    let step = vp.samples >= 3 ? 0 : vp.samples || 0;
+    let busyRec = false;
+    const statusEl = h("p.sp2", null, vp.enrolled
+      ? `已录入 ${vp.samples} 段声纹样本，旁人说话或电视声音将自动忽略。`
+      : "录制 3 句简短语音（每句约 2.6 秒），灵驭将只响应你本人的声音。");
+    const promptEl = h("div.vp-prompt", null, `第 ${step + 1}/3 句：「${prompts[step]}」`);
+    const dots = [0, 1, 2].map((i) =>
+      h("span.vp-dot" + (i < (vp.samples || 0) ? ".ok" : "")),
+    );
+    const recBtn = btn("pri", vp.enrolled ? "重新录入声纹 (第 1/3 句)" : `开始录制第 ${step + 1}/3 句`, async () => {
+      if (busyRec) return;
+      busyRec = true;
+      const isReset = step === 0;
+      recBtn.disabled = true;
+      recBtn.textContent = "正在录制 (请清晰朗读 2.6 秒)…";
+      statusEl.textContent = `请朗读：「${prompts[step]}」`;
+      try {
+        const mic = await navigator.mediaDevices.getUserMedia({
+          audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+        });
+        const ctx = new AudioContext({ sampleRate: 16000 });
+        const chunks = [];
+        try {
+          await ctx.audioWorklet.addModule("audio.js");
+          const node = new AudioWorkletNode(ctx, "pcm");
+          node.port.onmessage = ({ data }) => chunks.push(new Uint8Array(data));
+          ctx.createMediaStreamSource(mic).connect(node).connect(ctx.destination);
+          await ctx.resume();
+          await new Promise((r) => setTimeout(r, 2600));
+        } finally {
+          ctx.close().catch(() => {});
+          mic.getTracks().forEach((t) => t.stop());
+        }
+        const total = chunks.reduce((s, c) => s + c.byteLength, 0);
+        const merged = new Uint8Array(total);
+        let off = 0;
+        for (const c of chunks) { merged.set(c, off); off += c.byteLength; }
+        const res = await sky.invoke("voiceprintEnroll", {
+          audio: merged,
+          rate: 16000,
+          reset: isReset,
+        });
+        if (!res?.ok) {
+          statusEl.textContent = res?.error || "录制失败，请靠近麦克风重试。";
+          recBtn.textContent = `重试第 ${step + 1}/3 句`;
+        } else if (res.done) {
+          statusEl.textContent = "声纹录入完成并已自动开启！";
+          if (res.prefs) applyPrefs(res.prefs);
+          go("voiceprint");
+        } else {
+          step = res.count;
+          dots.forEach((d, idx) => d.classList.toggle("ok", idx < res.count));
+          promptEl.textContent = `第 ${step + 1}/3 句：「${prompts[step]}」`;
+          statusEl.textContent = `已完成 ${res.count}/3 句，请继续录制下一句。`;
+          recBtn.textContent = `开始录制第 ${step + 1}/3 句`;
+        }
+      } catch (e) {
+        statusEl.textContent = "无法访问麦克风：" + reason(e);
+        recBtn.textContent = `重试第 ${step + 1}/3 句`;
+      } finally {
+        busyRec = false;
+        recBtn.disabled = false;
+      }
+    });
+    const clearBtn = vp.enrolled && btn("sec", "清除声纹", async () => {
+      applyPrefs(await sky.invoke("voiceprintClear"));
+    });
+    const levelNames = [
+      ["loose", "宽松（环境嘈杂或感冒时推荐）"],
+      ["normal", "标准（平衡防误拒与防他人干扰）"],
+      ["strict", "严格（多人近距离办公环境推荐）"],
+    ];
+    return [
+      vp.enrolled &&
+        toggles(
+          "启用声纹检测",
+          "仅响应已录入的本人声纹，自动忽略他人说话",
+          prefs.voiceprintEnabled,
+          attempt((on) => set("voiceprintEnabled", on)),
+        ),
+      h(
+        "div.vp-card",
+        null,
+        h("div.vp-dots", null, ...dots),
+        promptEl,
+        statusEl,
+        h("div.vp-row", null, recBtn, clearBtn),
+      ),
+      vp.enrolled &&
+        choices(
+          "匹配严格度",
+          levelNames.map(([value, label]) => ({ value, title: label })),
+          prefs.voiceprintLevel || "normal",
+          attempt((v) => set("voiceprintLevel", v)),
+        ),
+      tip("所有声纹特征均以数学向量形式保存在本机，永不上传任何录音。"),
     ];
   },
   language() {
@@ -613,6 +733,7 @@ const titles = {
   models: ["More models", "ai"],
   switch: ["Switch AI", "ai"],
   voice: ["Voice", "main"],
+  voiceprint: ["声纹检测", "voice"],
   language: ["Language", "voice"],
   ask: ["Ask before", "main"],
   access: ["Access", "main"],
@@ -788,7 +909,7 @@ function applyPrefs(next) {
   if (
     !page ||
     recording ||
-    ["instructions", "models", "language"].includes(page)
+    ["instructions", "models", "language", "voiceprint"].includes(page)
   )
     return;
   const top = $("settings").scrollTop;

@@ -11,6 +11,8 @@ const { WhisperServer } = require("../app/whisper");
 const { local, validate } = require("../app/commands");
 const { createHash } = require("node:crypto");
 const { compareSemver, findUpdate, verifyManifest, Updates } = require("../app/updates");
+const { analyzeUtterance, VoiceprintStore } = require("../app/lingyu/voiceprint");
+const { compact, BarBounds } = require("../app/bar-bounds");
 
 // 1. ActionCache synonyms + atomic flush
 assert.strictEqual(normalize("取消托管"), "取消托管");
@@ -93,6 +95,81 @@ try {
   const found = findUpdate("1.6.0", { version: "1.6.1", asarSha256: validSha });
   assert.strictEqual(found?.version, "1.6.1");
   assert.strictEqual(found?.sha256, validSha);
+
+  // 8. Anti-cough / noise rejection & Voiceprint speaker verification
+  const synthSpeech = (f0, formants, durSec = 0.8, sr = 16000) => {
+    const n = Math.floor(sr * durSec);
+    const buf = Buffer.alloc(n * 2);
+    for (let i = 0; i < n; i++) {
+      const t = i / sr;
+      const env = Math.sin(Math.min(1, i / (sr * 0.05)) * Math.PI * 0.5) *
+                  Math.sin(Math.min(1, (n - i) / (sr * 0.05)) * Math.PI * 0.5);
+      // Glottal harmonic series shaped by vocal tract formants
+      let v = 0;
+      for (let h = 1; h <= 14; h++) {
+        const freq = f0 * h;
+        let gain = 0.08 / h;
+        for (const [fc, bw, amp] of formants) {
+          const d = (freq - fc) / bw;
+          gain += amp / (1 + d * d);
+        }
+        v += gain * Math.sin(2 * Math.PI * freq * t);
+      }
+      const s = Math.max(-32767, Math.min(32767, Math.round(v * env * 6500)));
+      buf.writeInt16LE(s, i * 2);
+    }
+    return buf;
+  };
+  const synthCough = (durSec = 0.32, sr = 16000) => {
+    const n = Math.floor(sr * durSec);
+    const buf = Buffer.alloc(n * 2);
+    let seed = 1234567;
+    const rand = () => { seed = (seed * 16807) % 2147483647; return (seed / 1073741824) - 1; };
+    for (let i = 0; i < n; i++) {
+      const env = Math.exp(-i / (sr * 0.07));
+      const s = Math.max(-32767, Math.min(32767, Math.round(rand() * env * 22000)));
+      buf.writeInt16LE(s, i * 2);
+    }
+    return buf;
+  };
+
+  const coughClip = synthCough(0.32, 16000);
+  const coughRes = analyzeUtterance(coughClip, 16000);
+  assert.strictEqual(coughRes.isSpeech, false, "Cough burst must be rejected");
+
+  const speakerAFormants = [[520, 90, 1.0], [1320, 140, 0.7], [2450, 200, 0.45]];
+  const speakerBFormants = [[820, 110, 1.0], [2180, 160, 0.85], [3150, 220, 0.5]];
+  const a1 = synthSpeech(124, speakerAFormants, 0.8, 16000);
+  const a2 = synthSpeech(128, speakerAFormants, 0.8, 16000);
+  const a3 = synthSpeech(121, speakerAFormants, 0.8, 16000);
+  const aTest = synthSpeech(130, speakerAFormants, 0.75, 16000);
+  const bTest = synthSpeech(242, speakerBFormants, 0.75, 16000);
+
+  assert.strictEqual(analyzeUtterance(aTest, 16000).isSpeech, true, "Human speech must pass anti-cough filter");
+  const vpStore = new VoiceprintStore(path.join(tmpDir, "voiceprint.json"));
+  assert.strictEqual(vpStore.enrollSample(coughClip, 16000, true).ok, false, "Cough must fail enrollment");
+  assert.strictEqual(vpStore.enrollSample(a1, 16000, true).ok, true);
+  assert.strictEqual(vpStore.enrollSample(a2, 16000, false).ok, true);
+  const r3 = vpStore.enrollSample(a3, 16000, false);
+  assert.strictEqual(r3.ok && r3.done, true, "3 samples must complete enrollment");
+
+  const t0 = Date.now();
+  const vSelf = vpStore.verify(aTest, 16000, "normal");
+  const vOther = vpStore.verify(bTest, 16000, "normal");
+  const vpMs = Date.now() - t0;
+  assert.strictEqual(vSelf.ok, true, `Owner voice should match (score=${vSelf.score})`);
+  assert.strictEqual(vOther.ok, false, `Other speaker should be rejected (score=${vOther.score})`);
+  assert.strictEqual(vOther.reason, "other_speaker");
+  assert.ok(vpMs < 200, `Voiceprint verify too slow: ${vpMs}ms`);
+
+  // 9. Floating bar bounds anti-clipping verification
+  assert.ok(compact.width >= 320 && compact.height >= 50, "Compact bar must fit Command Deck without clipping");
+  const bb = new BarBounds();
+  const placedRest = bb.place({ x: 0, y: 0, width: 1920, height: 1040 }, null, compact);
+  assert.ok(placedRest.width >= 320 && placedRest.height >= 50);
+  const placedDrawer = bb.place({ x: 0, y: 0, width: 1920, height: 1040 }, placedRest, { width: 382, height: 320 });
+  assert.strictEqual(placedDrawer.width, 382);
+  assert.strictEqual(placedDrawer.height, 320);
 
   let reqCount = 0;
   const mockReq = async (url) => {

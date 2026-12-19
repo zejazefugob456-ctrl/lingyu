@@ -126,10 +126,12 @@ class LocalVision {
     this.rate = 16000;
     this.speech = new Speech(
       () => {
-        this.interrupt();
-        this.status("Listening…");
+        if (!this.turn) this.status("Listening…");
       },
-      (audio, pending) => this.ask(null, audio, pending),
+      (audio, pending) => {
+        this.interrupt();
+        return this.ask(null, audio, pending);
+      },
       this.prepare,
       this.rate,
     );

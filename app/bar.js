@@ -28,24 +28,26 @@ let prefs,
 const video = document.createElement("video");
 video.muted = true;
 
-// The window is transparent, so it must never be larger than what is drawn.
+// The window is transparent, so it must never clip #bar.lingyu-deck or fractional DPI borders.
 // Grow it before the bar grows and shrink it after, or the edges are cut off.
-let size = { width: 240, height: 42 },
+let size = { width: 332, height: 52 },
   shrink;
 const measure = document.createElement("canvas").getContext("2d");
 function wantedWidth() {
-  if (!$("sheet").hidden || !$("settings").hidden) return 352;
+  const drawer = $("lingyu-drawer");
+  if (!$("sheet").hidden || !$("settings").hidden || (drawer && !drawer.hidden))
+    return 376;
   if (mode === "idle" && (!hint || input.value))
-    return over || input.value ? 320 : 240;
-  if (mode === "listening" && !said) return 190;
+    return over || input.value ? 368 : 326;
+  if (mode === "listening" && !said) return 316;
   const style = getComputedStyle(input);
   measure.font = style.font || style.fontSize + " sans-serif";
-  const extra = { listening: 180, paused: 88 + $("carry").offsetWidth };
+  const extra = { listening: 210, paused: 165 + $("carry").offsetWidth };
   return Math.min(
-    400,
+    460,
     Math.max(
-      220,
-      Math.ceil(measure.measureText(said || hint).width) + (extra[mode] || 118),
+      316,
+      Math.ceil(measure.measureText(said || hint).width) + (extra[mode] || 175),
     ),
   );
 }
@@ -57,18 +59,26 @@ function resize(width, height) {
 function fit() {
   const width = wantedWidth();
   panel.style.width = width + "px";
-  const height = panel.offsetHeight;
-  if (!height) return;
-  resize(Math.max(width, size.width), Math.max(height, size.height));
+  const rect = panel.getBoundingClientRect();
+  const actualW = Math.max(width, Math.ceil(rect.width)) + 6;
+  const actualH = Math.ceil(rect.height || panel.offsetHeight) + 6;
+  if (actualH <= 6) return;
+  resize(Math.max(actualW, size.width), Math.max(actualH, size.height));
   clearTimeout(shrink);
-  shrink = setTimeout(() => resize(width, panel.offsetHeight || height), 430);
+  shrink = setTimeout(() => {
+    const r = panel.getBoundingClientRect();
+    const w = Math.max(wantedWidth(), Math.ceil(r.width)) + 6;
+    const h = Math.ceil(r.height || panel.offsetHeight) + 6;
+    if (h > 6) resize(w, h);
+  }, 430);
 }
+window.__lingyuFit = fit;
 new ResizeObserver(fit).observe(panel);
 // Long pages scroll inside the sheet, so the bar stays in reach.
 function setRoom() {
-  const room = Math.max(160, (screen.availHeight || 800) - 24);
-  $("settings").style.maxHeight = room + "px";
-  $("sheet").style.maxHeight = room - 42 + "px";
+  const room = Math.max(200, (screen.availHeight || 800) - 32);
+  $("settings").style.maxHeight = room - 16 + "px";
+  $("sheet").style.maxHeight = room - 58 + "px";
 }
 setRoom();
 

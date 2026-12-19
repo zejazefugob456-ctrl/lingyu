@@ -1,3 +1,9 @@
+const { isSpeechFrame, analyzeUtterance } = require("./lingyu/voiceprint");
+let speechGuard = null;
+function setSpeechGuard(fn) {
+  speechGuard = typeof fn === "function" ? fn : null;
+}
+
 // The renderer sends 20 ms mono PCM16 blocks at the provider’s native rate.
 function wave(data, rate = 24000) {
   const h = Buffer.alloc(44);
@@ -15,10 +21,8 @@ function wave(data, rate = 24000) {
   h.writeUInt32LE(data.length, 40);
   return "data:audio/wav;base64," + Buffer.concat([h, data]).toString("base64");
 }
-function isLoud(data) {
-  let power = 0;
-  for (let i = 0; i < data.length; i += 2) power += data.readInt16LE(i) ** 2;
-  return power > (data.length / 2) * 350 ** 2;
+function isLoud(data, rate = 24000) {
+  return isSpeechFrame(data, rate);
 }
 function noTranscript(client) {
   // Clear any provisional words so they don't look like an accepted command.
@@ -96,17 +100,17 @@ class Speech {
         this.reset();
       } else return;
     }
-    const loud = isLoud(data);
+    const loud = isLoud(data, this.rate);
     this.parts.push(data);
     if (!this.active) {
       if (this.parts.length > 14) this.parts.shift();
       this.loud = loud ? this.loud + 1 : 0;
-      if (this.loud >= 3) {
+      if (this.loud >= 4) {
         const prefix = this.parts;
         this.start();
         this.parts = prefix;
         this.active = true;
-        this.voicedBlocks = 3;
+        this.voicedBlocks = 4;
         this.partialBlocks = 0;
       }
     } else {
@@ -154,18 +158,34 @@ class Speech {
         const voiced = this.voicedBlocks || 0;
         const pending = this.pending;
         this.pending = null;
-        if (voiced < 5) {
+        if (voiced < 6) {
           pending?.controller?.abort();
           this.reset();
           return;
         }
         const trim = this.quiet > 8 ? Math.min(this.quiet - 8, 12) : 0;
         const slice = trim ? this.parts.slice(0, this.parts.length - trim) : this.parts;
-        const audio = wave(Buffer.concat(slice), this.rate);
+        const rawPcm = Buffer.concat(slice);
+        if (speechGuard) {
+          const verdict = speechGuard(rawPcm, this.rate);
+          if (verdict && verdict.ok === false) {
+            pending?.controller?.abort();
+            this.reset();
+            return;
+          }
+        } else {
+          const analysis = analyzeUtterance(rawPcm, this.rate);
+          if (!analysis.isSpeech) {
+            pending?.controller?.abort();
+            this.reset();
+            return;
+          }
+        }
+        const audio = wave(rawPcm, this.rate);
         this.reset();
         this.submit(audio, pending);
       }
     }
   }
 }
-module.exports = { Speech, wave, isLoud, noTranscript };
+module.exports = { Speech, wave, isLoud, noTranscript, setSpeechGuard };

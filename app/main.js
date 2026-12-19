@@ -93,6 +93,11 @@ const { Setup } = require("./setup-window");
 const { Presence } = require("./presence");
 const { normalizeBaseUrl } = require("./gateway-url");
 const { Updates } = require("./updates");
+const { setSpeechGuard } = require("./speech");
+const { VoiceprintStore, analyzeUtterance } = require("./lingyu/voiceprint");
+const voiceprint = new VoiceprintStore(
+  path.join(app.getPath("userData"), "voiceprint.json"),
+);
 const { permissions, requestMicrophone, OldAccess } = require("./permissions");
 const { compact, BarBounds } = require("./bar-bounds");
 const {
@@ -595,6 +600,10 @@ function settings() {
     startAtLoginError: loginStatus.error,
     startedAtLogin,
     voice: config.voice !== false,
+    antiNoiseInterrupt: config.antiNoiseInterrupt !== false,
+    voiceprintEnabled: config.voiceprintEnabled === true && voiceprint.enrolled(),
+    voiceprintLevel: config.voiceprintLevel || "normal",
+    voiceprint: voiceprint.summary(),
     autoListen: listensOnOpen(config, {
       voiceHere: !!whisper,
       direct: hearsDirectly(),
@@ -639,6 +648,45 @@ function handle(name, fn) {
 handle("set", change);
 handle("account", (login) => account(login === true));
 handle("checkUpdates", checkForUpdates);
+handle("voiceprintEnroll", ({ audio, rate, reset } = {}) => {
+  const res = voiceprint.enrollSample(audio, rate || 24000, !!reset);
+  if (res.ok && res.done) {
+    write({ ...config, voiceprintEnabled: true });
+  }
+  refreshSettings();
+  return { ...res, prefs: settings() };
+});
+handle("voiceprintClear", () => {
+  voiceprint.clear();
+  write({ ...config, voiceprintEnabled: false });
+  refreshSettings();
+  return settings();
+});
+setSpeechGuard((rawPcm, rate) => {
+  if (config.antiNoiseInterrupt !== false) {
+    const analysis = analyzeUtterance(rawPcm, rate);
+    if (!analysis.isSpeech) {
+      return { ok: false, reason: analysis.reason };
+    }
+  }
+  if (config.voiceprintEnabled === true && voiceprint.enrolled()) {
+    const check = voiceprint.verify(
+      rawPcm,
+      rate,
+      config.voiceprintLevel || "normal",
+    );
+    if (!check.ok) {
+      if (!busy && bar?.isVisible()) {
+        ui("partial", `已过滤非本人声音 (${Math.round(check.score * 100)}%)`);
+        setTimeout(() => {
+          if (!busy) ui("partial", "");
+        }, 1800);
+      }
+      return { ok: false, reason: check.reason, score: check.score };
+    }
+  }
+  return { ok: true };
+});
 handle("startAtLogin", (enabled) => {
   if (typeof enabled !== "boolean") throw Error("Choose on or off.");
   login.set(enabled);

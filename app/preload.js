@@ -37,6 +37,8 @@ contextBridge.exposeInMainWorld("sky", {
         "memoryStats",
         "memoryClear",
         "dock",
+        "voiceprintEnroll",
+        "voiceprintClear",
       ].includes(name)
     )
       return ipc.invoke(name, ...args);

@@ -36,16 +36,7 @@
   }
 
   function syncHeight() {
-    if (!bar || !window.sky?.send) return;
-    if (!drawer.hidden) {
-      bar.style.width = "356px";
-      const h = Math.ceil(bar.getBoundingClientRect().height) + 20;
-      window.sky.send("resize", 380, h);
-    } else {
-      bar.style.width = "";
-      const rect = bar.getBoundingClientRect();
-      window.sky.send("resize", Math.ceil(rect.width) + 24, Math.ceil(rect.height) + 20);
-    }
+    window.__lingyuFit?.();
   }
 
   async function refresh() {
@@ -55,6 +46,10 @@
   }
 
   pill.addEventListener("click", async () => {
+    const settingsEl = document.getElementById("settings");
+    const sheetEl = document.getElementById("sheet");
+    if (settingsEl && !settingsEl.hidden) settingsEl.hidden = true;
+    if (sheetEl && !sheetEl.hidden) sheetEl.hidden = true;
     drawer.hidden = !drawer.hidden;
     if (!drawer.hidden) await refresh();
     requestAnimationFrame(syncHeight);
