@@ -1311,14 +1311,39 @@ async function openProgram(name) {
         return;
       }
       if (/\.(?:lnk|url)$/i.test(found.path)) {
-        // Launch via explorer.exe with verbatim quotes so spaced/Chinese shortcut paths
-        // always open at standard user integrity (waking tray apps like QQLive/WeChat/QQ/Chrome/WPS).
-        const child = require("node:child_process").spawn(
-          "explorer.exe",
-          ['"' + found.path + '"'],
-          { windowsVerbatimArguments: true, detached: true, stdio: "ignore" },
-        );
-        child.unref();
+        let sc = null;
+        if (/\.lnk$/i.test(found.path)) {
+          try { sc = shell.readShortcutLink(found.path); } catch {}
+        }
+        const targetExe = sc?.target || "";
+        if (targetExe && driver.focusByExe?.(targetExe)) return;
+        const { spawn } = require("node:child_process");
+        if (targetExe && /\.exe$/i.test(targetExe) && fs.existsSync(targetExe)) {
+          // Spawn the shortcut's real .exe directly with its working dir & args so
+          // single-instance tray apps (QQLive, WeChat, QQ, NetEase, WPS, Chrome) always wake reliably.
+          const args = sc?.args
+            ? (sc.args.match(/(?:[^\s"]+|"[^"]*")+/g) || []).map((a) => a.replace(/^"|"$/g, ""))
+            : [];
+          const cwd = sc?.cwd && fs.existsSync(sc.cwd) ? sc.cwd : path.dirname(targetExe);
+          const child = spawn(targetExe, args, { cwd, detached: true, stdio: "ignore" });
+          child.on("error", () => {
+            const fb = spawn("explorer.exe", ['"' + found.path + '"'], { windowsVerbatimArguments: true, detached: true, stdio: "ignore" });
+            fb.unref();
+          });
+          child.unref();
+        } else {
+          // UWP shortcuts, .url (Steam/Epic), or shell links -> explorer.exe with verbatim quotes
+          const child = spawn(
+            "explorer.exe",
+            ['"' + found.path + '"'],
+            { windowsVerbatimArguments: true, detached: true, stdio: "ignore" },
+          );
+          child.unref();
+        }
+        if (targetExe && driver.focusByExe) {
+          setTimeout(() => { try { driver.focusByExe(targetExe); } catch {} }, 400);
+          setTimeout(() => { try { driver.focusByExe(targetExe); } catch {} }, 1000);
+        }
         return;
       }
       const err = await shell.openPath(found.path);

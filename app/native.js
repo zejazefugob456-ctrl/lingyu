@@ -159,6 +159,9 @@ function windows() {
   const getDIBits = gdi.func("int GetDIBits(void *, void *, uint32_t, uint32_t, _Out_ uint8_t *, const void *, uint32_t)");
   const curProc = k32.func("void *GetCurrentProcess()");
   const curTidFn = k32.func("uint32_t GetCurrentThreadId()");
+  const openProc = k32.func("void *OpenProcess(uint32_t, int, uint32_t)");
+  const queryProcName = k32.func("int QueryFullProcessImageNameW(void *, uint32_t, void *, void *)");
+  const setWinPos = lib.func("int SetWindowPos(void *, intptr_t, int, int, int, int, uint32_t)");
   const openTok = adv.func("int OpenProcessToken(void *, uint32_t, _Out_ void **)");
   const getTokInfo = adv.func("int GetTokenInformation(void *, int, _Out_ uint32_t *, uint32_t, _Out_ uint32_t *)");
   const closeH = k32.func("int CloseHandle(void *)");
@@ -193,6 +196,54 @@ function windows() {
   const _clsBuf = Buffer.alloc(256);
   const _rectBuf = Buffer.alloc(16);
   const _cloakBuf = Buffer.alloc(4);
+  const _pidBuf = Buffer.alloc(4);
+  const _imgBuf = Buffer.alloc(1024);
+  const _imgLenBuf = Buffer.alloc(4);
+  function bringToFront(hwnd) {
+    try {
+      const fg = active();
+      const myTid = curTidFn();
+      const fgTid = fg ? getWinTid(fg, null) : 0;
+      const tgtTid = getWinTid(hwnd, null);
+      const attFg = fgTid && fgTid !== myTid ? attachTid(myTid, fgTid, 1) : 0;
+      const attTgt = tgtTid && tgtTid !== myTid && tgtTid !== fgTid ? attachTid(myTid, tgtTid, 1) : 0;
+      try {
+        if (isIconic(hwnd)) {
+          showWin(hwnd, 9);
+          if (isIconic(hwnd)) showWinAsync(hwnd, 9);
+        } else {
+          showWin(hwnd, 5);
+        }
+        // Topmost pulse bypasses Windows 11 ForegroundLockTimeout without leaving window stuck on top
+        setWinPos(hwnd, -1, 0, 0, 0, 0, 0x0003); // HWND_TOPMOST | SWP_NOSIZE | SWP_NOMOVE
+        setWinPos(hwnd, -2, 0, 0, 0, 0, 0x0003); // HWND_NOTOPMOST | SWP_NOSIZE | SWP_NOMOVE
+        bringTop(hwnd);
+        focus(hwnd);
+        if (isIconic(hwnd)) showWinAsync(hwnd, 9);
+      } finally {
+        if (attTgt) attachTid(myTid, tgtTid, 0);
+        if (attFg) attachTid(myTid, fgTid, 0);
+      }
+      return true;
+    } catch { return false; }
+  }
+  function getWindowExeLower(hwnd) {
+    _pidBuf.writeUInt32LE(0, 0);
+    getWinTid(hwnd, _pidBuf);
+    const pid = _pidBuf.readUInt32LE(0);
+    if (!pid) return "";
+    const h = openProc(0x1000, 0, pid); // PROCESS_QUERY_LIMITED_INFORMATION
+    if (!h) return "";
+    try {
+      _imgLenBuf.writeUInt32LE(512, 0);
+      if (!queryProcName(h, 0, _imgBuf, _imgLenBuf)) return "";
+      const len = _imgLenBuf.readUInt32LE(0);
+      if (!len) return "";
+      return _imgBuf.toString("utf16le", 0, len * 2).toLowerCase();
+    } finally {
+      closeH(h);
+    }
+  }
   function readRealWindowTitle(hwnd) {
     if (!isVisible(hwnd)) return "";
     const ex = getWinLong(hwnd, -20); // GWL_EXSTYLE
@@ -259,29 +310,50 @@ function windows() {
         hwnd = getNextWin(hwnd, 2);
       }
       if (!best) return null;
-      try {
-        const fg = active();
-        const myTid = curTidFn();
-        const fgTid = fg ? getWinTid(fg, null) : 0;
-        const tgtTid = getWinTid(best.hwnd, null);
-        const attFg = fgTid && fgTid !== myTid ? attachTid(myTid, fgTid, 1) : 0;
-        const attTgt = tgtTid && tgtTid !== myTid && tgtTid !== fgTid ? attachTid(myTid, tgtTid, 1) : 0;
-        try {
-          if (isIconic(best.hwnd)) {
-            showWin(best.hwnd, 9); // SW_RESTORE
-            if (isIconic(best.hwnd)) showWinAsync(best.hwnd, 9);
-          } else {
-            showWin(best.hwnd, 5); // SW_SHOW
-          }
-          bringTop(best.hwnd);
-          focus(best.hwnd);
-          if (isIconic(best.hwnd)) showWinAsync(best.hwnd, 9);
-        } finally {
-          if (attTgt) attachTid(myTid, tgtTid, 0);
-          if (attFg) attachTid(myTid, fgTid, 0);
-        }
-      } catch {}
+      bringToFront(best.hwnd);
       return { title: best.title };
+    },
+    focusByExe(exePathOrName) {
+      if (typeof exePathOrName !== "string" || !exePathOrName.trim()) return null;
+      const base = exePathOrName.trim().replace(/^.*[\\/]/, "").toLowerCase();
+      if (!base.endsWith(".exe")) return null;
+      let best = null; // { hwnd, area }
+      let hwnd = getTopWin(null);
+      let guard = 0;
+      while (hwnd && ++guard < 2000) {
+        try {
+          if (isVisible(hwnd)) {
+            const ex = getWinLong(hwnd, -20);
+            if (!((ex & 0x00000080) || (ex & 0x08000000))) {
+              let cloaked = false;
+              if (dwmAttr) {
+                _cloakBuf.writeUInt32LE(0, 0);
+                if (dwmAttr(hwnd, 14, _cloakBuf, 4) === 0 && _cloakBuf.readUInt32LE(0) !== 0) cloaked = true;
+              }
+              if (!cloaked) {
+                let area = 0;
+                const iconic = !!isIconic(hwnd);
+                if (iconic) {
+                  area = 100000;
+                } else if (getWinRect(hwnd, _rectBuf)) {
+                  const w = _rectBuf.readInt32LE(8) - _rectBuf.readInt32LE(0);
+                  const h = _rectBuf.readInt32LE(12) - _rectBuf.readInt32LE(4);
+                  if (w >= 160 && h >= 100) area = w * h;
+                }
+                if (area > 0) {
+                  const img = getWindowExeLower(hwnd);
+                  if (img && (img.endsWith("\\" + base) || img === base)) {
+                    if (!best || area > best.area) best = { hwnd, area };
+                  }
+                }
+              }
+            }
+          }
+        } catch {}
+        hwnd = getNextWin(hwnd, 2);
+      }
+      if (!best) return null;
+      return bringToFront(best.hwnd) ? { exe: base } : null;
     },
     listMinimizedWindows() {
       const buf = Buffer.alloc(512);
