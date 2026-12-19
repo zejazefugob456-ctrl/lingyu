@@ -415,12 +415,22 @@ try {
   pet.roguelikeResetRunes();
   assert.ok(pet.snapshot().roguelike.chips > chipsBeforeRespec, "Free respec must refund all chips");
 
-  // Push through Wave 5 Boss -> must offer 3-pick Roguelike Relics
-  for (let w = 1; w <= 5; w++) pet.roguelikeWaveClear();
+  // Push through Wave 5 Boss -> must offer 3-pick Roguelike Relics & unlock Map 2
+  for (let w = 1; w <= 5; w++) pet.roguelikeWaveClear({ hadGoblin: w === 2 });
   const pending = pet.snapshot().roguelike.pendingChoice;
   assert.strictEqual(pending?.length, 3, "Boss Wave 5 must offer 3 Roguelike Relics");
   pet.roguelikePickRelic(pending[0]);
   assert.strictEqual(pet.snapshot().roguelike.relics.length, 1);
+
+  // Map selection (unlocked Map 2 succeeds, locked Map 6 rejects) + Endless Abyss Mode
+  pet.roguelikeSelectMap("quantum_lab", "map");
+  assert.strictEqual(pet.snapshot().roguelike.mapId, "quantum_lab");
+  assert.throws(() => pet.roguelikeSelectMap("omega_core", "map"), /才能解锁/);
+  pet.roguelikeSelectMap("quantum_lab", "endless");
+  assert.strictEqual(pet.snapshot().roguelike.playMode, "endless");
+  pet.roguelikeWaveClear();
+  assert.strictEqual(pet.snapshot().roguelike.bestEndless, 1);
+  assert.ok(pet.snapshot().roguelike.squad.pack.enemies.length >= 3, "Wave pack must spawn 3+ enemies");
 
   // Offline idle loot test (60 minutes elapsed)
   const offRes = pet.roguelikeClaimOffline(Date.now() + 60 * 60 * 1000);

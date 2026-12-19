@@ -31,10 +31,11 @@ const {
 } = require("./cat-data");
 const { writeVault, readVault, verifyGiftCode } = require("./cat-vault");
 const {
-  CYBER_ZONES,
+  CYBER_MAPS,
   ROGUE_RELICS,
   RUNE_TREE,
   defaultRoguelikeState,
+  getMap,
   runeCost,
   computeRuneBonuses,
   resolveWaveClear,
@@ -1231,11 +1232,28 @@ class CatSanctuary {
   }
 
   // --- Cyber-Cat Taskbar Hero (Idle Roguelike) Methods ---
-  roguelikeWaveClear(rng = Math.random) {
+  roguelikeWaveClear(opts = {}) {
     this.ensureDailyReset();
-    const res = resolveWaveClear(this, { rng });
+    const res = resolveWaveClear(this, opts);
     this.save();
     return { ...res, snapshot: this.snapshot() };
+  }
+
+  roguelikeSelectMap(mapId, playMode = "map") {
+    const rl = this.state.roguelike;
+    if (playMode === "endless") {
+      rl.playMode = "endless";
+      this.save();
+      return { message: `♾️ 已进入【无尽深渊】第 ${rl.endlessWave || 1} 波！`, snapshot: this.snapshot() };
+    }
+    const m = getMap(mapId);
+    if ((rl.bestWave || 1) < m.minWave) {
+      throw Error(`需先推进至第 ${m.minWave} 波才能解锁【${m.name}】`);
+    }
+    rl.playMode = "map";
+    rl.mapId = m.id;
+    this.save();
+    return { message: `${m.icon} 已切换挂机地图：【${m.name}】（${m.bonus}）`, snapshot: this.snapshot() };
   }
 
   roguelikePickRelic(relicId) {
@@ -1390,6 +1408,11 @@ class CatSanctuary {
       roguelike: {
         ...this.state.roguelike,
         squad: computeSquadStats(this),
+        maps: CYBER_MAPS.map((m) => ({
+          ...m,
+          unlocked: (this.state.roguelike.bestWave || 1) >= m.minWave,
+          active: (this.state.roguelike.playMode || "map") === "map" && (this.state.roguelike.mapId || "neon_market") === m.id,
+        })),
         pendingRelicObjs: (this.state.roguelike.pendingChoice || []).map((id) => ROGUE_RELICS.find((r) => r.id === id)).filter(Boolean),
         relicObjs: (this.state.roguelike.relics || []).map((id) => ROGUE_RELICS.find((r) => r.id === id)).filter(Boolean),
         runeNodes: RUNE_TREE.map((r) => ({

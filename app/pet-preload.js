@@ -21,6 +21,7 @@ const ALLOWED_INVOKE = [
   "pet:redeemCode",
   "pet:claimMilestone",
   "pet:rlWaveClear",
+  "pet:rlSelectMap",
   "pet:rlPickRelic",
   "pet:rlSetSquad",
   "pet:rlUpgradeRune",

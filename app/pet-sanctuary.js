@@ -139,13 +139,27 @@
           </div>
 
           <div class="card">
-            <div class="card-title"><span>🐱 切换出战 / 桌面伴随灵猫（已拥有 ${snap.cats.length}/16）</span></div>
-            <div class="cat-strip">
+            <div class="card-title"><span>🐱 切换灵猫（${snap.cats.length}/16） & 🛡️ 快捷神装穿戴/强化</span></div>
+            <div class="cat-strip" style="margin-bottom:8px">
               ${snap.cats.map((c) => `
                 <div class="cat-mini ${c.id === cat.id ? "active" : ""}" data-select-cat="${c.id}">
                   <img src="../assets/pet/${c.portrait}" alt="${c.name}" />
                   <div style="color:${rarityColor(c.rarity)};font-weight:700">${c.rarity} Lv.${c.lv}</div>
                   <div style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${c.nickname}</div>
+                </div>
+              `).join("")}
+            </div>
+            <div class="list-grid">
+              ${snap.gears.slice(0, 6).map((g) => `
+                <div class="item-row" style="padding:7px">
+                  <div>
+                    <h4 style="font-size:12px;color:${rarityColor(g.template.rarity)}">[${g.template.rarity}] ${g.template.name} ${g.plus ? `+${g.plus}` : ""} ${g.equippedBy === cat.id ? "✅" : ""}</h4>
+                    <p>ATK+${g.stats.atk} HP+${g.stats.hp} CRIT+${g.stats.crit}%</p>
+                  </div>
+                  <div style="display:flex;gap:4px">
+                    <button class="sm-btn" data-equip="${g.uid}">穿</button>
+                    <button class="sm-btn" data-enhance="${g.uid}">强</button>
+                  </div>
                 </div>
               `).join("")}
             </div>
@@ -181,12 +195,20 @@
           <button class="gold-btn" data-pull="10">${gachaBanner === "fish" ? "十连抽（900🐟）" : "十连必出 SR+（10🎫 或 1500💎）"}</button>
         </div>
         <div style="margin-top:14px;padding-top:10px;border-top:1px solid rgba(255,255,255,0.08)">
-          <div class="card-title"><span>🌟 星尘保底兑换商店（每次抽卡必返星尘，当前：${snap.currencies.stardust || 0} 🌟）</span></div>
-          <div class="list-grid">
+          <div class="card-title"><span>🌟 星尘保底兑换（当前：${snap.currencies.stardust || 0} 🌟） & 🛒 常用补给商店</span></div>
+          <div class="list-grid" style="margin-bottom:8px">
             ${(snap.catalog.stardustShop || []).map((sd) => `
               <div class="item-row">
                 <div><h4>${sd.icon} ${sd.name}</h4><p>${sd.desc}</p></div>
                 <button class="sm-btn" data-stardust="${sd.id}">${sd.cost} 🌟</button>
+              </div>
+            `).join("")}
+          </div>
+          <div class="list-grid">
+            ${snap.catalog.shop.slice(0, 6).map((it) => `
+              <div class="item-row" style="padding:7px">
+                <div><h4 style="font-size:12px">${it.icon} ${it.name}</h4><p>${it.desc}</p></div>
+                <button class="sm-btn" data-buy="${it.id}">${it.priceFish ? `${it.priceFish}🐟` : `${it.priceGem}💎`}</button>
               </div>
             `).join("")}
           </div>
@@ -492,15 +514,27 @@
       <div style="display:flex;flex-direction:column;gap:12px">
         <div class="card">
           <div class="card-title">
-            <span>🎮 赛博猫域 · 任务栏挂机肉鸽（第 ${rl.wave || 1} 波 · 最高 ${rl.bestWave || 1} 波 · 芯片 🧩 ${rl.chips || 0}）</span>
+            <span>🗺️ 自由选图与无尽深渊（当前：${rl.playMode === "endless" ? `♾️ 无尽第 ${rl.endlessWave || 1} 波（最高 ${rl.bestEndless || 0}）` : `第 ${rl.wave || 1} 波（最高 ${rl.bestWave || 1}）`} · 芯片 🧩 ${rl.chips || 0}）</span>
             <div style="display:flex;gap:6px">
-              <button class="sm-btn" id="btn-rl-offline">🌙 领离线收益</button>
-              <button class="sm-btn" id="btn-rl-reset-run">🔄 转生重开</button>
-              <button class="sm-btn" id="btn-rl-mode">${rl.overlayMode === "single" ? "切回任务栏战带" : "切换单猫伴侣"}</button>
+              <button class="${rl.playMode === "endless" ? "gold-btn" : "sm-btn"}" id="btn-rl-endless">♾️ 无尽深渊</button>
+              <button class="sm-btn" id="btn-rl-offline">🌙 领离线</button>
+              <button class="sm-btn" id="btn-rl-reset-run">🔄 转生</button>
+              <button class="sm-btn" id="btn-rl-mode">${rl.overlayMode === "single" ? "切战带" : "切单猫"}</button>
             </div>
           </div>
+          <div class="list-grid-3" style="margin-bottom:10px">
+            ${(rl.maps || []).map((m) => `
+              <div class="item-row" style="border-color:${m.active ? m.accent : "rgba(255,255,255,0.1)"};opacity:${m.unlocked ? 1 : 0.45}">
+                <div>
+                  <h4 style="color:${m.accent}">${m.icon} ${m.name} ${m.active ? "✅" : ""}</h4>
+                  <p>${m.bonus} · Boss:${m.bossName}</p>
+                </div>
+                <button class="sm-btn" data-select-map="${m.id}" ${m.unlocked ? "" : "disabled"}>${m.unlocked ? (m.active ? "挂机中" : "切换") : `W${m.minWave}解锁`}</button>
+              </div>
+            `).join("")}
+          </div>
           <p style="font-size:12px;color:#cfd8ea;margin-bottom:8px">
-            当前小队战力：<b>DPS ${sq.dps || 45}</b> · 暴击 <b>${sq.critChance || 15}%</b> · 攻速 <b>×${sq.spdMult || 1}</b> · 每次用灵驭控电脑触发 <b>⚡超频×2狂暴</b>！
+            当前小队战力：<b>DPS ${sq.dps || 45}</b> · 暴击 <b>${sq.critChance || 15}%</b> · 攻速 <b>×${sq.spdMult || 1}</b> · 每次用灵驭控电脑触发 <b>⚡超频×2狂暴</b>（点任务栏战场还能放 ⚡天降神雷）！
           </p>
           <div class="card-title" style="margin-top:4px"><span>🐱 点击编排任务栏 3 猫出战小队（已选 ${squadSet.size}/3，2猫+12% / 3猫+25% 协同伤害）</span></div>
           <div class="cat-strip">
@@ -543,11 +577,15 @@
       </div>`;
   }
 
+  function renderWelfare() {
+    return `${renderCodex()}<div style="margin-top:12px">${renderJobs()}</div>`;
+  }
+
   function render() {
     if (!snap) return;
     renderHeader();
     document.querySelectorAll(".tab-btn").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
-    const views = { roguelike: renderRoguelike, care: renderCare, gacha: renderGacha, battle: renderBattle, jobs: renderJobs, gear: renderGear, codex: renderCodex };
+    const views = { roguelike: renderRoguelike, care: renderCare, gacha: renderGacha, welfare: renderWelfare, battle: renderBattle, jobs: renderWelfare, gear: renderCare, codex: renderWelfare };
     $("content").innerHTML = (views[tab] || renderRoguelike)();
     bindEvents();
   }
@@ -647,6 +685,12 @@
     document.querySelectorAll("[data-upgrade-rune]").forEach((el) => {
       el.onclick = () => call("pet:rlUpgradeRune", el.dataset.upgradeRune);
     });
+    document.querySelectorAll("[data-select-map]").forEach((el) => {
+      el.onclick = () => call("pet:rlSelectMap", el.dataset.selectMap, "map");
+    });
+    if ($("btn-rl-endless")) {
+      $("btn-rl-endless").onclick = () => call("pet:rlSelectMap", snap.roguelike?.mapId || "neon_market", "endless");
+    }
     if ($("btn-rl-respec")) $("btn-rl-respec").onclick = () => call("pet:rlResetRunes");
     if ($("btn-rl-reset-run")) $("btn-rl-reset-run").onclick = () => call("pet:rlResetRun");
     if ($("btn-rl-offline")) $("btn-rl-offline").onclick = () => call("pet:rlClaimOffline");
