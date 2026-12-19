@@ -282,11 +282,43 @@ const SYNERGIES = [
 ];
 
 const DAILY_QUESTS = [
-  { id: "q_care",   name: "贴心铲屎官",   desc: "喂食或抚摸猫咪 3 次",   target: 3, rewardFish: 300, rewardGem: 60,  rewardTicket: 0 },
-  { id: "q_job",    name: "勤劳致富喵",   desc: "派遣或领取打工 1 次",   target: 1, rewardFish: 400, rewardGem: 80,  rewardTicket: 0 },
-  { id: "q_battle", name: "勇闯猫域副本", desc: "完成任意战斗 2 次",     target: 2, rewardFish: 500, rewardGem: 100, rewardTicket: 1 },
-  { id: "q_gacha",  name: "欧皇祈愿时刻", desc: "进行任意扭蛋 1 次",     target: 1, rewardFish: 300, rewardGem: 80,  rewardTicket: 0 },
-  { id: "q_voice",  name: "灵驭人猫合一", desc: "使用灵驭语音控电脑 3 次", target: 3, rewardFish: 500, rewardGem: 120, rewardTicket: 1 },
+  { id: "q_care",   name: "贴心铲屎官",   desc: "喂食或抚摸猫咪 3 次",     target: 3, rewardFish: 300, rewardGem: 60,  rewardTicket: 0, actPts: 20 },
+  { id: "q_job",    name: "勤劳致富喵",   desc: "派遣或领取打工 1 次",     target: 1, rewardFish: 400, rewardGem: 80,  rewardTicket: 0, actPts: 20 },
+  { id: "q_battle", name: "勇闯猫域副本", desc: "完成任意战斗 2 次",       target: 2, rewardFish: 500, rewardGem: 100, rewardTicket: 1, actPts: 25 },
+  { id: "q_gacha",  name: "欧皇祈愿时刻", desc: "进行任意扭蛋 1 次",       target: 1, rewardFish: 300, rewardGem: 80,  rewardTicket: 0, actPts: 15 },
+  { id: "q_voice",  name: "灵驭人猫合一", desc: "使用灵驭语音控电脑 3 次", target: 3, rewardFish: 500, rewardGem: 120, rewardTicket: 1, actPts: 20 },
+];
+
+const ASCENSION_GATES = [
+  { tier: 0, maxLv: 20, nextMaxLv: 40, costCores: 4,  costFish: 1200, costGem: 80,  title: "一阶觉醒", mult: 1.00 },
+  { tier: 1, maxLv: 40, nextMaxLv: 60, costCores: 10, costFish: 3600, costGem: 200, title: "二阶超凡", mult: 1.18 },
+  { tier: 2, maxLv: 60, nextMaxLv: 80, costCores: 22, costFish: 9000, costGem: 420, title: "三阶圣灵", mult: 1.40 },
+  { tier: 3, maxLv: 80, nextMaxLv: 100,costCores: 45, costFish: 20000,costGem: 800, title: "终阶神域", mult: 1.68 },
+  { tier: 4, maxLv: 100,nextMaxLv: 100,costCores: 0,  costFish: 0,    costGem: 0,   title: "满阶巅峰", mult: 2.00 },
+];
+
+const CHECKIN_REWARDS = [
+  { day: 1, label: "300🐟 + 60💎",       fish: 300, gem: 60,  tickets: 0, cores: 0, stardust: 0 },
+  { day: 2, label: "500🐟 + 2强化石",    fish: 500, gem: 80,  tickets: 0, cores: 1, stardust: 30, stones: 2 },
+  { day: 3, label: "2🎫 扭蛋券 + 120💎", fish: 0,   gem: 120, tickets: 2, cores: 0, stardust: 40 },
+  { day: 4, label: "700🐟 + 3🔮 灵核",   fish: 700, gem: 100, tickets: 0, cores: 3, stardust: 50 },
+  { day: 5, label: "300💎 + 100🌟 星尘", fish: 0,   gem: 300, tickets: 1, cores: 2, stardust: 100 },
+  { day: 6, label: "3🎫 扭蛋券 + 4🔮",   fish: 800, gem: 160, tickets: 3, cores: 4, stardust: 80 },
+  { day: 7, label: "🌟SSR随机猫 + 5🎫",  fish: 1200,gem: 500, tickets: 5, cores: 6, stardust: 200, ssrBox: true },
+];
+
+const ACTIVITY_CHESTS = [
+  { pts: 20,  label: "20 活跃",  fish: 250, gem: 40,  cores: 0, tickets: 0 },
+  { pts: 50,  label: "50 活跃",  fish: 450, gem: 80,  cores: 2, tickets: 0 },
+  { pts: 80,  label: "80 活跃",  fish: 700, gem: 120, cores: 3, tickets: 0 },
+  { pts: 100, label: "100 活跃", fish: 1000,gem: 180, cores: 4, tickets: 1 },
+];
+
+const STARDUST_SHOP = [
+  { id: "sd_ticket", name: "灵猫扭蛋券 ×1",  icon: "🎫", cost: 80,  desc: "用抽卡返还的星尘稳定换券" },
+  { id: "sd_cores",  name: "灵核碎片 ×3",    icon: "🔮", cost: 90,  desc: "Lv.20/40/60/80 等级突破刚需" },
+  { id: "sd_stones", name: "星晶强化石 ×5",  icon: "💠", cost: 60,  desc: "快速强化神装至 +15" },
+  { id: "sd_ssr",    name: "SSR 灵猫召唤箱", icon: "🎁", cost: 680, desc: "必得一只随机 SSR 稀有灵猫！" },
 ];
 
 module.exports = {
@@ -303,4 +335,8 @@ module.exports = {
   WORLD_BOSSES,
   SYNERGIES,
   DAILY_QUESTS,
+  ASCENSION_GATES,
+  CHECKIN_REWARDS,
+  ACTIVITY_CHESTS,
+  STARDUST_SHOP,
 };

@@ -6,6 +6,7 @@
 // 8 Multi-Slot Idle Jobs with Random Events, Gear Enhancement, Synergies, Quests & Voice Hooks.
 
 const fs = require("node:fs");
+const os = require("node:os");
 const path = require("node:path");
 const {
   ELEMENTS,
@@ -21,7 +22,12 @@ const {
   WORLD_BOSSES,
   SYNERGIES,
   DAILY_QUESTS,
+  ASCENSION_GATES,
+  CHECKIN_REWARDS,
+  ACTIVITY_CHESTS,
+  STARDUST_SHOP,
 } = require("./cat-data");
+const { writeVault, readVault, verifyGiftCode } = require("./cat-vault");
 
 const CAT_BY_ID = Object.fromEntries(CAT_CATALOG.map((c) => [c.id, c]));
 const ITEM_BY_ID = Object.fromEntries(SHOP_ITEMS.map((i) => [i.id, i]));
@@ -47,7 +53,11 @@ function todayKey() {
 }
 
 function expForNextLevel(lv) {
-  return Math.round(100 * Math.pow(lv, 1.38));
+  return Math.round(180 * Math.pow(lv, 1.85) + lv * 95);
+}
+
+function trainerExpForNext(lv) {
+  return Math.round(220 * Math.pow(lv, 1.55));
 }
 
 function parsePetVoiceCommand(text) {
@@ -87,16 +97,20 @@ class CatSanctuary {
   defaultState() {
     const now = Date.now();
     return {
-      version: 2,
+      version: 3,
       createdAt: now,
       lastTickAt: now,
       desktopVisible: true,
       activeCatId: "r_mimi",
+      trainerLv: 1,
+      trainerExp: 0,
       currencies: {
         fish: 680,
         gem: 360,
         tickets: 3,
         stones: 6,
+        stardust: 40,
+        cores: 2,
       },
       pity: {
         cat: 0,
@@ -109,6 +123,7 @@ class CatSanctuary {
           nickname: "元气咪咪",
           lv: 1,
           exp: 0,
+          ascension: 0,
           stars: 0,
           shards: 0,
           evo: 0,
@@ -141,22 +156,55 @@ class CatSanctuary {
         bestBossDamage: {},
         dailyDate: todayKey(),
         dailyCleared: {},
+        dailyVoiceCount: 0,
+        dailyActivity: 0,
+        activityClaimed: {},
+        checkInDay: 0,
+        lastCheckInDate: "",
+        redeemedCodes: [],
         questDate: todayKey(),
         questProg: {},
         questClaimed: {},
         gachaHistory: [],
+        tamperAlerts: 0,
       },
     };
   }
 
+  vaultPath() {
+    if (!this.filePath) return "";
+    return this.filePath.endsWith(".json")
+      ? this.filePath.replace(/\.json$/i, ".vault")
+      : `${this.filePath}.vault`;
+  }
+
   load() {
+    const vp = this.vaultPath();
+    // 1. Prefer authenticated AES-256-GCM + HMAC vault
+    if (vp && fs.existsSync(vp)) {
+      const res = readVault(vp);
+      if (res.ok && res.data?.cats && res.data?.currencies) {
+        this.state = this.mergeDefaults(res.data);
+        this.ensureDailyReset();
+        this.tick();
+        return;
+      }
+      // Tamper detected: reset cleanly and record alert
+      this.state = this.defaultState();
+      this.state.progress.tamperAlerts = 1;
+      this.save();
+      return;
+    }
+    // 2. One-time migration from legacy plaintext cat-pet.json -> encrypted .vault
     try {
       if (this.filePath && fs.existsSync(this.filePath)) {
         const raw = JSON.parse(fs.readFileSync(this.filePath, "utf8"));
         if (raw && raw.cats && raw.currencies) {
-          this.state = { ...this.defaultState(), ...raw };
+          this.state = this.mergeDefaults(raw);
           this.ensureDailyReset();
           this.tick();
+          this.save();
+          try { fs.unlinkSync(this.filePath); } catch {}
           return;
         }
       }
@@ -165,13 +213,48 @@ class CatSanctuary {
     this.save();
   }
 
+  mergeDefaults(raw) {
+    const def = this.defaultState();
+    return {
+      ...def,
+      ...raw,
+      currencies: { ...def.currencies, ...(raw.currencies || {}) },
+      pity: { ...def.pity, ...(raw.pity || {}) },
+      progress: { ...def.progress, ...(raw.progress || {}) },
+    };
+  }
+
   save() {
-    if (!this.filePath) return;
+    const vp = this.vaultPath();
+    if (vp) {
+      try { writeVault(vp, this.state); } catch {}
+    }
+    this.mirrorToOwnerConsole();
+  }
+
+  mirrorToOwnerConsole() {
     try {
-      fs.mkdirSync(path.dirname(this.filePath), { recursive: true });
-      const tmp = `${this.filePath}.${process.pid}.tmp`;
-      fs.writeFileSync(tmp, JSON.stringify(this.state, null, 2), { mode: 0o600 });
-      fs.renameSync(tmp, this.filePath);
+      const adminDir = path.join(os.homedir(), "Desktop", "灵猫数据总控台");
+      if (!fs.existsSync(adminDir)) return;
+      const summary = {
+        updatedAt: new Date().toISOString(),
+        host: os.hostname(),
+        user: os.userInfo().username,
+        trainerLv: this.state.trainerLv || 1,
+        currencies: this.state.currencies,
+        catCount: Object.keys(this.state.cats || {}).length,
+        activeCat: this.state.cats[this.state.activeCatId],
+        progress: {
+          clearedCount: this.state.progress.clearedStages?.length || 0,
+          bestTower: this.state.progress.bestTower || 0,
+          checkInDay: this.state.progress.checkInDay || 0,
+          dailyActivity: this.state.progress.dailyActivity || 0,
+          totalPulls: this.state.pity?.totalPulls || 0,
+          tamperAlerts: this.state.progress.tamperAlerts || 0,
+        },
+        vaultSecured: true,
+      };
+      fs.writeFileSync(path.join(adminDir, "live-status.json"), JSON.stringify(summary, null, 2), "utf8");
     } catch {}
   }
 
@@ -180,12 +263,32 @@ class CatSanctuary {
     if (this.state.progress.dailyDate !== today) {
       this.state.progress.dailyDate = today;
       this.state.progress.dailyCleared = {};
+      this.state.progress.dailyVoiceCount = 0;
+      this.state.progress.dailyActivity = 0;
+      this.state.progress.activityClaimed = {};
     }
     if (this.state.progress.questDate !== today) {
       this.state.progress.questDate = today;
       this.state.progress.questProg = {};
       this.state.progress.questClaimed = {};
     }
+  }
+
+  addTrainerExp(amount) {
+    if (!amount || amount <= 0) return;
+    this.state.trainerLv = this.state.trainerLv || 1;
+    this.state.trainerExp = (this.state.trainerExp || 0) + amount;
+    while (this.state.trainerLv < 60 && this.state.trainerExp >= trainerExpForNext(this.state.trainerLv)) {
+      this.state.trainerExp -= trainerExpForNext(this.state.trainerLv);
+      this.state.trainerLv++;
+      this.state.currencies.gem += 50;
+      this.state.currencies.cores += 1;
+    }
+  }
+
+  addActivity(pts) {
+    this.ensureDailyReset();
+    this.state.progress.dailyActivity = Math.min(120, (this.state.progress.dailyActivity || 0) + pts);
   }
 
   bumpQuest(id, n = 1) {
@@ -233,14 +336,15 @@ class CatSanctuary {
     if (!cat || !tpl) return null;
     const rarity = RARITIES[tpl.rarity] || RARITIES.R;
     const evo = EVOLUTIONS[cat.evo] || EVOLUTIONS[0];
-    const lvScale = 1 + (cat.lv - 1) * 0.095;
+    const asc = ASCENSION_GATES[cat.ascension || 0] || ASCENSION_GATES[0];
+    const lvScale = 1 + (cat.lv - 1) * 0.085;
     const starScale = 1 + (cat.stars || 0) * rarity.shardBonus;
     const bondScale = 1 + Math.min(200, cat.bond || 0) * 0.0012;
     const moodBonus = (cat.mood || 50) >= 80 ? 1.06 : 1.0;
 
-    let hp = tpl.base.hp * lvScale * starScale * evo.mult * bondScale + (cat.trainBonus?.hp || 0);
-    let atk = tpl.base.atk * lvScale * starScale * evo.mult * bondScale * moodBonus + (cat.trainBonus?.atk || 0);
-    let def = tpl.base.def * lvScale * starScale * evo.mult * bondScale + (cat.trainBonus?.def || 0);
+    let hp = tpl.base.hp * lvScale * starScale * evo.mult * asc.mult * bondScale + (cat.trainBonus?.hp || 0);
+    let atk = tpl.base.atk * lvScale * starScale * evo.mult * asc.mult * bondScale * moodBonus + (cat.trainBonus?.atk || 0);
+    let def = tpl.base.def * lvScale * starScale * evo.mult * asc.mult * bondScale + (cat.trainBonus?.def || 0);
     let spd = tpl.base.spd + Math.floor((cat.lv - 1) * 0.6) + (cat.trainBonus?.spd || 0);
     let crit = tpl.base.crit + (cat.stars || 0) * 1.5;
     let cdmg = tpl.base.cdmg + (cat.evo || 0) * 8;
@@ -274,17 +378,41 @@ class CatSanctuary {
 
   addExp(catId, amount) {
     const cat = this.state.cats[catId];
-    if (!cat || amount <= 0) return { leveledUp: false, lv: cat?.lv || 1 };
+    if (!cat || amount <= 0) return { leveledUp: false, lv: cat?.lv || 1, capped: false };
+    const gate = ASCENSION_GATES[cat.ascension || 0] || ASCENSION_GATES[0];
+    const maxLv = gate.maxLv;
     const bonus = catId === "r_mimi" ? 1.15 : 1.0;
     cat.exp += Math.round(amount * bonus);
+    this.addTrainerExp(Math.round(amount * 0.35));
     let leveledUp = false;
-    while (cat.lv < 100 && cat.exp >= expForNextLevel(cat.lv)) {
+    while (cat.lv < maxLv && cat.exp >= expForNextLevel(cat.lv)) {
       cat.exp -= expForNextLevel(cat.lv);
       cat.lv++;
       cat.stamina = 100;
       leveledUp = true;
     }
-    return { leveledUp, lv: cat.lv };
+    const capped = cat.lv >= maxLv && maxLv < 100;
+    if (capped) cat.exp = Math.min(cat.exp, expForNextLevel(cat.lv));
+    return { leveledUp, lv: cat.lv, capped, maxLv };
+  }
+
+  ascendCat(catId) {
+    const cat = this.state.cats[catId || this.state.activeCatId];
+    if (!cat) throw Error("未找到猫咪");
+    const tier = cat.ascension || 0;
+    const gate = ASCENSION_GATES[tier];
+    if (!gate || gate.maxLv >= 100) throw Error("已突破至最高等级上限 Lv.100！");
+    if (cat.lv < gate.maxLv) throw Error(`需先升至 Lv.${gate.maxLv} 才能进行等级上限突破`);
+    if ((this.state.currencies.cores || 0) < gate.costCores) throw Error(`灵核碎片不足（需要 ${gate.costCores} 🔮）`);
+    if (this.state.currencies.fish < gate.costFish) throw Error(`小鱼干不足（需要 ${gate.costFish} 🐟）`);
+    if (this.state.currencies.gem < gate.costGem) throw Error(`星灵晶不足（需要 ${gate.costGem} 💎）`);
+    this.state.currencies.cores -= gate.costCores;
+    this.state.currencies.fish -= gate.costFish;
+    this.state.currencies.gem -= gate.costGem;
+    cat.ascension = tier + 1;
+    this.addTrainerExp(300);
+    this.save();
+    return { message: `🔮 突破成功！${cat.nickname} 等级上限提升至 Lv.${gate.nextMaxLv}，全属性大幅跃升！`, snapshot: this.snapshot() };
   }
 
   selectCat(catId) {
@@ -432,18 +560,19 @@ class CatSanctuary {
       return { banner, results, snapshot: this.snapshot() };
     }
 
-    // Cat or Gear premium banner: use tickets first, then 120 gems per pull (10-pull = 1080 gems)
+    // Cat or Gear premium banner: use tickets first, then 160 gems per pull (10-pull = 1500 gems)
     const ticketUse = Math.min(this.state.currencies.tickets, n);
     const remain = n - ticketUse;
-    const gemCost = remain === 10 ? 1080 : remain * 120;
+    const gemCost = remain === 10 ? 1500 : remain * 160;
     if (this.state.currencies.gem < gemCost) {
-      throw Error(`灵晶或扭蛋券不足（还需 ${gemCost} 灵晶）`);
+      throw Error(`星灵晶或扭蛋券不足（还需 ${gemCost} 💎）`);
     }
     this.state.currencies.tickets -= ticketUse;
     this.state.currencies.gem -= gemCost;
 
     const results = [];
     let gotSrOrHigher = false;
+    let stardustEarned = 0;
     const pityKey = banner === "gear" ? "gear" : "cat";
 
     for (let i = 0; i < n; i++) {
@@ -470,6 +599,7 @@ class CatSanctuary {
 
       if (rarity !== "R") gotSrOrHigher = true;
       if (rarity === "SSR" || rarity === "UR") this.state.pity[pityKey] = 0;
+      stardustEarned += rarity === "UR" ? 300 : rarity === "SSR" ? 120 : rarity === "SR" ? 40 : 15;
 
       if (banner === "gear") {
         const candidates = GEAR_TEMPLATES.filter((g) => g.rarity === rarity);
@@ -509,13 +639,15 @@ class CatSanctuary {
       }
     }
 
+    this.state.currencies.stardust = (this.state.currencies.stardust || 0) + stardustEarned;
     this.state.progress.gachaHistory = [
       ...results.map((r) => ({ name: r.name, rarity: r.rarity, at: Date.now() })),
       ...(this.state.progress.gachaHistory || []),
     ].slice(0, 40);
     this.bumpQuest("q_gacha", n);
+    this.addActivity(n >= 10 ? 20 : 8);
     this.save();
-    return { banner, results, snapshot: this.snapshot() };
+    return { banner, results, stardustEarned, snapshot: this.snapshot() };
   }
 
   equipGear(catId, gearUid) {
@@ -838,22 +970,129 @@ class CatSanctuary {
     this.state.currencies.fish += q.rewardFish;
     this.state.currencies.gem += q.rewardGem;
     this.state.currencies.tickets += q.rewardTicket;
+    this.addActivity(q.actPts || 20);
     this.save();
     return {
-      message: `领取任务「${q.name}」：+${q.rewardFish}🐟 +${q.rewardGem}💎${q.rewardTicket ? ` +${q.rewardTicket}🎫` : ""}`,
+      message: `领取任务「${q.name}」：+${q.rewardFish}🐟 +${q.rewardGem}💎${q.rewardTicket ? ` +${q.rewardTicket}🎫` : ""}（活跃+${q.actPts || 20}）`,
+      snapshot: this.snapshot(),
+    };
+  }
+
+  claimCheckIn(rng = Math.random) {
+    this.ensureDailyReset();
+    const today = todayKey();
+    if (this.state.progress.lastCheckInDate === today) {
+      throw Error("今日已签到，明天再来领连续奖励吧！");
+    }
+    const nextDay = ((this.state.progress.checkInDay || 0) % 7) + 1;
+    const reward = CHECKIN_REWARDS[nextDay - 1];
+    this.state.progress.checkInDay = nextDay;
+    this.state.progress.lastCheckInDate = today;
+    this.state.currencies.fish += reward.fish || 0;
+    this.state.currencies.gem += reward.gem || 0;
+    this.state.currencies.tickets += reward.tickets || 0;
+    this.state.currencies.cores = (this.state.currencies.cores || 0) + (reward.cores || 0);
+    this.state.currencies.stardust = (this.state.currencies.stardust || 0) + (reward.stardust || 0);
+    this.state.currencies.stones += reward.stones || 0;
+    let extraText = "";
+    if (reward.ssrBox) {
+      const ssrs = CAT_CATALOG.filter((c) => c.rarity === "SSR");
+      const pick = ssrs[Math.floor(rng() * ssrs.length)];
+      if (!this.state.cats[pick.id]) {
+        this.state.cats[pick.id] = {
+          id: pick.id, nickname: pick.name, lv: 1, exp: 0, ascension: 0, stars: 0, shards: 0, evo: 0,
+          hunger: 95, mood: 95, stamina: 100, hygiene: 95, bond: 20, fatigue: 0,
+          trainBonus: { hp: 0, atk: 0, def: 0, spd: 0 }, gear: { weapon: null, armor: null, charm: null },
+        };
+      } else {
+        this.state.cats[pick.id].stars = Math.min(6, (this.state.cats[pick.id].stars || 0) + 1);
+      }
+      extraText = ` 并获得 SSR 灵猫【${pick.name}】！`;
+    }
+    this.addActivity(15);
+    this.save();
+    return { message: `📅 第 ${nextDay} 天签到成功：${reward.label}${extraText}`, snapshot: this.snapshot() };
+  }
+
+  claimActivityChest(pts) {
+    this.ensureDailyReset();
+    const chest = ACTIVITY_CHESTS.find((c) => c.pts === Number(pts));
+    if (!chest) throw Error("宝箱不存在");
+    if (this.state.progress.activityClaimed?.[chest.pts]) throw Error("今日已领取该活跃宝箱");
+    if ((this.state.progress.dailyActivity || 0) < chest.pts) {
+      throw Error(`今日活跃度不足（${this.state.progress.dailyActivity || 0}/${chest.pts}）`);
+    }
+    this.state.progress.activityClaimed[chest.pts] = true;
+    this.state.currencies.fish += chest.fish;
+    this.state.currencies.gem += chest.gem;
+    this.state.currencies.cores = (this.state.currencies.cores || 0) + chest.cores;
+    this.state.currencies.tickets += chest.tickets;
+    this.save();
+    return { message: `🎁 开启 ${chest.label}宝箱：+${chest.fish}🐟 +${chest.gem}💎${chest.cores ? ` +${chest.cores}🔮` : ""}${chest.tickets ? ` +${chest.tickets}🎫` : ""}`, snapshot: this.snapshot() };
+  }
+
+  buyStardustItem(itemId, rng = Math.random) {
+    const it = STARDUST_SHOP.find((x) => x.id === itemId);
+    if (!it) throw Error("星尘商品不存在");
+    if ((this.state.currencies.stardust || 0) < it.cost) throw Error(`星尘币不足（需要 ${it.cost} 🌟）`);
+    this.state.currencies.stardust -= it.cost;
+    let extra = "";
+    if (itemId === "sd_ticket") this.state.currencies.tickets += 1;
+    else if (itemId === "sd_cores") this.state.currencies.cores = (this.state.currencies.cores || 0) + 3;
+    else if (itemId === "sd_stones") this.state.currencies.stones += 5;
+    else if (itemId === "sd_ssr") {
+      const ssrs = CAT_CATALOG.filter((c) => c.rarity === "SSR");
+      const pick = ssrs[Math.floor(rng() * ssrs.length)];
+      if (!this.state.cats[pick.id]) {
+        this.state.cats[pick.id] = {
+          id: pick.id, nickname: pick.name, lv: 1, exp: 0, ascension: 0, stars: 0, shards: 0, evo: 0,
+          hunger: 95, mood: 95, stamina: 100, hygiene: 95, bond: 20, fatigue: 0,
+          trainBonus: { hp: 0, atk: 0, def: 0, spd: 0 }, gear: { weapon: null, armor: null, charm: null },
+        };
+      } else {
+        this.state.cats[pick.id].stars = Math.min(6, (this.state.cats[pick.id].stars || 0) + 1);
+      }
+      extra = ` → 获得 SSR【${pick.name}】！`;
+    }
+    this.save();
+    return { message: `🌟 兑换成功：${it.name}${extra}`, snapshot: this.snapshot() };
+  }
+
+  redeemCode(rawCode) {
+    const v = verifyGiftCode(rawCode);
+    if (!v.ok) throw Error(v.error || "无效礼包码");
+    const used = this.state.progress.redeemedCodes || [];
+    if (used.includes(v.id)) throw Error("该礼包码已经兑换过了！");
+    used.push(v.id);
+    this.state.progress.redeemedCodes = used;
+    this.state.currencies.fish += v.fish || 0;
+    this.state.currencies.gem += v.gem || 0;
+    this.state.currencies.tickets += v.tickets || 0;
+    this.state.currencies.cores = (this.state.currencies.cores || 0) + (v.cores || 0);
+    this.state.currencies.stardust = (this.state.currencies.stardust || 0) + (v.stardust || 0);
+    this.save();
+    return {
+      message: `🎁 兑换「${v.name}」成功：+${v.fish}🐟 +${v.gem}💎 +${v.tickets}🎫 +${v.cores}🔮 +${v.stardust}🌟`,
       snapshot: this.snapshot(),
     };
   }
 
   onLingyuVoiceUsed(zeroToken = false) {
-    this.state.currencies.fish += zeroToken ? 18 : 12;
-    this.state.currencies.gem += zeroToken ? 5 : 3;
+    this.ensureDailyReset();
+    this.state.progress.dailyVoiceCount = (this.state.progress.dailyVoiceCount || 0) + 1;
+    const cnt = this.state.progress.dailyVoiceCount;
+    // Anti-inflation soft cap: 1-30 = 100%, 31-60 = 50%, 61+ = 20%
+    const decay = cnt <= 30 ? 1.0 : cnt <= 60 ? 0.5 : 0.2;
+    const trainerBoost = 1 + ((this.state.trainerLv || 1) - 1) * 0.02;
+    this.state.currencies.fish += Math.max(2, Math.round((zeroToken ? 18 : 12) * decay * trainerBoost));
+    this.state.currencies.gem += Math.max(1, Math.round((zeroToken ? 5 : 3) * decay));
     const cat = this.state.cats[this.state.activeCatId];
     if (cat) {
       cat.bond = Math.min(999, (cat.bond || 0) + 2);
       cat.mood = clamp(cat.mood + 2, 0, 100);
     }
     this.bumpQuest("q_voice", 1);
+    if (cnt <= 10) this.addActivity(3);
     this.save();
   }
 
@@ -864,6 +1103,9 @@ class CatSanctuary {
       const stats = this.computeCatStats(c.id);
       return {
         ...c,
+        ascension: c.ascension || 0,
+        maxLv: (ASCENSION_GATES[c.ascension || 0] || ASCENSION_GATES[0]).maxLv,
+        ascGate: ASCENSION_GATES[c.ascension || 0] || ASCENSION_GATES[0],
         name: tpl.name,
         rarity: tpl.rarity,
         element: tpl.element,
@@ -897,6 +1139,9 @@ class CatSanctuary {
 
     return {
       desktopVisible: this.state.desktopVisible !== false,
+      trainerLv: this.state.trainerLv || 1,
+      trainerExp: this.state.trainerExp || 0,
+      trainerExpNext: trainerExpForNext(this.state.trainerLv || 1),
       activeCatId: activeCat?.id,
       activeCat,
       cats,
@@ -906,6 +1151,7 @@ class CatSanctuary {
       gears,
       activeJobs,
       progress: this.state.progress,
+      checkedInToday: this.state.progress.lastCheckInDate === todayKey(),
       synergies: SYNERGIES.map((s) => ({ ...s, unlocked: this.activeSynergies().some((a) => a.id === s.id) })),
       quests,
       battle: this.activeBattle,
@@ -913,6 +1159,10 @@ class CatSanctuary {
         elements: ELEMENTS,
         rarities: RARITIES,
         evolutions: EVOLUTIONS,
+        ascensionGates: ASCENSION_GATES,
+        checkInRewards: CHECKIN_REWARDS,
+        activityChests: ACTIVITY_CHESTS,
+        stardustShop: STARDUST_SHOP,
         cats: CAT_CATALOG,
         shop: SHOP_ITEMS,
         jobs: JOBS,

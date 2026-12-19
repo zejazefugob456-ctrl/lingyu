@@ -2021,10 +2021,10 @@ function openPetOverlay() {
   }
   const area = screen.getPrimaryDisplay().workArea;
   petOverlayWin = new BrowserWindow({
-    width: 170,
-    height: 180,
-    x: area.x + area.width - 196,
-    y: area.y + area.height - 200,
+    width: 200,
+    height: 210,
+    x: area.x + area.width - 220,
+    y: area.y + area.height - 230,
     frame: false,
     transparent: true,
     resizable: false,
@@ -2094,6 +2094,11 @@ if (!waylandOnly) {
   ipcMain.handle("pet:startBattle", (_, opts) => { const b = catSanctuary.startBattle(opts); broadcastPet(); return b; });
   ipcMain.handle("pet:battleAction", (_, actName) => { const b = catSanctuary.battleAction(actName); broadcastPet(); return b; });
   ipcMain.handle("pet:claimQuest", (_, qid) => { const r = catSanctuary.claimQuest(qid); broadcastPet(r.snapshot); return r; });
+  ipcMain.handle("pet:ascendCat", (_, catId) => { const r = catSanctuary.ascendCat(catId); broadcastPet(r.snapshot); return r; });
+  ipcMain.handle("pet:claimCheckIn", () => { const r = catSanctuary.claimCheckIn(); broadcastPet(r.snapshot); return r; });
+  ipcMain.handle("pet:claimActivity", (_, pts) => { const r = catSanctuary.claimActivityChest(pts); broadcastPet(r.snapshot); return r; });
+  ipcMain.handle("pet:buyStardust", (_, itemId) => { const r = catSanctuary.buyStardustItem(itemId); broadcastPet(r.snapshot); return r; });
+  ipcMain.handle("pet:redeemCode", (_, code) => { const r = catSanctuary.redeemCode(code); broadcastPet(r.snapshot); return r; });
   ipcMain.handle("pet:openSanctuary", (_, tab) => { openPetSanctuary(tab); return { ok: true }; });
   ipcMain.handle("pet:closeSanctuary", () => { petSanctuaryWin?.close(); return { ok: true }; });
   ipcMain.handle("pet:toggleDesktop", () => {

@@ -47,10 +47,13 @@
     if (!snap) return;
     const c = snap.currencies;
     $("res-strip").innerHTML = `
-      <span class="res-pill">🐟 小鱼干 <b>${c.fish}</b></span>
-      <span class="res-pill">💎 灵晶 <b>${c.gem}</b></span>
-      <span class="res-pill">🎫 扭蛋券 <b>${c.tickets}</b></span>
-      <span class="res-pill">💠 强化石 <b>${c.stones}</b></span>
+      <span class="res-pill" style="border-color:rgba(56,217,181,0.45)">🎖️ 铲屎官 <b>Lv.${snap.trainerLv || 1}</b></span>
+      <span class="res-pill">🐟 <b>${c.fish}</b></span>
+      <span class="res-pill">💎 <b>${c.gem}</b></span>
+      <span class="res-pill">🌟 <b>${c.stardust || 0}</b></span>
+      <span class="res-pill">🔮 <b>${c.cores || 0}</b></span>
+      <span class="res-pill">🎫 <b>${c.tickets}</b></span>
+      <span class="res-pill">💠 <b>${c.stones}</b></span>
     `;
     $("toggle-desktop").textContent = snap.desktopVisible ? "桌面小猫：开" : "桌面小猫：关";
   }
@@ -77,7 +80,7 @@
             <span class="rarity-tag" style="background:${rarityColor(cat.rarity)}">${cat.rarity} ${"★".repeat(cat.stars || 0)}</span>
             <span class="elem-tag">${elInfo.icon} ${elInfo.name}</span>
             <div class="power-badge">
-              <span>${cat.nickname} · Lv.${cat.lv}</span>
+              <span>${cat.nickname} · Lv.${cat.lv}/${cat.maxLv || 20}</span>
               <span style="color:#5ef5d3">⚔️ ${s.power}</span>
             </div>
           </div>
@@ -120,11 +123,16 @@
               <button class="act-btn" data-care="train" data-item="def">🛡️ 防御特训<small>永久DEF +3</small></button>
               <button class="act-btn" data-care="train" data-item="spd">💨 速度特训<small>永久SPD +2</small></button>
             </div>
-            <div style="display:flex;justify-content:space-between;align-items:center;padding-top:6px;border-top:1px solid rgba(255,255,255,0.08)">
-              <div style="font-size:12px;color:#9aa6bf">
-                ${nextEvo ? `下一形态：<b style="color:#f6d38b">${nextEvo.title}</b>（需 Lv.${nextEvo.minLv} · ${nextEvo.costFish}🐟 + ${nextEvo.costGem}💎）` : "✨ 已达最高进化形态【宇宙猫神】！"}
+            <div style="display:flex;justify-content:space-between;align-items:center;padding-top:6px;border-top:1px solid rgba(255,255,255,0.08);gap:8px;flex-wrap:wrap">
+              <div style="font-size:11px;color:#9aa6bf">
+                ${cat.maxLv < 100 && cat.lv >= cat.maxLv
+                  ? `🔒 已达当前等级上限 Lv.${cat.maxLv}！需 <b style="color:#c084fc">${cat.ascGate.costCores}🔮</b> + ${cat.ascGate.costFish}🐟 突破至 Lv.${cat.ascGate.nextMaxLv}`
+                  : (nextEvo ? `进化：<b style="color:#f6d38b">${nextEvo.title}</b>（Lv.${nextEvo.minLv} · ${nextEvo.costFish}🐟 ${nextEvo.costGem}💎）` : "✨ 已达最高进化形态【宇宙猫神】！")}
               </div>
-              ${nextEvo ? `<button class="gold-btn" data-care="evolve">✨ 突破进化</button>` : ""}
+              <div style="display:flex;gap:6px">
+                ${cat.maxLv < 100 && cat.lv >= cat.maxLv ? `<button class="pri-btn" id="btn-ascend">🔮 突破上限</button>` : ""}
+                ${nextEvo ? `<button class="gold-btn" data-care="evolve">✨ 突破进化</button>` : ""}
+              </div>
             </div>
           </div>
 
@@ -167,8 +175,19 @@
             <span class="bar-val" style="width:60px">${pityCount}/70</span>
           </div>` : ""}
         <div style="display:flex;gap:10px">
-          <button class="pri-btn" data-pull="1">${gachaBanner === "fish" ? "单抽（100🐟）" : "单抽（1🎫 或 120💎）"}</button>
-          <button class="gold-btn" data-pull="10">${gachaBanner === "fish" ? "十连抽（900🐟）" : "十连必出 SR+（10🎫 或 1080💎）"}</button>
+          <button class="pri-btn" data-pull="1">${gachaBanner === "fish" ? "单抽（100🐟）" : "单抽（1🎫 或 160💎）"}</button>
+          <button class="gold-btn" data-pull="10">${gachaBanner === "fish" ? "十连抽（900🐟）" : "十连必出 SR+（10🎫 或 1500💎）"}</button>
+        </div>
+        <div style="margin-top:14px;padding-top:10px;border-top:1px solid rgba(255,255,255,0.08)">
+          <div class="card-title"><span>🌟 星尘保底兑换商店（每次抽卡必返星尘，当前：${snap.currencies.stardust || 0} 🌟）</span></div>
+          <div class="list-grid">
+            ${(snap.catalog.stardustShop || []).map((sd) => `
+              <div class="item-row">
+                <div><h4>${sd.icon} ${sd.name}</h4><p>${sd.desc}</p></div>
+                <button class="sm-btn" data-stardust="${sd.id}">${sd.cost} 🌟</button>
+              </div>
+            `).join("")}
+          </div>
         </div>
         ${lastPulls.length ? `
           <div class="gacha-results">
@@ -362,10 +381,43 @@
 
   function renderCodex() {
     const owned = new Set(snap.cats.map((c) => c.id));
+    const actPts = snap.progress.dailyActivity || 0;
+    const curDay = snap.progress.checkInDay || 0;
     return `
       <div style="display:flex;flex-direction:column;gap:12px">
         <div class="card">
-          <div class="card-title"><span>🎯 每日任务（免费赚灵晶与扭蛋券）</span></div>
+          <div class="card-title">
+            <span>📅 7 日连续签到（第 7 天必送 SSR 灵猫 + 5🎫）</span>
+            <button class="gold-btn" id="btn-checkin" ${snap.checkedInToday ? "disabled" : ""}>${snap.checkedInToday ? "✅ 今日已签" : `领取第 ${(curDay % 7) + 1} 天奖励`}</button>
+          </div>
+          <div style="display:grid;grid-template-columns:repeat(7,1fr);gap:6px;margin-bottom:10px">
+            ${(snap.catalog.checkInRewards || []).map((r) => `
+              <div class="item-row" style="flex-direction:column;padding:6px;text-align:center;border-color:${r.day <= curDay ? "#38d9b5" : "rgba(255,255,255,0.1)"};opacity:${r.day <= curDay ? 0.65 : 1}">
+                <b style="font-size:11px;color:#f6d38b">Day ${r.day}</b>
+                <span style="font-size:10px;color:#cfd8ea">${r.label}</span>
+              </div>
+            `).join("")}
+          </div>
+          <div class="card-title"><span>🔥 今日活跃度宝箱（当前：${actPts}/100）</span></div>
+          <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:10px">
+            ${(snap.catalog.activityChests || []).map((ch) => {
+              const claimed = !!snap.progress.activityClaimed?.[ch.pts];
+              return `
+                <div class="item-row" style="flex-direction:column;align-items:center;text-align:center">
+                  <h4>${ch.label}</h4>
+                  <p>${ch.fish}🐟 ${ch.gem}💎${ch.cores ? ` ${ch.cores}🔮` : ""}${ch.tickets ? ` ${ch.tickets}🎫` : ""}</p>
+                  <button class="sm-btn" style="margin-top:4px" data-act-chest="${ch.pts}" ${claimed || actPts < ch.pts ? "disabled" : ""}>${claimed ? "已领" : "开启"}</button>
+                </div>`;
+            }).join("")}
+          </div>
+          <div style="display:flex;gap:8px;align-items:center;padding-top:8px;border-top:1px solid rgba(255,255,255,0.08)">
+            <span style="font-size:12px;color:#f6d38b;font-weight:700">🎁 官方礼包兑换：</span>
+            <input id="gift-input" placeholder="输入礼包码（如 LINGYU666 / CAT2026）" style="flex:1;padding:6px 10px;border-radius:8px;border:1px solid rgba(232,199,130,0.35);background:rgba(8,12,20,0.85);color:#eef2ff;font-size:12px" />
+            <button class="pri-btn" id="btn-redeem" type="button">兑换</button>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-title"><span>🎯 每日任务（免费赚灵晶、活跃度与扭蛋券）</span></div>
           <div class="list-grid">
             ${snap.quests.map((q) => `
               <div class="item-row">
@@ -482,6 +534,20 @@
     document.querySelectorAll("[data-quest]").forEach((el) => {
       el.onclick = () => call("pet:claimQuest", el.dataset.quest);
     });
+    if ($("btn-ascend")) $("btn-ascend").onclick = () => call("pet:ascendCat", snap.activeCatId);
+    if ($("btn-checkin")) $("btn-checkin").onclick = () => call("pet:claimCheckIn");
+    document.querySelectorAll("[data-act-chest]").forEach((el) => {
+      el.onclick = () => call("pet:claimActivity", Number(el.dataset.actChest));
+    });
+    document.querySelectorAll("[data-stardust]").forEach((el) => {
+      el.onclick = () => call("pet:buyStardust", el.dataset.stardust);
+    });
+    if ($("btn-redeem")) {
+      $("btn-redeem").onclick = () => {
+        const code = ($("gift-input")?.value || "").trim();
+        if (code) call("pet:redeemCode", code);
+      };
+    }
   }
 
   document.querySelectorAll(".tab-btn").forEach((b) => {

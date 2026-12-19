@@ -7,40 +7,72 @@
     <style>
       * { box-sizing: border-box; user-select: none; margin: 0; padding: 0; }
       html, body { width: 100%; height: 100%; overflow: hidden; background: transparent; font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; }
-      #wrap { position: relative; width: 170px; height: 180px; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; }
+      #wrap { position: relative; width: 200px; height: 210px; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; }
       #bubble {
-        position: absolute; top: 4px; left: 50%; transform: translateX(-50%);
-        max-width: 162px; padding: 4px 10px; border-radius: 12px;
-        background: rgba(15, 20, 32, 0.92); color: #f6e7c1;
-        border: 1px solid rgba(56, 217, 181, 0.5);
+        position: absolute; top: 2px; left: 50%; transform: translateX(-50%);
+        max-width: 188px; padding: 4px 10px; border-radius: 12px;
+        background: rgba(14, 19, 32, 0.94); color: #f8e9c4;
+        border: 1px solid rgba(56, 217, 181, 0.58);
         font-size: 11px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-        box-shadow: 0 4px 14px rgba(0, 0, 0, 0.5);
-        opacity: 0; pointer-events: none; transition: opacity 0.22s ease, transform 0.22s ease;
+        box-shadow: 0 5px 16px rgba(0, 0, 0, 0.55);
+        opacity: 0; pointer-events: none; transition: opacity 0.2s ease, transform 0.2s ease;
+        z-index: 5;
       }
       #bubble.show { opacity: 1; transform: translateX(-50%) translateY(-2px); }
-      canvas { cursor: grab; display: block; }
-      canvas:active { cursor: grabbing; }
+      #stage {
+        position: relative; width: 170px; height: 170px;
+        display: grid; place-items: center; cursor: grab;
+      }
+      #stage:active { cursor: grabbing; }
+      #aura {
+        position: absolute; width: 126px; height: 126px; border-radius: 50%;
+        background: radial-gradient(circle, rgba(56, 217, 181, 0.30), transparent 70%);
+        filter: blur(4px); pointer-events: none;
+        animation: pulseAura 3s ease-in-out infinite;
+      }
+      @keyframes pulseAura { 0%,100% { transform: scale(0.95); opacity: 0.7; } 50% { transform: scale(1.08); opacity: 1; } }
+      #shadow {
+        position: absolute; bottom: 16px; width: 92px; height: 16px; border-radius: 50%;
+        background: rgba(0, 0, 0, 0.34); filter: blur(3px); pointer-events: none;
+        transition: transform 0.2s ease;
+      }
+      #sprite {
+        position: relative; width: 146px; height: 146px; object-fit: contain;
+        transform-origin: 50% 88%;
+        filter: drop-shadow(0 6px 10px rgba(0, 0, 0, 0.38));
+        pointer-events: none; will-change: transform;
+      }
+      #fx {
+        position: absolute; inset: 0; pointer-events: none; z-index: 4;
+      }
       #dock {
-        position: absolute; bottom: 2px; display: flex; gap: 4px;
-        opacity: 0; transition: opacity 0.18s ease;
+        position: absolute; bottom: 0; display: flex; gap: 3px; flex-wrap: nowrap;
+        opacity: 0; transition: opacity 0.18s ease; z-index: 6;
       }
       #wrap:hover #dock { opacity: 1; }
       .mini-btn {
         border: 1px solid rgba(232, 199, 130, 0.45);
-        background: rgba(14, 18, 28, 0.9); color: #f6e0ae;
+        background: rgba(13, 17, 28, 0.92); color: #f6e0ae;
         border-radius: 999px; font-size: 10px; font-weight: 600;
-        padding: 2px 8px; cursor: pointer;
+        padding: 2px 6px; cursor: pointer;
       }
-      .mini-btn:hover { background: rgba(56, 217, 181, 0.24); color: #7ef9dd; border-color: #38d9b5; }
+      .mini-btn:hover { background: rgba(56, 217, 181, 0.28); color: #8efbe2; border-color: #38d9b5; }
     </style>
   </head>
   <body>
     <div id="wrap">
       <div id="bubble">喵~ 主人好！</div>
-      <canvas id="cat" width="320" height="300" style="width:160px;height:150px"></canvas>
+      <div id="stage">
+        <div id="aura"></div>
+        <div id="shadow"></div>
+        <img id="sprite" src="../assets/pet/chibi_mascot.png" alt="灵驭灵猫" />
+        <canvas id="fx" width="340" height="340" style="width:170px;height:170px"></canvas>
+      </div>
       <div id="dock">
-        <button id="btn-pet" class="mini-btn" type="button">摸摸</button>
-        <button id="btn-feed" class="mini-btn" type="button">喂鱼</button>
+        <button id="btn-pet" class="mini-btn" type="button">撸猫</button>
+        <button id="btn-eat" class="mini-btn" type="button">吃鱼</button>
+        <button id="btn-act" class="mini-btn" type="button">玩耍</button>
+        <button id="btn-walk" class="mini-btn" type="button">巡逻</button>
         <button id="btn-open" class="mini-btn" type="button">殿堂</button>
       </div>
     </div>

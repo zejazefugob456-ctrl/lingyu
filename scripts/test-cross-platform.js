@@ -28,6 +28,7 @@ const { parseDirectTextClick, findTextMatch } = require("../app/lingyu/vision-cl
 const { parseWatchCommand, ScreenWatcher } = require("../app/lingyu/screen-watcher");
 const { parseMcpCommand, McpBridge } = require("../app/lingyu/mcp-bridge");
 const { CatSanctuary, parsePetVoiceCommand } = require("../app/lingyu/cat-engine");
+const { sealState, openState, signGiftCode } = require("../app/lingyu/cat-vault");
 
 // 1. ActionCache synonyms + atomic flush
 assert.strictEqual(normalize("取消托管"), "取消托管");
@@ -309,12 +310,14 @@ try {
   assert.ok(pet.snapshot().activeCat.stats.power > pEquipped, "Enhancing gear must increase power");
 
   // Shop purchase & Gacha 70-pull hard pity guarantee (worst-case rng=0.999)
-  pet.state.currencies.gem = 10000;
-  pet.state.currencies.fish = 5000;
+  pet.state.currencies.gem = 15000;
+  pet.state.currencies.fish = 8000;
+  pet.state.currencies.cores = 20;
   const fishPull = pet.pullGacha("fish", 10);
   assert.strictEqual(fishPull.results.length, 10);
   const gearPull = pet.pullGacha("gear", 10);
   assert.strictEqual(gearPull.results.length, 10);
+  assert.ok(gearPull.stardustEarned > 0, "Gacha must grant Stardust rebate");
   let sawHigh = false;
   for (let i = 0; i < 7; i++) {
     const ten = pet.pullGacha("cat", 10, () => 0.999);
@@ -329,10 +332,29 @@ try {
   const jobClaim = pet.claimJobs(Date.now() + 120000);
   assert.ok(jobClaim.totalFish > 0 && jobClaim.totalGem > 0, "Claiming job must grant fish & gems");
 
-  // Evolution test
-  pet.addExp("r_mimi", 12000);
+  // Exponential EXP cap at Lv.20 + Ascension Breakthrough + Evolution
+  const expRes = pet.addExp("r_mimi", 500000);
+  assert.strictEqual(expRes.lv, 20, "Cat must stop at Lv.20 Ascension Cap");
+  assert.strictEqual(expRes.capped, true);
+  pet.ascendCat("r_mimi");
+  assert.strictEqual(pet.snapshot().cats.find((c) => c.id === "r_mimi").maxLv, 40, "Ascension must unlock Lv.40 cap");
   pet.care("evolve");
   assert.strictEqual(pet.snapshot().cats.find((c) => c.id === "r_mimi").evo, 1, "Cat must evolve to stage 1");
+
+  // 7-Day Check-In, Stardust Shop, Activity Chest & Signed Gift Code + Anti-Tamper Vault
+  const ci = pet.claimCheckIn();
+  assert.ok(ci.message.includes("第 1 天签到成功"));
+  pet.buyStardustItem("sd_ticket");
+  const signedCode = signGiftCode({ fish: 500, gem: 100, tickets: 1, cores: 2, stardust: 50, id: "TEST1" });
+  const red = pet.redeemCode(signedCode);
+  assert.ok(red.message.includes("作者专属签发礼包"));
+  assert.throws(() => pet.redeemCode(signedCode), /已经兑换/);
+  assert.throws(() => pet.redeemCode(signedCode.slice(0, -1) + "Z"), /校验失败/);
+
+  const sealed = sealState({ hello: "cat" });
+  assert.strictEqual(openState(sealed).ok, true);
+  const tampered = sealed.slice(0, -3) + "XXX";
+  assert.strictEqual(openState(tampered).ok, false, "Tampered vault must fail verification");
 
   // Turn-based Battle across Story, Daily, Tower, and World Boss
   for (const cfg of [
