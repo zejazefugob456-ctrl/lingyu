@@ -663,10 +663,13 @@ class Subscription {
         : {
             type: "text",
             text: (() => {
-              let t = isCardCmd
-                ? text +
-                  `（底部0-1000标尺：黄字=x，青字=y。直读牌左上角黄字x点击，勿估算！${playHint ? `「出牌」按钮约(${playHint.x},${playHint.y})。` : ""}若见「取消托管」先点掉再出牌。）`
-                : text;
+              let t = text;
+              if (isCardCmd) {
+                const slots = this.cardSlots?.() || "";
+                t += slots
+                  ? `\n${slots}\n${playHint ? `「出牌」按钮约(${playHint.x},${playHint.y})。` : ""}若见「取消托管」先点掉；选牌必须原样照抄上面编号的(x,y)点击，绝不估算！`
+                  : `（底部0-1000标尺：黄字=x，青字=y。直读牌左上角黄字x点击，勿估算！${playHint ? `「出牌」按钮约(${playHint.x},${playHint.y})。` : ""}若见「取消托管」先点掉再出牌。）`;
+              }
               if (!isCardCmd && this.listMinimized) {
                 const mins = this.listMinimized();
                 if (mins.length) t += "（当前任务栏最小化窗口：" + mins.slice(0, 12).join("、") + "）";
@@ -804,7 +807,8 @@ class Subscription {
             hint,
             active.isCombo && (() => {
               const ph = this.hintCoords?.("出牌");
-              return `（先看已弹起的牌：若全对直接点亮起的「出牌」${ph ? `约(${ph.x},${ph.y})` : ""}，严禁重点击已弹起的牌或空白牌桌！）`;
+              const slots = this.cardSlots?.() || "";
+              return `${slots ? slots + "\n" : ""}（先核对绿标/标有「已弹起」的牌：若目标牌已全部弹起且合法，直接点击亮起的「出牌」${ph ? `约(${ph.x},${ph.y})` : ""}；若多选或漏选，只照抄对应编号坐标补点那1张！严禁重点击已弹起的目标牌或空白牌桌！）`;
             })(),
           ]
             .filter(Boolean)

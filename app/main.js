@@ -43,7 +43,8 @@ const {
 const { LocalCommands, folders, programs, validate } = require("./commands");
 const { ActionCache } = require("./action-cache");
 const { SequenceCache } = require("./sequence-cache");
-const { applyCardRuler } = require("./ruler");
+const { annotateCards } = require("./ruler");
+let lastCardSlots = "";
 let actionCache, sequenceCache;
 const { windowsApps, openWindowsApp, findInstalledApp, installedAppSummary } = require("./windows-apps");
 const { builtinRules } = require("./lingyu/defaults");
@@ -1207,7 +1208,12 @@ async function takeMedia(kind, arg) {
     const isHd = kind === "frame_hd";
     const raw = driver.capture(kind === "crop" ? 0 : isHd ? 1600 : 1280);
     const { width, height } = raw;
-    const bmp = isHd ? applyCardRuler(raw.bitmap, width, height) : raw.bitmap;
+    let bmp = raw.bitmap;
+    if (isHd) {
+      const ann = annotateCards(raw.bitmap, width, height);
+      bmp = ann.bitmap;
+      lastCardSlots = ann.slotText || "";
+    }
     const img = nativeImage.createFromBitmap(bmp, { width, height });
     if (kind === "crop") {
       const x = Math.max(0, Math.min(width - 1, Math.floor((width * arg.x) / 1000)));
@@ -1740,6 +1746,7 @@ function connect() {
     partial: (text) => ui("partial", text),
     recall: (text, url) => (actionCache ??= new ActionCache(path.join(app.getPath("userData"), "action-cache.json"))).match(text, url),
     hintCoords: (text) => (actionCache ??= new ActionCache(path.join(app.getPath("userData"), "action-cache.json"))).hintCoords(text),
+    cardSlots: () => lastCardSlots,
     remember: (text, step, url) => (guard.unverified || guard.unverifiedClick) ? false : (actionCache ??= new ActionCache(path.join(app.getPath("userData"), "action-cache.json"))).remember(text, step, url),
     clearMemory: () => {
       (actionCache ??= new ActionCache(path.join(app.getPath("userData"), "action-cache.json"))).clear();
