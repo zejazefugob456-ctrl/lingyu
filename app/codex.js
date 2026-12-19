@@ -307,9 +307,9 @@ class Subscription {
       throw Error("Sign in with ChatGPT in Opensky Settings.");
     const { data } = await this.server.request("model/list");
     const models = require("./providers").codexModels(data);
-    const model = this.model
-      ? models.find((m) => m.id === this.model)
-      : models[0];
+    const model =
+      (this.model && models.find((m) => m.id === this.model)) ||
+      models[0];
     if (!model)
       throw Error("Select an available ChatGPT vision model in Settings.");
     this.hasAudio = model.audio;
