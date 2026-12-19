@@ -38,18 +38,24 @@ function compareSemver(a, b) {
   return 0;
 }
 
-function findUpdate(currentVersion, manifest) {
+function findUpdate(currentVersion, manifest, targetKey = `${process.platform}-${process.arch}`) {
   if (!manifest || typeof manifest.version !== "string") return null;
   if (compareSemver(manifest.version, currentVersion) <= 0) return null;
-  if (typeof manifest.asarSha256 !== "string" || !/^[a-f0-9]{64}$/i.test(manifest.asarSha256)) {
+  const ver = manifest.version.replace(/^v/i, "");
+  const target = manifest.targets && typeof manifest.targets === "object"
+    ? manifest.targets[targetKey]
+    : null;
+  const sha256 = target?.asarSha256 || manifest.asarSha256;
+  const asarUrl = target?.asarUrl || manifest.asarUrl || `https://github.com/${REPO}/releases/download/v${ver}/app.asar`;
+  if (typeof sha256 !== "string" || !/^[a-f0-9]{64}$/i.test(sha256)) {
     return null;
   }
   return {
-    version: manifest.version.replace(/^v/i, ""),
-    sha256: manifest.asarSha256.toLowerCase(),
-    asarUrl: manifest.asarUrl || `https://github.com/${REPO}/releases/download/v${manifest.version.replace(/^v/i, "")}/app.asar`,
+    version: ver,
+    sha256: sha256.toLowerCase(),
+    asarUrl,
     notes: typeof manifest.notes === "string" ? manifest.notes : "",
-    pageUrl: manifest.pageUrl || `https://github.com/${REPO}/releases/tag/v${manifest.version.replace(/^v/i, "")}`,
+    pageUrl: manifest.pageUrl || `https://github.com/${REPO}/releases/tag/v${ver}`,
   };
 }
 

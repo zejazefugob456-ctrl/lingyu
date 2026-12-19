@@ -55,27 +55,12 @@ jobs:
           npx electron-builder --mac dmg zip --arm64 --publish never
           npx electron-builder --mac dmg zip --x64 --publish never
 
-      - name: Extract universal app.asar & generate OTA update-manifest.json
+      - name: Extract macOS platform-specific app.asar files
         run: |
-          VERSION=$(node -p "require('./package.json').version")
-          cp "dist/mac-arm64/Lingyu.app/Contents/Resources/app.asar" dist/app.asar
-          ASAR_SHA=$(shasum -a 256 dist/app.asar | awk '{print $1}')
-          node -e "
-            const fs = require('node:fs');
-            const v = '$VERSION';
-            const manifest = {
-              version: v,
-              asarSha256: '$ASAR_SHA',
-              asarUrl: 'https://github.com/zejazefugob456-ctrl/lingyu/releases/download/v' + v + '/app.asar',
-              pageUrl: 'https://github.com/zejazefugob456-ctrl/lingyu/releases/tag/v' + v,
-              notes: '灵驭 (Lingyu) v' + v + ' 官方自动更新包',
-              publishedAt: new Date().toISOString()
-            };
-            fs.writeFileSync('dist/update-manifest.json', JSON.stringify(manifest, null, 2));
-            console.log(JSON.stringify(manifest, null, 2));
-          "
+          cp "dist/mac-arm64/Lingyu.app/Contents/Resources/app.asar" dist/app-mac-arm64.asar
+          cp "dist/mac/Lingyu.app/Contents/Resources/app.asar" dist/app-mac-x64.asar
           cd dist
-          shasum -a 256 Lingyu-*.dmg Lingyu-*.zip app.asar > SHA256SUMS-macOS.txt
+          shasum -a 256 Lingyu-*.dmg Lingyu-*.zip app-mac-*.asar > SHA256SUMS-macOS.txt
           cat SHA256SUMS-macOS.txt
 
       - name: Upload macOS & OTA build artifacts
@@ -83,8 +68,8 @@ jobs:
         with:
           name: release-mac-ota
           path: |
-            dist/app.asar
-            dist/update-manifest.json
+            dist/app-mac-arm64.asar
+            dist/app-mac-x64.asar
             dist/Lingyu-*.dmg
             dist/Lingyu-*.zip
             dist/SHA256SUMS-macOS.txt
@@ -123,9 +108,10 @@ jobs:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
         run: npx electron-builder --win zip --x64 --publish never
 
-      - name: Verify Windows ZIP contains one-click installer & Lingyu.exe
+      - name: Extract Windows app-win-x64.asar & verify ZIP contents
         shell: pwsh
         run: |
+          Copy-Item "dist/win-unpacked/resources/app.asar" "dist/app-win-x64.asar"
           Add-Type -AssemblyName System.IO.Compression.FileSystem
           $zip = Get-ChildItem "dist/Lingyu-*-win-*.zip" | Select-Object -First 1
           if (-not $zip) { throw "Windows ZIP not found" }
@@ -144,7 +130,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: release-win
-          path: dist/Lingyu-*-win-*.zip
+          path: |
+            dist/Lingyu-*-win-*.zip
+            dist/app-win-x64.asar
 
   publish:
     name: Publish GitHub Release & OTA Channel
@@ -152,11 +140,42 @@ jobs:
     needs: [build-mac, build-win]
     runs-on: ubuntu-latest
     steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
       - name: Download all release artifacts
         uses: actions/download-artifact@v4
         with:
           path: release-assets
           merge-multiple: true
+
+      - name: Generate per-platform OTA update-manifest.json
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          WIN_SHA=$(sha256sum release-assets/app-win-x64.asar | awk '{print $1}')
+          MAC_ARM_SHA=$(sha256sum release-assets/app-mac-arm64.asar | awk '{print $1}')
+          MAC_X64_SHA=$(sha256sum release-assets/app-mac-x64.asar | awk '{print $1}')
+          cp release-assets/app-win-x64.asar release-assets/app.asar
+          node -e "
+            const fs = require('node:fs');
+            const v = '$VERSION';
+            const base = 'https://github.com/zejazefugob456-ctrl/lingyu/releases/download/v' + v;
+            const manifest = {
+              version: v,
+              asarSha256: '$WIN_SHA',
+              asarUrl: base + '/app-win-x64.asar',
+              targets: {
+                'win32-x64':    { asarUrl: base + '/app-win-x64.asar',    asarSha256: '$WIN_SHA' },
+                'darwin-arm64': { asarUrl: base + '/app-mac-arm64.asar',  asarSha256: '$MAC_ARM_SHA' },
+                'darwin-x64':   { asarUrl: base + '/app-mac-x64.asar',    asarSha256: '$MAC_X64_SHA' }
+              },
+              pageUrl: 'https://github.com/zejazefugob456-ctrl/lingyu/releases/tag/v' + v,
+              notes: '灵驭 (Lingyu) v' + v + ' 官方分平台自动更新包',
+              publishedAt: new Date().toISOString()
+            };
+            fs.writeFileSync('release-assets/update-manifest.json', JSON.stringify(manifest, null, 2));
+            console.log(JSON.stringify(manifest, null, 2));
+          "
 
       - name: Publish all assets to GitHub Release
         uses: softprops/action-gh-release@v2

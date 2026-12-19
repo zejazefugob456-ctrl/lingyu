@@ -110,6 +110,15 @@ try {
   const found = findUpdate("1.6.0", { version: "1.6.1", asarSha256: validSha });
   assert.strictEqual(found?.version, "1.6.1");
   assert.strictEqual(found?.sha256, validSha);
+  const perPlat = findUpdate("2.0.1", {
+    version: "2.0.2",
+    targets: {
+      "win32-x64": { asarUrl: "https://example.com/app-win-x64.asar", asarSha256: validSha },
+      "darwin-arm64": { asarUrl: "https://example.com/app-mac-arm64.asar", asarSha256: "b".repeat(64) },
+    },
+  }, "darwin-arm64");
+  assert.strictEqual(perPlat?.asarUrl, "https://example.com/app-mac-arm64.asar");
+  assert.strictEqual(perPlat?.sha256, "b".repeat(64));
 
   // 8. Anti-cough / noise rejection & Voiceprint speaker verification
   const synthSpeech = (f0, formants, durSec = 0.8, sr = 16000) => {
