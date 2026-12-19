@@ -1,7 +1,7 @@
 {
   "name": "lingyu",
   "productName": "灵驭 (Lingyu)",
-  "version": "1.6.3",
+  "version": "1.6.4",
   "private": false,
   "description": "Ultra-low-latency Windows & macOS AI desktop voice & vision controller with free local SenseVoiceSmall ASR, 0.1ms pixel-verified action memory, self-healing multi-step workflows, and card-game SoM magnifier. Originally based on Opensky.",
   "author": "Lingyu Contributors (originally based on Opensky by Saad Kamal)",
@@ -111,7 +111,26 @@
       }
     },
     "dmg": {
-      "title": "灵驭 Lingyu v${version}"
+      "title": "灵驭 Lingyu v${version}",
+      "contents": [
+        {
+          "x": 140,
+          "y": 170,
+          "type": "file"
+        },
+        {
+          "x": 400,
+          "y": 170,
+          "type": "link",
+          "path": "/Applications"
+        },
+        {
+          "x": 270,
+          "y": 310,
+          "type": "file",
+          "path": "scripts/mac-installer/一键安装灵驭与本地语音.command"
+        }
+      ]
     },
     "win": {
       "icon": "assets/lingyu.ico",

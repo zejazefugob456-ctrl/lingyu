@@ -43,7 +43,10 @@ jobs:
           done
           cp assets/lingyu-icon-512.png /tmp/lingyu.iconset/icon_512x512@2x.png
           iconutil -c icns /tmp/lingyu.iconset -o assets/lingyu.icns
-          chmod +x scripts/setup-sensevoice.sh
+          sed -i '' $'s/\r$//' scripts/setup-sensevoice.sh "scripts/mac-installer/一键安装灵驭与本地语音.command"
+          chmod +x scripts/setup-sensevoice.sh "scripts/mac-installer/一键安装灵驭与本地语音.command"
+          bash -n scripts/setup-sensevoice.sh
+          bash -n "scripts/mac-installer/一键安装灵驭与本地语音.command"
 
       - name: Build macOS DMG & ZIP (arm64 + x64)
         env:
