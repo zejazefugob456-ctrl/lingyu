@@ -44,20 +44,26 @@ Download the latest release (~120 MB, with built-in 22 MB OTA auto-updates) for 
 - **Windows 10/11 (x64)**: Download `Lingyu-v*-win-x64.zip`, **extract all**, and double-click `0-一键全部安装灵驭.bat` (auto-installs the app, configures Python + SenseVoiceSmall local ASR via fast mirrors, and creates admin shortcuts).
 - **macOS (Apple Silicon M1–M4 & Intel)**: Download `Lingyu-v*-mac-arm64.dmg` or `Lingyu-v*-mac-x64.dmg`, open it, and double-click **`一键安装灵驭与本地语音.command`** (auto-installs into `/Applications`, clears Gatekeeper quarantine, creates an isolated Python venv immune to PEP 668, and sets up free local SenseVoiceSmall ASR).
 
-### 🏆 Why Lingyu v1.7.0 Outperforms Other Open-Source GUI Agents
+### 🏆 Why Lingyu v1.9.0 Outperforms Freefall, Opensky, OpenDive, OpenSkydive & openSkydive
 
-| Capability | Lingyu v1.7.0 | UI-TARS-desktop | Microsoft UFO | Self-Operating / Open Interpreter |
-| :--- | :---: | :---: | :---: | :---: |
-| **Repeated Click / Command Speed** | **0.18 ms pixel cache (~180 ms)** | 2–5 s (VLM every step) | 2–4 s | 3–8 s |
-| **Zero-Token Compound Command Chaining** | **✅ Native (<100 ms, 0 tokens)** | ❌ | ❌ | ❌ |
-| **Shareable Voice Skill Workshop** | **✅ 1-click `.json` export/import** | ❌ | Partial | ❌ |
-| **Local Voiceprint + Anti-Cough Guard** | **✅ <8 ms pure DSP, 0 uploads** | ❌ | ❌ | ❌ |
-| **Lossless Selection Magic (No Screenshot)** | **✅ Translate/Summarize/Polish** | ❌ | ❌ | ❌ |
-| **Free 35 ms Local Multilingual ASR** | **✅ SenseVoiceSmall 1-click** | ❌ | ❌ | Manual |
-| **Win + Mac 1-Click Installer + OTA** | **✅ 22 MB SHA-256 OTA** | Manual | Python CLI | CLI |
+| Capability | **Lingyu v1.9.0** | Freefall | Opensky | OpenDive | OpenSkydive | openSkydive |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| **Native OS Text Grounding Click (0 Token)** | **✅ WinRT + Apple Vision** | ❌ | ❌ | ❌ | macOS only | Partial |
+| **Zero-Token Background Screen Watcher** | **✅ Auto-click / Alert** | Cloud | ❌ | BG only | ❌ | ❌ |
+| **Native MCP Tool Bridge** | **✅ Zero-dep JSON-RPC 2.0** | ❌ | ❌ | ❌ | ❌ | ✅ |
+| **Local Voiceprint + Anti-Cough Guard** | **✅ <8 ms Pure DSP** | ❌ | ❌ | ❌ | ❌ | ❌ |
+| **0.18 ms Pixel Cache + Compound Chaining** | **✅ Shareable Skill Packs** | ❌ | ❌ | ❌ | ❌ | ❌ |
+| **Voice Personas + Scheduled Automation** | **✅ 6 Personas + Timers** | ❌ | ❌ | ❌ | ❌ | ❌ |
+| **Win + Mac 1-Click Installer + 22 MB OTA** | **✅ Full Auto OTA** | Manual | Manual | Linux-first | macOS only | Manual |
 
-### Key Highlights (v1.8.0 Original Moat Features)
+### Key Highlights (v1.9.0 Transcendent Edition)
 
+- **🎯 Cross-Platform Native OS Text-Direct Click (0 Token)**
+  - Uses native **Windows WinRT OCR** (with automatic CJK phrase clustering) and **macOS Apple Vision** (`VNRecognizeTextRequest`) — zero downloads. Say *"click Skip Ad"* / *"click Confirm"* to locate and click text directly without uploading screenshots.
+- **👀 Zero-Token Background Screen Watcher**
+  - Say *"watch screen, when Queue Ready appears remind me"* or *"watch screen, when Skip Ad appears click it"* — runs locally with zero tokens and fires the instant the text appears.
+- **🔌 Zero-Dependency Native MCP Bridge**
+  - Built-in JSON-RPC 2.0 Stdio MCP client (`mcp.json`) lets you connect any MCP server and inspect/invoke tools directly by voice.
 - **🎭 Voice Personas + Natural-Language Voice Scheduled Automation + Combo Badges (`0.002 ms` overhead)**
   - Instantly switch between 6 built-in AI personalities by voice or 1 click in Command Deck (Minimalist, Sarcastic Butler, Dongbei Buddy, Cyber Commander, Warm Assistant, Esports Caster).
   - Original **zero-token voice scheduler**: say *"5 seconds later boss key"*, *"20 minutes later mute"*, or *"remind me to drink water in 3 minutes"* to automatically fire reminders, desktop actions, or saved skills right on time.

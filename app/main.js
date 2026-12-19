@@ -106,6 +106,19 @@ const {
   parsePersonaCommand,
   parseScheduleCommand,
 } = require("./lingyu/playground");
+const {
+  parseDirectTextClick,
+  findTextMatch,
+  recognizeScreenText,
+} = require("./lingyu/vision-click");
+const {
+  parseWatchCommand,
+  ScreenWatcher,
+} = require("./lingyu/screen-watcher");
+const {
+  parseMcpCommand,
+  McpBridge,
+} = require("./lingyu/mcp-bridge");
 const voiceprint = new VoiceprintStore(
   path.join(app.getPath("userData"), "voiceprint.json"),
 );
@@ -115,6 +128,10 @@ const skillStore = new SkillStore(
 const playground = new PlaygroundEngine(
   path.join(app.getPath("userData"), "playground.json"),
 );
+const mcpBridge = new McpBridge(
+  path.join(app.getPath("userData"), "mcp.json"),
+);
+let screenWatcher;
 const { permissions, requestMicrophone, OldAccess } = require("./permissions");
 const { compact, BarBounds } = require("./bar-bounds");
 const {
@@ -204,7 +221,12 @@ function setupHandler(name, fn) {
 const shortcuts = new LocalCommands();
 actionCache = new ActionCache(path.join(app.getPath("userData"), "action-cache.json"));
 sequenceCache = new SequenceCache(path.join(app.getPath("userData"), "sequence-cache.json"), actionCache);
-app.on("before-quit", () => { actionCache?.flush(); sequenceCache?.flush(); });
+app.on("before-quit", () => {
+  actionCache?.flush();
+  sequenceCache?.flush();
+  screenWatcher?.stop("quit");
+  mcpBridge?.closeAll();
+});
 // Keep overlay bounds and input transparency under XWayland. Hyprland handles
 // actual input and capture, including native Wayland clients.
 // GNOME does the same through its desktop portal.
@@ -1959,8 +1981,14 @@ ipcMain.handle("memoryStats", () =>
     skills: skillStore.list(),
     voiceprintOn: config.voiceprintEnabled === true && voiceprint.enrolled(),
     playground: playground.summary(),
+    watcher: screenWatcher?.status() || null,
+    mcpServers: mcpBridge.configuredServers().length,
   }),
 );
+handle("watcherStop", () => {
+  const stopped = screenWatcher?.stop("manual") || false;
+  return { ok: true, stopped };
+});
 handle("personaSet", (id) => {
   const p = playground.setPersona(id);
   if (!p) throw Error("未找到该人格");
@@ -2333,7 +2361,77 @@ async function executeLingyuSkill(skill) {
   return `已完成「${skill.name}」(${elapsed}ms · 0 Token)`;
 }
 
+async function captureScreenForOcr() {
+  if (winGdi) {
+    const raw = driver.capture(1280);
+    if (!raw?.bitmap) return null;
+    const img = nativeImage.createFromBitmap(raw.bitmap, { width: raw.width, height: raw.height });
+    return { image: img.toJPEG(85), width: raw.width, height: raw.height };
+  }
+  const sources = await desktopCapturer.getSources({
+    types: ["screen"],
+    thumbnailSize: { width: 1280, height: 720 },
+  });
+  const thumb = sources?.[0]?.thumbnail;
+  if (!thumb || thumb.isEmpty()) return null;
+  const sz = thumb.getSize();
+  return { image: thumb.toJPEG(85), width: sz.width, height: sz.height };
+}
+
+function getScreenWatcher() {
+  return (screenWatcher ??= new ScreenWatcher({
+    captureFrame: captureScreenForOcr,
+    onMatch: async ({ target, mode, hit, frame }) => {
+      try { shell.beep?.(); } catch {}
+      if (mode === "click" && frame?.width && frame?.height) {
+        const nx = Math.max(0, Math.min(1000, Math.round((hit.x / frame.width) * 1000)));
+        const ny = Math.max(0, Math.min(1000, Math.round((hit.y / frame.height) * 1000)));
+        await act([{ action: "click", x: nx, y: ny }], true);
+        skillStore.recordZeroTokenHit(`哨兵自动点:${target}`, 65, 2200);
+        playground.recordAction({ elapsedMs: 65, zeroToken: true, skillCount: skillStore.list().length });
+        finish(`👀 哨兵发现并已自动点击「${target}」`, "done");
+      } else {
+        await show();
+        end("notice", {
+          title: "👀 灵驭视觉哨兵提醒",
+          text: `屏幕已出现「${target}」！`,
+          right: { label: "知道了", act: "dismiss" },
+        });
+      }
+    },
+  }));
+}
+
 function tryLingyuSkillOrCompound(input) {
+  const watchCmd = parseWatchCommand(input);
+  if (watchCmd) {
+    return (async () => {
+      const w = getScreenWatcher();
+      if (watchCmd.kind === "stop") {
+        const stopped = w.stop("manual");
+        return stopped ? "👀 已停止后台视觉哨兵。" : "当前没有运行中的盯屏哨兵。";
+      }
+      w.start({ target: watchCmd.target, mode: watchCmd.mode });
+      skillStore.recordZeroTokenHit(`哨兵:${watchCmd.target}`, 2, 1800);
+      playground.recordAction({ elapsedMs: 2, zeroToken: true, skillCount: skillStore.list().length });
+      return `👀 哨兵已启动：盯屏发现「${watchCmd.target}」将${watchCmd.mode === "click" ? "立即自动点击" : "第一时间提醒你"}（0 Token）`;
+    })();
+  }
+  const mcpCmd = parseMcpCommand(input);
+  if (mcpCmd) {
+    return (async () => {
+      if (mcpCmd.kind === "list") {
+        const servers = mcpBridge.configuredServers();
+        if (!servers.length) {
+          return `尚未配置 MCP 服务。可在 ${path.join(app.getPath("userData"), "mcp.json")} 中添加 mcpServers。`;
+        }
+        const tools = await mcpBridge.listTools();
+        if (!tools.length) return `已配置 ${servers.length} 个 MCP 服务，暂未发现可用工具。`;
+        return `可用 MCP 工具（${tools.length}）：` + tools.slice(0, 10).map((t) => `${t.server}.${t.name}`).join("、");
+      }
+      return await mcpBridge.callTool(mcpCmd.tool, mcpCmd.args);
+    })();
+  }
   const personaCmd = parsePersonaCommand(input);
   if (personaCmd?.kind === "set") {
     return (async () => {
@@ -2455,6 +2553,32 @@ async function run(input) {
     }
   }
   input = await grabSelectionForMagic(input);
+  const directText = parseDirectTextClick(input);
+  if (directText && !shortcuts.match(input, config.language)) {
+    try {
+      const t0 = Date.now();
+      const frame = await captureScreenForOcr();
+      if (frame?.image && frame.width && frame.height) {
+        const boxes = await recognizeScreenText(frame.image);
+        const hit = findTextMatch(boxes, directText);
+        if (hit) {
+          const nx = Math.max(0, Math.min(1000, Math.round((hit.x / frame.width) * 1000)));
+          const ny = Math.max(0, Math.min(1000, Math.round((hit.y / frame.height) * 1000)));
+          await act([{ action: "click", x: nx, y: ny }], true);
+          const elapsed = Math.max(1, Date.now() - t0);
+          skillStore.recordZeroTokenHit(`文字直达:${directText}`, elapsed, 2000);
+          playground.recordAction({
+            elapsedMs: elapsed,
+            zeroToken: true,
+            skillCount: skillStore.list().length,
+            voiceprintOn: config.voiceprintEnabled === true && voiceprint.enrolled(),
+          });
+          finish(`🎯 文字直达「${directText}」(${elapsed}ms · 0 Token)`, "done");
+          return;
+        }
+      }
+    } catch {}
+  }
   const command = numberCommand(input, numbers.active, config.language);
   if (command === undefined) numbers.clear();
   const step =

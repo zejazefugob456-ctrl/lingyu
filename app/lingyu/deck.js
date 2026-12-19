@@ -22,6 +22,9 @@
   const timerBar = document.getElementById("timer-bar");
   const timerText = document.getElementById("timer-text");
   const timerCancelBtn = document.getElementById("timer-cancel");
+  const watcherBar = document.getElementById("watcher-bar");
+  const watcherText = document.getElementById("watcher-text");
+  const watcherStopBtn = document.getElementById("watcher-stop");
   const badgeListEl = document.getElementById("badge-list");
   if (!pill || !drawer || !window.sky?.invoke) return;
 
@@ -78,6 +81,14 @@
           timerText.textContent = `⏰ ${timers[0].remainingSec}s 后${timers[0].isReminder ? "提醒" : "执行"}「${timers[0].actionText}」` + (timers.length > 1 ? ` 等${timers.length}项` : "");
         } else {
           timerBar.hidden = true;
+        }
+      }
+      if (watcherBar && watcherText) {
+        if (s.watcher) {
+          watcherBar.hidden = false;
+          watcherText.textContent = `👀 哨兵盯屏：「${s.watcher.target}」(${s.watcher.mode === "click" ? "自动点" : "提醒"})`;
+        } else {
+          watcherBar.hidden = true;
         }
       }
       if (badgeListEl) {
@@ -152,6 +163,14 @@
       const res = await window.sky.invoke("timersCancel");
       await refresh();
       showSkillMsg(`已取消 ${res.cancelled} 个定时任务`);
+    } catch {}
+  });
+
+  watcherStopBtn?.addEventListener("click", async () => {
+    try {
+      await window.sky.invoke("watcherStop");
+      await refresh();
+      showSkillMsg("已停止后台视觉哨兵");
     } catch {}
   });
 

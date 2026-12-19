@@ -24,6 +24,9 @@ const {
   parsePersonaCommand,
   parseScheduleCommand,
 } = require("../app/lingyu/playground");
+const { parseDirectTextClick, findTextMatch } = require("../app/lingyu/vision-click");
+const { parseWatchCommand, ScreenWatcher } = require("../app/lingyu/screen-watcher");
+const { parseMcpCommand, McpBridge } = require("../app/lingyu/mcp-bridge");
 
 // 1. ActionCache synonyms + atomic flush
 assert.strictEqual(normalize("取消托管"), "取消托管");
@@ -249,6 +252,58 @@ try {
   assert.strictEqual(pg.cancelAllTimers(), 1);
   assert.strictEqual(pg.listTimers().length, 0);
 
+  // 12. Cross-platform Vision OCR Text Grounding, Screen Watcher & MCP Bridge
+  assert.strictEqual(parseDirectTextClick("点 确定"), "确定");
+  assert.strictEqual(parseDirectTextClick("点击 跳过广告"), "跳过广告");
+  assert.strictEqual(parseDirectTextClick("点 出牌"), null, "Card game commands must bypass OCR");
+  const hit = findTextMatch(
+    [{ text: "取消", x: 100, y: 100, width: 60, height: 30 }, { text: "跳过广告", x: 1000, y: 60, width: 80, height: 30 }],
+    "跳过广告",
+  );
+  assert.strictEqual(hit?.x, 1040);
+  assert.strictEqual(hit?.y, 75);
+
+  assert.deepStrictEqual(parseWatchCommand("盯着屏幕，出现 跳过广告 就自动点"), {
+    kind: "start", target: "跳过广告", mode: "click",
+  });
+  assert.deepStrictEqual(parseWatchCommand("帮我盯着屏幕，出现 排队完成 就提醒我"), {
+    kind: "start", target: "排队完成", mode: "remind",
+  });
+  assert.deepStrictEqual(parseWatchCommand("停止盯屏"), { kind: "stop" });
+
+  assert.deepStrictEqual(parseMcpCommand("查看MCP工具"), { kind: "list" });
+  assert.deepStrictEqual(parseMcpCommand('调用工具 ping {"msg":"hi"}'), {
+    kind: "call", tool: "ping", args: { msg: "hi" },
+  });
+
+  // Real async ScreenWatcher + real MCP Stdio JSON-RPC 2.0 round-trip
+  const mcpServerJs = path.join(tmpDir, "echo-mcp.js");
+  fs.writeFileSync(mcpServerJs, `
+    let buf = "";
+    process.stdin.setEncoding("utf8");
+    process.stdin.on("data", (d) => {
+      buf += d;
+      let nl;
+      while ((nl = buf.indexOf("\\n")) !== -1) {
+        const line = buf.slice(0, nl).trim();
+        buf = buf.slice(nl + 1);
+        if (!line) continue;
+        const msg = JSON.parse(line);
+        if (msg.method === "initialize") {
+          process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: "2024-11-05", capabilities: {} } }) + "\\n");
+        } else if (msg.method === "tools/list") {
+          process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { tools: [{ name: "ping", description: "Echo ping" }] } }) + "\\n");
+        } else if (msg.method === "tools/call") {
+          process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { content: [{ type: "text", text: "PONG:" + (msg.params?.arguments?.msg || "") }] } }) + "\\n");
+        }
+      }
+    });
+  `);
+  const mcpCfgPath = path.join(tmpDir, "mcp.json");
+  fs.writeFileSync(mcpCfgPath, JSON.stringify({
+    mcpServers: { demo: { command: process.execPath, args: [mcpServerJs] } },
+  }));
+
   let reqCount = 0;
   const mockReq = async (url) => {
     reqCount++;
@@ -259,14 +314,43 @@ try {
     };
   };
   const up = new Updates({ version: "1.6.1", request: mockReq });
-  up.latest().then((res) => {
+  (async () => {
+    const res = await up.latest();
     assert.strictEqual(reqCount, 2, "Must fall back to direct GitHub when mirror fails");
     assert.strictEqual(res?.version, "1.6.2");
+
+    // ScreenWatcher match test
+    let watchHit = null;
+    const sw = new ScreenWatcher({
+      intervalMs: 25,
+      captureFrame: async () => ({ image: Buffer.from("fake"), width: 1280, height: 720 }),
+      ocr: async () => [{ text: "跳过广告", x: 600, y: 40, width: 80, height: 24 }],
+      onMatch: (m) => { watchHit = m; },
+    });
+    sw.start({ target: "跳过广告", mode: "click" });
+    await new Promise((r) => setTimeout(r, 90));
+    assert.strictEqual(watchHit?.target, "跳过广告");
+    assert.strictEqual(sw.status(), null, "Watcher must auto-stop after match");
+
+    // MCP JSON-RPC 2.0 live stdio round-trip
+    const bridge = new McpBridge(mcpCfgPath);
+    try {
+      const tools = await bridge.listTools();
+      assert.strictEqual(tools.length, 1);
+      assert.strictEqual(tools[0].name, "ping");
+      const out = await bridge.callTool("ping", { msg: "lingyu" });
+      assert.strictEqual(out, "PONG:lingyu");
+    } finally {
+      bridge.closeAll();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
     console.log("CROSS_PLATFORM_TESTS_PASSED on", process.platform, process.arch);
-  }).catch((err) => {
+  })().catch((err) => {
     console.error(err);
+    fs.rmSync(tmpDir, { recursive: true, force: true });
     process.exit(1);
   });
-} finally {
+} catch (err) {
   fs.rmSync(tmpDir, { recursive: true, force: true });
+  throw err;
 }
