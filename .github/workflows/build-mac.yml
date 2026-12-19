@@ -1,4 +1,4 @@
-name: Build & Release macOS (Apple Silicon + Intel)
+name: Release Lingyu (Windows + macOS + OTA Auto-Update)
 
 on:
   push:
@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   build-mac:
-    name: macOS Build & Test (arm64 + x64)
+    name: macOS Build, Test & OTA Package (arm64 + x64)
     runs-on: macos-latest
     steps:
       - name: Checkout repository
@@ -52,27 +52,87 @@ jobs:
           npx electron-builder --mac dmg zip --arm64 --publish never
           npx electron-builder --mac dmg zip --x64 --publish never
 
-      - name: Generate SHA256SUMS for macOS artifacts
+      - name: Extract universal app.asar & generate OTA update-manifest.json
         run: |
+          VERSION=$(node -p "require('./package.json').version")
+          cp "dist/mac-arm64/Lingyu.app/Contents/Resources/app.asar" dist/app.asar
+          ASAR_SHA=$(shasum -a 256 dist/app.asar | awk '{print $1}')
+          node -e "
+            const fs = require('node:fs');
+            const v = '$VERSION';
+            const manifest = {
+              version: v,
+              asarSha256: '$ASAR_SHA',
+              asarUrl: 'https://github.com/zejazefugob456-ctrl/lingyu/releases/download/v' + v + '/app.asar',
+              pageUrl: 'https://github.com/zejazefugob456-ctrl/lingyu/releases/tag/v' + v,
+              notes: '灵驭 (Lingyu) v' + v + ' 官方自动更新包',
+              publishedAt: new Date().toISOString()
+            };
+            fs.writeFileSync('dist/update-manifest.json', JSON.stringify(manifest, null, 2));
+            console.log(JSON.stringify(manifest, null, 2));
+          "
           cd dist
-          shasum -a 256 Lingyu-*.dmg Lingyu-*.zip > SHA256SUMS-macOS.txt
+          shasum -a 256 Lingyu-*.dmg Lingyu-*.zip app.asar > SHA256SUMS-macOS.txt
           cat SHA256SUMS-macOS.txt
 
-      - name: Upload build artifacts
+      - name: Upload macOS & OTA build artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: lingyu-macos-builds
+          name: release-mac-ota
           path: |
+            dist/app.asar
+            dist/update-manifest.json
             dist/Lingyu-*.dmg
             dist/Lingyu-*.zip
             dist/SHA256SUMS-macOS.txt
 
-      - name: Publish macOS builds to GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v')
+  build-win:
+    name: Windows Build & Test (x64)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: npm install
+
+      - name: Static syntax & privacy check
+        run: npm run check
+
+      - name: Run Windows automated test suite
+        run: npm run test:mac
+
+      - name: Build Windows portable ZIP (x64)
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+        run: npx electron-builder --win zip --x64 --publish never
+
+      - name: Upload Windows build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-win
+          path: dist/Lingyu-*-win-*.zip
+
+  publish:
+    name: Publish GitHub Release & OTA Channel
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [build-mac, build-win]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Publish all assets to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           generate_release_notes: true
-          files: |
-            dist/Lingyu-*.dmg
-            dist/Lingyu-*.zip
-            dist/SHA256SUMS-macOS.txt
+          make_latest: true
+          files: release-assets/*

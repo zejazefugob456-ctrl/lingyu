@@ -496,16 +496,12 @@ function tellNews() {
     return ui("offer", {
       ...(updates.installs()
         ? {
-            title: tr("Opensky keeps itself up to date"),
-            text: tr(
-              "Once a day, it gets new versions from GitHub and installs them when you quit. GitHub sees your internet address, but nothing you say or do.",
-            ),
+            title: "灵驭自动更新已开启",
+            text: "灵驭会定期通过官方更新通道（含国内加速节点）自动拉取新版并校验 SHA-256，重启即可无感升级。",
           }
         : {
-            title: tr("Opensky checks for updates"),
-            text: tr(
-              "Once a day, it asks GitHub if there’s a new version. GitHub sees your internet address, but nothing you say or do.",
-            ),
+            title: "灵驭更新提醒已开启",
+            text: "灵驭会定期检查官方是否有新版本发布。",
           }),
       seen: "daily:on",
       left: { label: tr("Turn off"), act: "daily:off" },
@@ -517,14 +513,14 @@ function tellNews() {
   ui("offer", {
     ...(updates.ready
       ? {
-          title: tr("Opensky {version} is ready", { version }),
-          text: tr("It restarts in a few seconds and keeps your settings."),
-          right: { label: tr("Restart"), act: "update:restart" },
+          title: `灵驭 v${version} 已就绪`,
+          text: "重启只需几秒钟，你的登录状态、动作记忆和本地语音模型都会完整保留。",
+          right: { label: "立即重启更新", act: "update:restart" },
         }
       : {
-          title: tr("Opensky {version} is available", { version }),
-          text: tr("This copy can’t update itself. Download the new one."),
-          right: { label: tr("View release"), act: "update:page" },
+          title: `发现灵驭新版本 v${version}`,
+          text: "当前运行模式不支持自替换，请点击前往官方发布页下载。",
+          right: { label: "前往下载", act: "update:page" },
         }),
     close: "update:later",
     left: { label: tr("Later"), act: "update:later" },

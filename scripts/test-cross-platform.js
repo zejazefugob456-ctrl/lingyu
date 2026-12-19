@@ -9,6 +9,8 @@ const { SequenceCache } = require("../app/lingyu/sequence-cache");
 const { annotateCards } = require("../app/lingyu/ruler");
 const { WhisperServer } = require("../app/whisper");
 const { local, validate } = require("../app/commands");
+const { createHash } = require("node:crypto");
+const { compareSemver, findUpdate, verifyManifest, Updates } = require("../app/updates");
 
 // 1. ActionCache synonyms + atomic flush
 assert.strictEqual(normalize("取消托管"), "取消托管");
@@ -77,7 +79,39 @@ try {
     assert.strictEqual(typeof native.move, "function");
   }
 
-  console.log("CROSS_PLATFORM_TESTS_PASSED on", process.platform, process.arch);
+  // 7. OTA Auto-Updater (compareSemver, findUpdate, SHA-256 verification, mirror fallback)
+  assert.strictEqual(compareSemver("1.6.1", "1.6.0") > 0, true);
+  assert.strictEqual(compareSemver("v1.6.1", "1.6.1"), 0);
+  assert.strictEqual(compareSemver("1.5.4", "1.6.1") < 0, true);
+  const fakeAsar = Buffer.alloc(120 * 1024, 0x42);
+  const validSha = createHash("sha256").update(fakeAsar).digest("hex");
+  assert.strictEqual(verifyManifest(fakeAsar, validSha), true);
+  assert.throws(() => verifyManifest(fakeAsar, "0".repeat(64)), /SHA-256/);
+  assert.throws(() => verifyManifest(Buffer.alloc(1024), validSha), /incomplete/);
+  assert.strictEqual(findUpdate("1.6.1", { version: "1.6.1", asarSha256: validSha }), null);
+  assert.strictEqual(findUpdate("1.6.0", { version: "1.6.1", asarSha256: "bad" }), null);
+  const found = findUpdate("1.6.0", { version: "1.6.1", asarSha256: validSha });
+  assert.strictEqual(found?.version, "1.6.1");
+  assert.strictEqual(found?.sha256, validSha);
+
+  let reqCount = 0;
+  const mockReq = async (url) => {
+    reqCount++;
+    if (reqCount === 1) throw Error("mirror timeout");
+    return {
+      ok: true,
+      json: async () => ({ version: "1.6.2", asarSha256: validSha }),
+    };
+  };
+  const up = new Updates({ version: "1.6.1", request: mockReq });
+  up.latest().then((res) => {
+    assert.strictEqual(reqCount, 2, "Must fall back to direct GitHub when mirror fails");
+    assert.strictEqual(res?.version, "1.6.2");
+    console.log("CROSS_PLATFORM_TESTS_PASSED on", process.platform, process.arch);
+  }).catch((err) => {
+    console.error(err);
+    process.exit(1);
+  });
 } finally {
   fs.rmSync(tmpDir, { recursive: true, force: true });
 }
