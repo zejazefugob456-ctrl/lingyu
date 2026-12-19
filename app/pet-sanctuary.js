@@ -2,7 +2,7 @@
 // Lingyu Cat Sanctuary RPG UI Controller (6 full tabs, live timers, battle arena, gacha)
 (() => {
   let snap = null;
-  let tab = "care";
+  let tab = "roguelike";
   let gachaBanner = "cat";
   let lastPulls = [];
   let battleSub = "story";
@@ -478,12 +478,77 @@
       </div>`;
   }
 
+  function renderRoguelike() {
+    const rl = snap.roguelike || {};
+    const sq = rl.squad || {};
+    const squadSet = new Set(rl.squadIds || []);
+    const branches = [
+      { id: "combat", title: "⚔️ 战斗分支" },
+      { id: "econ", title: "💰 经济分支" },
+      { id: "loot", title: "🎁 刷宝分支" },
+      { id: "lingyu", title: "⚡ 灵驭共振分支" },
+    ];
+    return `
+      <div style="display:flex;flex-direction:column;gap:12px">
+        <div class="card">
+          <div class="card-title">
+            <span>🎮 赛博猫域 · 任务栏挂机肉鸽（第 ${rl.wave || 1} 波 · 最高 ${rl.bestWave || 1} 波 · 芯片 🧩 ${rl.chips || 0}）</span>
+            <div style="display:flex;gap:6px">
+              <button class="sm-btn" id="btn-rl-offline">🌙 领离线收益</button>
+              <button class="sm-btn" id="btn-rl-reset-run">🔄 转生重开</button>
+              <button class="sm-btn" id="btn-rl-mode">${rl.overlayMode === "single" ? "切回任务栏战带" : "切换单猫伴侣"}</button>
+            </div>
+          </div>
+          <p style="font-size:12px;color:#cfd8ea;margin-bottom:8px">
+            当前小队战力：<b>DPS ${sq.dps || 45}</b> · 暴击 <b>${sq.critChance || 15}%</b> · 攻速 <b>×${sq.spdMult || 1}</b> · 每次用灵驭控电脑触发 <b>⚡超频×2狂暴</b>！
+          </p>
+          <div class="card-title" style="margin-top:4px"><span>🐱 点击编排任务栏 3 猫出战小队（已选 ${squadSet.size}/3，2猫+12% / 3猫+25% 协同伤害）</span></div>
+          <div class="cat-strip">
+            ${snap.cats.map((c) => `
+              <div class="cat-mini ${squadSet.has(c.id) ? "active" : ""}" data-toggle-squad="${c.id}">
+                <img src="../assets/pet/${c.portrait}" alt="${c.name}" />
+                <div style="color:${rarityColor(c.rarity)};font-weight:700">${squadSet.has(c.id) ? "✅出战" : c.rarity} Lv.${c.lv}</div>
+                <div style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${c.nickname}</div>
+              </div>
+            `).join("")}
+          </div>
+          ${(rl.relicObjs || []).length ? `
+            <div style="margin-top:8px;display:flex;gap:5px;flex-wrap:wrap">
+              ${rl.relicObjs.map((r) => `<span class="res-pill" style="font-size:11px">${r.icon} ${r.name}</span>`).join("")}
+            </div>` : ""}
+        </div>
+
+        <div class="card">
+          <div class="card-title">
+            <span>🧩 局外符文科技树（消耗赛博芯片永久变强 · 随时免费洗点永不卡关！）</span>
+            <button class="sm-btn" id="btn-rl-respec">♻️ 免费洗点</button>
+          </div>
+          <div class="list-grid">
+            ${branches.map((br) => `
+              <div style="background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.08);border-radius:10px;padding:8px">
+                <div style="font-size:12px;font-weight:700;color:#f6d38b;margin-bottom:6px">${br.title}</div>
+                ${(rl.runeNodes || []).filter((n) => n.branch === br.id).map((n) => `
+                  <div class="item-row" style="margin-bottom:6px;padding:7px">
+                    <div>
+                      <h4>${n.icon} ${n.name} <small style="color:#5ef5d3">Lv.${n.lv}/${n.maxLv}</small></h4>
+                      <p>${n.desc}</p>
+                    </div>
+                    <button class="sm-btn" data-upgrade-rune="${n.id}" ${n.lv >= n.maxLv ? "disabled" : ""}>${n.lv >= n.maxLv ? "满级" : `${n.nextCost}🧩`}</button>
+                  </div>
+                `).join("")}
+              </div>
+            `).join("")}
+          </div>
+        </div>
+      </div>`;
+  }
+
   function render() {
     if (!snap) return;
     renderHeader();
     document.querySelectorAll(".tab-btn").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
-    const views = { care: renderCare, gacha: renderGacha, battle: renderBattle, jobs: renderJobs, gear: renderGear, codex: renderCodex };
-    $("content").innerHTML = (views[tab] || renderCare)();
+    const views = { roguelike: renderRoguelike, care: renderCare, gacha: renderGacha, battle: renderBattle, jobs: renderJobs, gear: renderGear, codex: renderCodex };
+    $("content").innerHTML = (views[tab] || renderRoguelike)();
     bindEvents();
   }
 
@@ -565,6 +630,33 @@
     document.querySelectorAll("[data-milestone]").forEach((el) => {
       el.onclick = () => call("pet:claimMilestone", Number(el.dataset.milestone));
     });
+    document.querySelectorAll("[data-toggle-squad]").forEach((el) => {
+      el.onclick = () => {
+        const id = el.dataset.toggleSquad;
+        const cur = [...(snap.roguelike?.squadIds || [])];
+        const idx = cur.indexOf(id);
+        if (idx >= 0) {
+          if (cur.length > 1) cur.splice(idx, 1);
+        } else {
+          if (cur.length >= 3) cur.shift();
+          cur.push(id);
+        }
+        call("pet:rlSetSquad", cur);
+      };
+    });
+    document.querySelectorAll("[data-upgrade-rune]").forEach((el) => {
+      el.onclick = () => call("pet:rlUpgradeRune", el.dataset.upgradeRune);
+    });
+    if ($("btn-rl-respec")) $("btn-rl-respec").onclick = () => call("pet:rlResetRunes");
+    if ($("btn-rl-reset-run")) $("btn-rl-reset-run").onclick = () => call("pet:rlResetRun");
+    if ($("btn-rl-offline")) $("btn-rl-offline").onclick = () => call("pet:rlClaimOffline");
+    if ($("btn-rl-mode")) {
+      $("btn-rl-mode").onclick = async () => {
+        const next = snap.roguelike?.overlayMode === "single" ? "taskbar" : "single";
+        const s = await window.pet.invoke("pet:rlSetMode", next);
+        if (s) { snap = s; render(); }
+      };
+    }
     if ($("btn-redeem")) {
       $("btn-redeem").onclick = () => {
         const code = ($("gift-input")?.value || "").trim();

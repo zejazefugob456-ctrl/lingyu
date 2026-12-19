@@ -1,38 +1,39 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// 60fps 10-Action Live2D-Style Anime Chibi Cat Desktop Mascot
+// Dual-Mode Desktop Companion:
+// 1. Cyber-Cat Taskbar Hero Strip (60fps auto-battling 3-cat squad, Bosses, 3-pick relics, Voice Overclock)
+// 2. Single 10-Action Anime Chibi Cat Mascot
 (() => {
+  const tbMode = document.getElementById("tb-mode");
+  const singleMode = document.getElementById("single-mode");
+  const tbCanvas = document.getElementById("tb-canvas");
+  const tctx = tbCanvas.getContext("2d");
+  const relicBar = document.getElementById("relic-bar");
+  const mascotImg = new Image();
+  mascotImg.src = "../assets/pet/chibi_mascot.png";
+
+  let snap = null;
+  let mode = "taskbar";
+  let enemyHp = 140;
+  let enemyMaxHp = 140;
+  let enemyName = "🤖 巡逻扫地机";
+  let enemyBoss = false;
+  let enemyHitFlash = 0;
+  let clearing = false;
+  let projectiles = [];
+  let floatNums = [];
+  let lootToast = "";
+  let lootToastUntil = 0;
+  let lastAttackAt = 0;
+
+  // Single-cat state
   const stage = document.getElementById("stage");
   const sprite = document.getElementById("sprite");
-  const aura = document.getElementById("aura");
-  const shadow = document.getElementById("shadow");
   const bubble = document.getElementById("bubble");
   const fxCanvas = document.getElementById("fx");
-  const ctx = fxCanvas.getContext("2d");
+  const sctx = fxCanvas.getContext("2d");
+  let singleAction = "idle", singleUntil = 0, singleFx = [], bubbleTimer = null;
 
-  let catName = "元气咪咪";
-  let action = "idle"; // idle | walk | sleep | eat | purr | stretch | jump | laser | shock | wave
-  let actionUntil = 0;
-  let facing = 1; // 1 = right, -1 = left
-  let patrolOn = false;
-  let patrolDir = 1;
-  let patrolSteps = 0;
-  let particles = [];
-  let bubbleTimer = null;
-
-  const ACTIONS_POOL = ["sleep", "stretch", "wave", "laser", "jump", "purr"];
-  const ACTION_QUOTES = {
-    sleep: "呼呼… Zzz 充能打盹中~",
-    stretch: "呜哇~ 伸个大大的懒腰！",
-    eat: "啊呜啊呜！小鱼干最香啦！",
-    purr: "呼噜呼噜~ ♥ 主人贴贴！",
-    jump: "起飞啦喵！✨",
-    laser: "抓到你啦！红点别跑！",
-    shock: "哇呀！别晃晕本喵啦！",
-    wave: "嗨~ 主人今天也要元气满满哦！",
-    walk: "哒哒哒~ 桌面巡逻护卫中！",
-  };
-
-  function say(text, ms = 2600) {
+  function say(text, ms = 2500) {
     if (!text) return;
     bubble.textContent = text;
     bubble.classList.add("show");
@@ -40,237 +41,280 @@
     bubbleTimer = setTimeout(() => bubble.classList.remove("show"), ms);
   }
 
-  function spawnFx(chars, colors, count = 6) {
+  function applySnapshot(s) {
+    if (!s) return;
+    snap = s;
+    const rl = s.roguelike || {};
+    mode = rl.overlayMode === "single" ? "single" : "taskbar";
+    tbMode.hidden = mode !== "taskbar";
+    singleMode.hidden = mode !== "single";
+
+    const sq = rl.squad || {};
+    const en = sq.enemy || { wave: 1, zoneName: "霓虹街区", name: "🤖 巡逻扫地机", hp: 140, maxHp: 140, isBoss: false };
+    if (en.maxHp !== enemyMaxHp || en.name !== enemyName) {
+      enemyMaxHp = en.maxHp;
+      enemyHp = en.maxHp;
+      enemyName = en.name;
+      enemyBoss = !!en.isBoss;
+    }
+
+    document.getElementById("tb-wave").textContent = `W${rl.wave || 1}${enemyBoss ? "👑" : ""} · ${en.zoneName}`;
+    document.getElementById("tb-dps").textContent = `DPS ${sq.dps || 45}`;
+    document.getElementById("tb-chips").textContent = `🧩 ${rl.chips || 0}`;
+    const ocEl = document.getElementById("tb-oc");
+    const ocOn = !!sq.overclockActive;
+    ocEl.hidden = !ocOn;
+    tbMode.classList.toggle("overclock", ocOn);
+    if (ocOn) ocEl.textContent = `⚡超频 ${sq.overclockRemainingSec || 8}s`;
+
+    // Inline 3-pick Roguelike Relics
+    const picks = rl.pendingRelicObjs || [];
+    if (picks.length && mode === "taskbar") {
+      relicBar.hidden = false;
+      relicBar.innerHTML = picks.map((r) => `
+        <button class="relic-opt" data-pick-relic="${r.id}" type="button">
+          <b>${r.icon} [${r.rarity}] ${r.name}</b>
+          <small>${r.desc}</small>
+        </button>
+      `).join("");
+      relicBar.querySelectorAll("[data-pick-relic]").forEach((btn) => {
+        btn.onclick = async () => {
+          const res = await window.pet.invoke("pet:rlPickRelic", btn.dataset.pickRelic);
+          if (res?.snapshot) applySnapshot(res.snapshot);
+          lootToast = res?.message || "获得赛博遗物！";
+          lootToastUntil = performance.now() + 2600;
+        };
+      });
+    } else {
+      relicBar.hidden = true;
+    }
+  }
+
+  // 60fps Taskbar Hero Battle Renderer
+  function renderTaskbar(now) {
+    const W = tbCanvas.width, H = tbCanvas.height;
+    tctx.clearRect(0, 0, W, H);
+    const t = now * 0.004;
+    const rl = snap?.roguelike || {};
+    const sq = rl.squad || { members: [{ id: "r_mimi", nickname: "咪咪" }], dps: 45, critChance: 15, spdMult: 1, overclockActive: false };
+
+    // Scrolling neon cyberpunk grid floor
+    tctx.save();
+    tctx.strokeStyle = sq.overclockActive ? "rgba(251,191,36,0.22)" : "rgba(56,217,181,0.16)";
+    tctx.lineWidth = 2;
+    const scroll = (now * 0.08) % 48;
+    tctx.beginPath();
+    tctx.moveTo(0, H - 22);
+    tctx.lineTo(W, H - 22);
+    for (let x = -scroll; x < W + 48; x += 48) {
+      tctx.moveTo(x, H - 22);
+      tctx.lineTo(x - 18, H);
+    }
+    tctx.stroke();
+    tctx.restore();
+
+    // Draw 3-Cat Squad on the left
+    const members = sq.members?.length ? sq.members : [{ nickname: "元气咪咪" }];
+    const count = Math.min(3, members.length);
     for (let i = 0; i < count; i++) {
-      particles.push({
-        x: 170 + (Math.random() - 0.5) * 110,
-        y: 120 + (Math.random() - 0.5) * 50,
-        vx: (Math.random() - 0.5) * 1.6,
-        vy: -1.1 - Math.random() * 1.4,
-        alpha: 1,
-        size: 16 + Math.random() * 10,
-        char: chars[i % chars.length],
-        color: colors[i % colors.length],
+      const cx = 62 + i * 86;
+      const hop = Math.abs(Math.sin(t * 2.2 + i * 1.1)) * 8;
+      const cy = H - 26 - hop;
+      if (mascotImg.complete && mascotImg.naturalWidth > 0) {
+        tctx.save();
+        if (sq.overclockActive) {
+          tctx.shadowColor = "#fbbf24";
+          tctx.shadowBlur = 16;
+        }
+        tctx.drawImage(mascotImg, cx - 44, cy - 84, 88, 88);
+        tctx.restore();
+      }
+      tctx.fillStyle = "rgba(255,255,255,0.75)";
+      tctx.font = "bold 18px sans-serif";
+      tctx.textAlign = "center";
+      tctx.fillText(members[i].nickname.slice(0, 4), cx, H - 4);
+    }
+
+    // Auto-fire projectiles based on squad speed (paused while picking relic)
+    const interval = Math.max(240, Math.round(780 / (sq.spdMult || 1) / (sq.overclockActive ? 1.55 : 1)));
+    if (!clearing && !(rl.pendingRelicObjs?.length) && now - lastAttackAt > interval) {
+      lastAttackAt = now;
+      const shooterIdx = Math.floor(Math.random() * count);
+      const isCrit = Math.random() * 100 < (sq.critChance || 15);
+      const dmg = Math.max(12, Math.round((sq.dps || 45) * (isCrit ? 1.65 : 1.0) * (0.9 + Math.random() * 0.2)));
+      projectiles.push({
+        x: 90 + shooterIdx * 86,
+        y: H - 64,
+        vx: 16,
+        dmg,
+        isCrit,
+        color: sq.overclockActive ? "#fbbf24" : (isCrit ? "#f472b6" : "#38d9b5"),
       });
     }
+
+    // Update & draw projectiles
+    const enemyX = W - 150;
+    const nextProj = [];
+    for (const pr of projectiles) {
+      pr.x += pr.vx;
+      if (pr.x >= enemyX - 36) {
+        enemyHp = Math.max(0, enemyHp - pr.dmg);
+        enemyHitFlash = now + 110;
+        floatNums.push({
+          x: enemyX + (Math.random() - 0.5) * 44,
+          y: 44,
+          vy: -1.4,
+          alpha: 1,
+          text: pr.isCrit ? `-${pr.dmg}💥` : `-${pr.dmg}`,
+          color: pr.isCrit ? "#fbbf24" : "#eef2ff",
+        });
+        if (enemyHp <= 0 && !clearing) {
+          clearing = true;
+          window.pet.invoke("pet:rlWaveClear").then((res) => {
+            if (res?.note) {
+              lootToast = res.note;
+              lootToastUntil = performance.now() + 2800;
+            }
+            if (res?.snapshot) applySnapshot(res.snapshot);
+            clearing = false;
+          }).catch(() => { clearing = false; });
+        }
+        continue;
+      }
+      tctx.save();
+      tctx.fillStyle = pr.color;
+      tctx.shadowColor = pr.color;
+      tctx.shadowBlur = 12;
+      tctx.beginPath();
+      tctx.roundRect(pr.x - 14, pr.y - 4, 28, 8, 4);
+      tctx.fill();
+      tctx.restore();
+      nextProj.push(pr);
+    }
+    projectiles = nextProj;
+
+    // Draw Cyber Enemy on the right
+    const recoil = now < enemyHitFlash ? 8 : 0;
+    const bob = Math.sin(t * 2) * 4;
+    tctx.save();
+    tctx.font = enemyBoss ? "68px sans-serif" : "56px sans-serif";
+    tctx.textAlign = "center";
+    const emoji = [...enemyName][0] || "🤖";
+    tctx.fillText(emoji, enemyX + recoil, H - 36 + bob);
+    // Enemy name & HP bar
+    tctx.fillStyle = enemyBoss ? "#fbbf24" : "#fda4af";
+    tctx.font = "bold 19px sans-serif";
+    tctx.fillText(enemyName.slice(2, 10), enemyX, 24);
+    const barW = 190, barX = enemyX - barW / 2, barY = 30;
+    tctx.fillStyle = "rgba(255,255,255,0.12)";
+    tctx.fillRect(barX, barY, barW, 12);
+    tctx.fillStyle = enemyBoss ? "#fbbf24" : "#fb7185";
+    tctx.fillRect(barX, barY, barW * Math.max(0, enemyHp / Math.max(1, enemyMaxHp)), 12);
+    tctx.restore();
+
+    // Floating damage numbers
+    floatNums = floatNums.filter((f) => f.alpha > 0.04);
+    for (const f of floatNums) {
+      f.y += f.vy;
+      f.alpha -= 0.025;
+      tctx.save();
+      tctx.globalAlpha = f.alpha;
+      tctx.fillStyle = f.color;
+      tctx.font = "bold 22px sans-serif";
+      tctx.textAlign = "center";
+      tctx.fillText(f.text, f.x, f.y);
+      tctx.restore();
+    }
+
+    // Loot toast banner
+    if (lootToast && now < lootToastUntil) {
+      tctx.save();
+      tctx.fillStyle = "rgba(8,14,26,0.88)";
+      tctx.strokeStyle = "rgba(56,217,181,0.55)";
+      tctx.lineWidth = 2;
+      tctx.beginPath();
+      tctx.roundRect(W / 2 - 210, 6, 420, 32, 10);
+      tctx.fill();
+      tctx.stroke();
+      tctx.fillStyle = "#8efbe2";
+      tctx.font = "bold 19px sans-serif";
+      tctx.textAlign = "center";
+      tctx.fillText(lootToast, W / 2, 29);
+      tctx.restore();
+    }
   }
 
-  function setAction(next, durationMs = 3200, customText = "") {
-    action = next;
-    actionUntil = performance.now() + durationMs;
-    if (next === "purr") spawnFx(["♥", "♡", "✦"], ["#ff7aa8", "#fda4af", "#5ef5d3"], 7);
-    else if (next === "eat") spawnFx(["🐟", "✨", "♪"], ["#fbbf24", "#5ef5d3", "#fde68a"], 6);
-    else if (next === "sleep") spawnFx(["Z", "z", "💤"], ["#93c5fd", "#c4b5fd", "#e2e8f0"], 4);
-    else if (next === "jump") spawnFx(["★", "✦", "✨"], ["#fbbf24", "#5ef5d3", "#f472b6"], 8);
-    else if (next === "laser") spawnFx(["●", "⚡"], ["#22d3ee", "#fb7185"], 5);
-    else if (next === "shock") spawnFx(["!", "💦"], ["#fbbf24", "#60a5fa"], 4);
-    else if (next === "wave") spawnFx(["♪", "♫", "♥"], ["#5ef5d3", "#fbbf24", "#ff7aa8"], 5);
-    say(customText || ACTION_QUOTES[next] || "", Math.min(3000, durationMs));
-  }
-
-  // Autonomous playful behavior every 14-24s so the desktop cat feels genuinely alive!
-  setInterval(() => {
-    if (performance.now() < actionUntil || patrolOn) return;
-    const pick = ACTIONS_POOL[Math.floor(Math.random() * ACTIONS_POOL.length)];
-    setAction(pick, pick === "sleep" ? 5500 : 3000);
-  }, 16000);
-
-  // Smooth patrol movement across desktop when patrolOn is enabled
-  setInterval(() => {
-    if (!patrolOn) return;
-    action = "walk";
-    actionUntil = performance.now() + 500;
-    patrolSteps++;
-    if (patrolSteps > 45) {
-      patrolSteps = 0;
-      patrolDir *= -1;
-      facing = patrolDir;
-    }
-    window.pet?.send("pet:dragMove", patrolDir * 3, 0);
-  }, 60);
-
-  let lastSleepFx = 0;
-  function animate(now) {
-    if (action !== "idle" && !patrolOn && now > actionUntil) {
-      action = "idle";
-    }
+  function renderSingle(now) {
+    if (singleAction !== "idle" && now > singleUntil) singleAction = "idle";
     const t = now * 0.004;
     let tx = 0, ty = 0, sx = 1, sy = 1, rot = 0;
+    if (singleAction === "idle") { sx = 1 + Math.sin(t) * 0.025; sy = 1 - Math.sin(t) * 0.03; }
+    else if (singleAction === "purr") { ty = -Math.abs(Math.sin(t * 2.8)) * 8; rot = Math.sin(t * 2.8) * 7; }
+    else if (singleAction === "eat") { sx = 1 + Math.sin(t * 4.5) * 0.07; sy = 1 - Math.sin(t * 4.5) * 0.07; }
+    else if (singleAction === "jump") { ty = -Math.abs(Math.sin(t * 3.4)) * 26; }
+    sprite.style.transform = `translate(${tx}px, ${ty}px) scale(${sx}, ${sy}) rotate(${rot}deg)`;
 
-    if (action === "idle") {
-      sx = 1 + Math.sin(t) * 0.025;
-      sy = 1 - Math.sin(t) * 0.03;
-      rot = Math.sin(t * 0.6) * 1.5;
-    } else if (action === "walk") {
-      ty = -Math.abs(Math.sin(t * 3.2)) * 12;
-      rot = Math.sin(t * 3.2) * 6;
-      sx = 1 + Math.sin(t * 6.4) * 0.04;
-      sy = 1 - Math.sin(t * 6.4) * 0.04;
-    } else if (action === "sleep") {
-      ty = 12;
-      sx = 1.08 + Math.sin(t * 0.6) * 0.02;
-      sy = 0.88 - Math.sin(t * 0.6) * 0.02;
-      rot = -8;
-      if (now - lastSleepFx > 1200) {
-        lastSleepFx = now;
-        spawnFx(["Z", "z"], ["#93c5fd", "#c4b5fd"], 1);
-      }
-    } else if (action === "eat") {
-      ty = Math.abs(Math.sin(t * 4.5)) * 5;
-      sx = 1 + Math.sin(t * 4.5) * 0.07;
-      sy = 1 - Math.sin(t * 4.5) * 0.07;
-      rot = Math.sin(t * 2.2) * 4;
-    } else if (action === "purr") {
-      ty = -Math.abs(Math.sin(t * 2.6)) * 7;
-      sx = 1.05 + Math.sin(t * 3) * 0.05;
-      sy = 0.95 - Math.sin(t * 3) * 0.05;
-      rot = Math.sin(t * 2.6) * 7;
-    } else if (action === "stretch") {
-      const p = Math.sin(t * 1.2) * 0.5 + 0.5;
-      sx = 1 + p * 0.16;
-      sy = 1 - p * 0.14;
-      ty = p * 8;
-    } else if (action === "jump") {
-      const hop = Math.abs(Math.sin(t * 3.4));
-      ty = -hop * 28;
-      sx = 1 - hop * 0.08;
-      sy = 1 + hop * 0.10;
-      rot = Math.sin(t * 3.4) * 10;
-    } else if (action === "laser") {
-      tx = Math.sin(t * 4.2) * 14;
-      ty = -Math.abs(Math.cos(t * 4.2)) * 10;
-      rot = Math.sin(t * 4.2) * 12;
-    } else if (action === "shock") {
-      tx = Math.sin(t * 12) * 5;
-      sx = 0.94;
-      sy = 1.08;
-    } else if (action === "wave") {
-      rot = Math.sin(t * 3.8) * 11;
-      ty = -Math.abs(Math.sin(t * 1.9)) * 6;
-    }
-
-    sprite.style.transform = `translate(${tx}px, ${ty}px) scale(${facing * sx}, ${sy}) rotate(${rot}deg)`;
-    shadow.style.transform = `scale(${Math.max(0.65, 1 + ty / 60)})`;
-
-    // Render particles + laser dot on FX canvas
-    ctx.clearRect(0, 0, fxCanvas.width, fxCanvas.height);
-    if (action === "laser") {
-      const lx = 170 + Math.sin(t * 4.2 + 0.7) * 95;
-      const ly = 255 + Math.cos(t * 3.1) * 18;
-      ctx.save();
-      ctx.fillStyle = "#22d3ee";
-      ctx.shadowColor = "#22d3ee";
-      ctx.shadowBlur = 14;
-      ctx.beginPath();
-      ctx.arc(lx, ly, 7, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
-    }
-    particles = particles.filter((p) => p.alpha > 0.03);
-    for (const p of particles) {
-      p.x += p.vx;
-      p.y += p.vy;
-      p.alpha -= 0.015;
-      ctx.save();
-      ctx.globalAlpha = p.alpha;
-      ctx.fillStyle = p.color;
-      ctx.font = `bold ${p.size}px sans-serif`;
-      ctx.fillText(p.char, p.x, p.y);
-      ctx.restore();
-    }
-
-    requestAnimationFrame(animate);
-  }
-
-  function applySnapshot(snap) {
-    if (!snap?.activeCat) return;
-    const c = snap.activeCat;
-    catName = c.nickname || c.name;
-    if (c.stats?.evoAura) {
-      aura.style.background = `radial-gradient(circle, ${c.stats.evoAura}, transparent 70%)`;
+    sctx.clearRect(0, 0, fxCanvas.width, fxCanvas.height);
+    singleFx = singleFx.filter((p) => p.alpha > 0.03);
+    for (const p of singleFx) {
+      p.x += p.vx; p.y += p.vy; p.alpha -= 0.016;
+      sctx.save(); sctx.globalAlpha = p.alpha; sctx.fillStyle = p.color;
+      sctx.font = "bold 20px sans-serif"; sctx.fillText(p.char, p.x, p.y); sctx.restore();
     }
   }
 
-  // Smooth drag + startled shock reaction on fast shake
-  let dragging = false, moved = false, startX = 0, startY = 0;
-  stage.addEventListener("mousedown", (e) => {
-    if (e.button !== 0) return;
-    dragging = true; moved = false;
-    startX = e.screenX; startY = e.screenY;
-  });
-  window.addEventListener("mousemove", (e) => {
-    if (!dragging) return;
-    const dx = e.screenX - startX;
-    const dy = e.screenY - startY;
-    if (Math.abs(dx) > 3 || Math.abs(dy) > 3) moved = true;
-    if (moved) {
-      if (Math.abs(dx) > 18 || Math.abs(dy) > 18) setAction("shock", 1200);
-      startX = e.screenX; startY = e.screenY;
-      window.pet?.send("pet:dragMove", dx, dy);
-    }
-  });
-  window.addEventListener("mouseup", async () => {
-    if (!dragging) return;
-    dragging = false;
-    if (!moved) {
-      patrolOn = false;
-      try {
-        const res = await window.pet.invoke("pet:care", "pet");
-        applySnapshot(res.snapshot);
-        setAction("purr", 2400, "呼噜呼噜~ ♥ 亲密+6");
-      } catch {
-        setAction("purr", 2200);
-      }
-    }
-  });
-  stage.addEventListener("dblclick", () => {
-    window.pet?.invoke("pet:openSanctuary", "care");
-  });
+  function loop(now) {
+    if (mode === "taskbar") renderTaskbar(now);
+    else renderSingle(now);
+    requestAnimationFrame(loop);
+  }
 
+  // Dragging for both taskbar top bar & single-cat stage
+  function bindDrag(el) {
+    let drag = false, sx = 0, sy = 0;
+    el.addEventListener("mousedown", (e) => {
+      if (e.button !== 0 || e.target.closest("button")) return;
+      drag = true; sx = e.screenX; sy = e.screenY;
+    });
+    window.addEventListener("mousemove", (e) => {
+      if (!drag) return;
+      const dx = e.screenX - sx, dy = e.screenY - sy;
+      sx = e.screenX; sy = e.screenY;
+      if (dx || dy) window.pet?.send("pet:dragMove", dx, dy);
+    });
+    window.addEventListener("mouseup", () => { drag = false; });
+  }
+  bindDrag(document.getElementById("tb-drag"));
+  bindDrag(stage);
+
+  document.getElementById("tb-rune").onclick = () => window.pet.invoke("pet:openSanctuary", "roguelike");
+  document.getElementById("tb-sanctuary").onclick = () => window.pet.invoke("pet:openSanctuary", "care");
+  document.getElementById("tb-to-single").onclick = () => window.pet.invoke("pet:rlSetMode", "single");
+  document.getElementById("btn-tb").onclick = () => window.pet.invoke("pet:rlSetMode", "taskbar");
+  document.getElementById("btn-open").onclick = () => window.pet.invoke("pet:openSanctuary", "care");
   document.getElementById("btn-pet").onclick = async () => {
-    patrolOn = false;
-    try {
-      const res = await window.pet.invoke("pet:care", "pet");
-      applySnapshot(res.snapshot);
-      setAction("purr", 2600, "喵~ 最喜欢主人了！");
-    } catch {}
+    singleAction = "purr"; singleUntil = performance.now() + 2400;
+    for (let i = 0; i < 6; i++) singleFx.push({ x: 170 + (Math.random() - 0.5) * 90, y: 120, vx: (Math.random() - 0.5), vy: -1.4, alpha: 1, char: "♥", color: "#ff7aa8" });
+    try { const r = await window.pet.invoke("pet:care", "pet"); say(r.message); } catch {}
   };
   document.getElementById("btn-eat").onclick = async () => {
-    patrolOn = false;
-    try {
-      const res = await window.pet.invoke("pet:care", "feed", "fish_dried");
-      applySnapshot(res.snapshot);
-      setAction("eat", 2800, "啊呜！小鱼干真香！");
-    } catch {
-      setAction("shock", 1800, "小鱼干不够啦，去打工吧~");
-    }
+    singleAction = "eat"; singleUntil = performance.now() + 2400;
+    try { const r = await window.pet.invoke("pet:care", "feed", "fish_dried"); say(r.message); } catch (e) { say("吃饱啦或没鱼干~"); }
   };
-  let playIdx = 0;
   document.getElementById("btn-act").onclick = () => {
-    patrolOn = false;
-    const acts = ["laser", "stretch", "sleep", "jump", "wave"];
-    const next = acts[playIdx++ % acts.length];
-    setAction(next, next === "sleep" ? 5500 : 3200);
+    singleAction = "jump"; singleUntil = performance.now() + 2400;
+    say("赛博灵猫起飞喵！✨");
   };
-  document.getElementById("btn-walk").onclick = () => {
-    patrolOn = !patrolOn;
-    document.getElementById("btn-walk").textContent = patrolOn ? "停下" : "巡逻";
-    if (patrolOn) setAction("walk", 3000);
-    else setAction("wave", 2000, "巡逻结束，原地待命喵！");
-  };
-  document.getElementById("btn-open").onclick = () => {
-    window.pet?.invoke("pet:openSanctuary", "care");
-  };
+  stage.addEventListener("dblclick", () => window.pet.invoke("pet:openSanctuary", "care"));
 
-  window.pet?.on("pet:update", (snap) => applySnapshot(snap));
+  window.pet?.on("pet:update", (s) => applySnapshot(s));
   window.pet?.on("pet:cheer", (msg) => {
-    setAction("jump", 2600, msg || "主人太强啦！喵~");
+    lootToast = msg || "⚡ 语音超频狂暴 ×2 DPS！";
+    lootToastUntil = performance.now() + 3000;
+    singleAction = "jump"; singleUntil = performance.now() + 2500;
+    say(msg || "⚡ 超频起飞喵！");
   });
 
-  window.pet?.invoke("pet:state").then((snap) => {
-    applySnapshot(snap);
-    setAction("wave", 2800, `${catName} 报道！双击进殿堂`);
-  }).catch(() => {});
-
-  requestAnimationFrame(animate);
+  window.pet?.invoke("pet:state").then(applySnapshot).catch(() => {});
+  requestAnimationFrame(loop);
 })();

@@ -2021,18 +2021,41 @@ function cheerPet(msg, zeroToken = false) {
   broadcastPet();
 }
 
+function applyOverlayBounds(mode) {
+  if (!petOverlayWin || petOverlayWin.isDestroyed()) return;
+  const area = screen.getPrimaryDisplay().workArea;
+  if (mode === "single") {
+    petOverlayWin.setBounds({
+      width: 200,
+      height: 210,
+      x: area.x + area.width - 220,
+      y: area.y + area.height - 222,
+    });
+  } else {
+    petOverlayWin.setBounds({
+      width: 520,
+      height: 98,
+      x: area.x + area.width - 536,
+      y: area.y + area.height - 106,
+    });
+  }
+}
+
 function openPetOverlay() {
   if (waylandOnly) return;
+  const mode = catSanctuary.state.roguelike?.overlayMode || "taskbar";
   if (petOverlayWin && !petOverlayWin.isDestroyed()) {
+    applyOverlayBounds(mode);
     petOverlayWin.showInactive();
     return;
   }
   const area = screen.getPrimaryDisplay().workArea;
+  const isSingle = mode === "single";
   petOverlayWin = new BrowserWindow({
-    width: 200,
-    height: 210,
-    x: area.x + area.width - 220,
-    y: area.y + area.height - 230,
+    width: isSingle ? 200 : 520,
+    height: isSingle ? 210 : 98,
+    x: area.x + area.width - (isSingle ? 220 : 536),
+    y: area.y + area.height - (isSingle ? 222 : 106),
     frame: false,
     transparent: true,
     resizable: false,
@@ -2108,6 +2131,19 @@ if (!waylandOnly) {
   ipcMain.handle("pet:buyStardust", (_, itemId) => { const r = catSanctuary.buyStardustItem(itemId); broadcastPet(r.snapshot); return r; });
   ipcMain.handle("pet:redeemCode", (_, code) => { const r = catSanctuary.redeemCode(code); broadcastPet(r.snapshot); return r; });
   ipcMain.handle("pet:claimMilestone", (_, count) => { const r = catSanctuary.claimVoiceMilestone(count); broadcastPet(r.snapshot); return r; });
+  ipcMain.handle("pet:rlWaveClear", () => { const r = catSanctuary.roguelikeWaveClear(); broadcastPet(r.snapshot); return r; });
+  ipcMain.handle("pet:rlPickRelic", (_, id) => { const r = catSanctuary.roguelikePickRelic(id); broadcastPet(r.snapshot); return r; });
+  ipcMain.handle("pet:rlSetSquad", (_, ids) => { const r = catSanctuary.roguelikeSetSquad(ids); broadcastPet(r.snapshot); return r; });
+  ipcMain.handle("pet:rlUpgradeRune", (_, id) => { const r = catSanctuary.roguelikeUpgradeRune(id); broadcastPet(r.snapshot); return r; });
+  ipcMain.handle("pet:rlResetRunes", () => { const r = catSanctuary.roguelikeResetRunes(); broadcastPet(r.snapshot); return r; });
+  ipcMain.handle("pet:rlResetRun", () => { const r = catSanctuary.roguelikeResetRun(); broadcastPet(r.snapshot); return r; });
+  ipcMain.handle("pet:rlClaimOffline", () => { const r = catSanctuary.roguelikeClaimOffline(); broadcastPet(r.snapshot); return r; });
+  ipcMain.handle("pet:rlSetMode", (_, mode) => {
+    const s = catSanctuary.roguelikeSetOverlayMode(mode);
+    applyOverlayBounds(mode);
+    broadcastPet(s);
+    return s;
+  });
   ipcMain.handle("pet:openSanctuary", (_, tab) => { openPetSanctuary(tab); return { ok: true }; });
   ipcMain.handle("pet:closeSanctuary", () => { petSanctuaryWin?.close(); return { ok: true }; });
   ipcMain.handle("pet:toggleDesktop", () => {

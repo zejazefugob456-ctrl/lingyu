@@ -407,6 +407,28 @@ try {
     /今日挑战次数已用完/,
   );
 
+  // 14. Cyber-Cat Taskbar Hero (Idle Roguelike, Boss 3-Pick Relics, 12-Node Rune Tree + Free Respec, Offline Loot)
+  const dpsBefore = pet.snapshot().roguelike.squad.dps;
+  pet.roguelikeUpgradeRune("rune_atk");
+  assert.ok(pet.snapshot().roguelike.squad.dps > dpsBefore, "Upgrading rune_atk must boost Taskbar DPS");
+  const chipsBeforeRespec = pet.snapshot().roguelike.chips;
+  pet.roguelikeResetRunes();
+  assert.ok(pet.snapshot().roguelike.chips > chipsBeforeRespec, "Free respec must refund all chips");
+
+  // Push through Wave 5 Boss -> must offer 3-pick Roguelike Relics
+  for (let w = 1; w <= 5; w++) pet.roguelikeWaveClear();
+  const pending = pet.snapshot().roguelike.pendingChoice;
+  assert.strictEqual(pending?.length, 3, "Boss Wave 5 must offer 3 Roguelike Relics");
+  pet.roguelikePickRelic(pending[0]);
+  assert.strictEqual(pet.snapshot().roguelike.relics.length, 1);
+
+  // Offline idle loot test (60 minutes elapsed)
+  const offRes = pet.roguelikeClaimOffline(Date.now() + 60 * 60 * 1000);
+  assert.ok(offRes.message.includes("离线挂机收益"));
+
+  // Voice Overclock active check (triggered earlier by onLingyuVoiceUsed)
+  assert.strictEqual(pet.snapshot().roguelike.squad.overclockActive, true, "Lingyu voice must activate Overclock");
+
   // Real async ScreenWatcher + real MCP Stdio JSON-RPC 2.0 round-trip
   const mcpServerJs = path.join(tmpDir, "echo-mcp.js");
   fs.writeFileSync(mcpServerJs, `

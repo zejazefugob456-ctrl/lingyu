@@ -3,53 +3,98 @@
   <head>
     <meta charset="utf-8" />
     <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'" />
-    <title>灵驭灵猫</title>
+    <title>灵驭 · 赛博猫域战带</title>
     <style>
       * { box-sizing: border-box; user-select: none; margin: 0; padding: 0; }
-      html, body { width: 100%; height: 100%; overflow: hidden; background: transparent; font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; }
-      #wrap { position: relative; width: 200px; height: 210px; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; }
+      html, body { width: 100%; height: 100%; overflow: hidden; background: transparent; font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; color: #eef2ff; }
+
+      /* === MODE 1: CYBER-CAT TASKBAR HERO STRIP (520x98) === */
+      #tb-mode {
+        position: relative; width: 520px; height: 98px;
+        border-radius: 14px; overflow: hidden;
+        background:
+          linear-gradient(180deg, rgba(14, 19, 32, 0.92), rgba(8, 11, 20, 0.96));
+        border: 1px solid rgba(56, 217, 181, 0.42);
+        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.62), inset 0 1px 0 rgba(246, 211, 139, 0.25);
+        display: flex; flex-direction: column;
+      }
+      #tb-mode.overclock {
+        border-color: #fbbf24;
+        box-shadow: 0 0 22px rgba(251, 191, 36, 0.45), inset 0 1px 0 rgba(255, 240, 180, 0.5);
+      }
+      .tb-top {
+        height: 24px; padding: 0 8px; display: flex; align-items: center; justify-content: space-between;
+        background: rgba(6, 9, 16, 0.72); border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+        font-size: 11px; cursor: grab;
+      }
+      .tb-top:active { cursor: grabbing; }
+      .tb-info { display: flex; align-items: center; gap: 7px; font-weight: 700; }
+      .tb-wave { color: #5ef5d3; }
+      .tb-dps { color: #f6d38b; }
+      .tb-oc { color: #fbbf24; font-weight: 800; animation: pulseOc 0.7s infinite alternate; }
+      @keyframes pulseOc { from { opacity: 0.7; } to { opacity: 1; } }
+      .tb-btns { display: flex; gap: 4px; }
+      .tb-btn {
+        border: 1px solid rgba(232, 199, 130, 0.36); background: rgba(255, 255, 255, 0.06);
+        color: #f6e0ae; border-radius: 6px; font-size: 10px; font-weight: 600;
+        padding: 1px 6px; cursor: pointer;
+      }
+      .tb-btn:hover { background: rgba(56, 217, 181, 0.24); color: #8efbe2; border-color: #38d9b5; }
+      #tb-canvas { display: block; width: 520px; height: 74px; }
+
+      /* Inline 3-pick Roguelike Relic overlay */
+      #relic-bar {
+        position: absolute; inset: 24px 0 0 0;
+        background: rgba(8, 12, 22, 0.96);
+        display: flex; align-items: center; justify-content: space-between; gap: 6px;
+        padding: 5px 8px; z-index: 10;
+      }
+      .relic-opt {
+        flex: 1; height: 100%; border-radius: 9px; padding: 4px 7px;
+        border: 1px solid rgba(56, 217, 181, 0.45);
+        background: linear-gradient(135deg, rgba(24, 34, 54, 0.95), rgba(14, 20, 34, 0.95));
+        color: #eef2ff; cursor: pointer; text-align: left;
+        display: flex; flex-direction: column; justify-content: center;
+      }
+      .relic-opt:hover { border-color: #fbbf24; background: rgba(56, 217, 181, 0.18); }
+      .relic-opt b { font-size: 11px; color: #f6d38b; }
+      .relic-opt small { font-size: 9.5px; color: #a7b4cc; line-height: 1.25; }
+
+      /* === MODE 2: SINGLE ANIME CHIBI CAT (200x210) === */
+      #single-mode {
+        position: relative; width: 200px; height: 210px;
+        display: flex; flex-direction: column; align-items: center; justify-content: flex-end;
+      }
       #bubble {
         position: absolute; top: 2px; left: 50%; transform: translateX(-50%);
         max-width: 188px; padding: 4px 10px; border-radius: 12px;
         background: rgba(14, 19, 32, 0.94); color: #f8e9c4;
         border: 1px solid rgba(56, 217, 181, 0.58);
         font-size: 11px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-        box-shadow: 0 5px 16px rgba(0, 0, 0, 0.55);
-        opacity: 0; pointer-events: none; transition: opacity 0.2s ease, transform 0.2s ease;
-        z-index: 5;
+        opacity: 0; pointer-events: none; transition: opacity 0.2s ease; z-index: 5;
       }
-      #bubble.show { opacity: 1; transform: translateX(-50%) translateY(-2px); }
-      #stage {
-        position: relative; width: 170px; height: 170px;
-        display: grid; place-items: center; cursor: grab;
-      }
-      #stage:active { cursor: grabbing; }
+      #bubble.show { opacity: 1; }
+      #stage { position: relative; width: 170px; height: 170px; display: grid; place-items: center; cursor: grab; }
       #aura {
         position: absolute; width: 126px; height: 126px; border-radius: 50%;
         background: radial-gradient(circle, rgba(56, 217, 181, 0.30), transparent 70%);
         filter: blur(4px); pointer-events: none;
-        animation: pulseAura 3s ease-in-out infinite;
       }
-      @keyframes pulseAura { 0%,100% { transform: scale(0.95); opacity: 0.7; } 50% { transform: scale(1.08); opacity: 1; } }
       #shadow {
         position: absolute; bottom: 16px; width: 92px; height: 16px; border-radius: 50%;
         background: rgba(0, 0, 0, 0.34); filter: blur(3px); pointer-events: none;
-        transition: transform 0.2s ease;
       }
       #sprite {
         position: relative; width: 146px; height: 146px; object-fit: contain;
-        transform-origin: 50% 88%;
-        filter: drop-shadow(0 6px 10px rgba(0, 0, 0, 0.38));
-        pointer-events: none; will-change: transform;
+        transform-origin: 50% 88%; filter: drop-shadow(0 6px 10px rgba(0, 0, 0, 0.38));
+        pointer-events: none;
       }
-      #fx {
-        position: absolute; inset: 0; pointer-events: none; z-index: 4;
-      }
+      #fx { position: absolute; inset: 0; pointer-events: none; z-index: 4; }
       #dock {
-        position: absolute; bottom: 0; display: flex; gap: 3px; flex-wrap: nowrap;
+        position: absolute; bottom: 0; display: flex; gap: 3px;
         opacity: 0; transition: opacity 0.18s ease; z-index: 6;
       }
-      #wrap:hover #dock { opacity: 1; }
+      #single-mode:hover #dock { opacity: 1; }
       .mini-btn {
         border: 1px solid rgba(232, 199, 130, 0.45);
         background: rgba(13, 17, 28, 0.92); color: #f6e0ae;
@@ -57,10 +102,29 @@
         padding: 2px 6px; cursor: pointer;
       }
       .mini-btn:hover { background: rgba(56, 217, 181, 0.28); color: #8efbe2; border-color: #38d9b5; }
+      [hidden] { display: none !important; }
     </style>
   </head>
   <body>
-    <div id="wrap">
+    <div id="tb-mode">
+      <div class="tb-top" id="tb-drag">
+        <div class="tb-info">
+          <span class="tb-wave" id="tb-wave">W1 · 霓虹街区</span>
+          <span class="tb-dps" id="tb-dps">DPS 45</span>
+          <span id="tb-chips" style="color:#c084fc">🧩 40</span>
+          <span class="tb-oc" id="tb-oc" hidden>⚡超频×2</span>
+        </div>
+        <div class="tb-btns">
+          <button id="tb-rune" class="tb-btn" type="button">符文</button>
+          <button id="tb-sanctuary" class="tb-btn" type="button">殿堂</button>
+          <button id="tb-to-single" class="tb-btn" type="button">单猫</button>
+        </div>
+      </div>
+      <canvas id="tb-canvas" width="1040" height="148"></canvas>
+      <div id="relic-bar" hidden></div>
+    </div>
+
+    <div id="single-mode" hidden>
       <div id="bubble">喵~ 主人好！</div>
       <div id="stage">
         <div id="aura"></div>
@@ -72,10 +136,11 @@
         <button id="btn-pet" class="mini-btn" type="button">撸猫</button>
         <button id="btn-eat" class="mini-btn" type="button">吃鱼</button>
         <button id="btn-act" class="mini-btn" type="button">玩耍</button>
-        <button id="btn-walk" class="mini-btn" type="button">巡逻</button>
+        <button id="btn-tb" class="mini-btn" type="button">战带</button>
         <button id="btn-open" class="mini-btn" type="button">殿堂</button>
       </div>
     </div>
+
     <script src="pet-overlay.js"></script>
   </body>
 </html>

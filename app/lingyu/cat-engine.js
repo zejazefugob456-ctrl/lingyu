@@ -30,6 +30,16 @@ const {
   DAILY_LIMITS,
 } = require("./cat-data");
 const { writeVault, readVault, verifyGiftCode } = require("./cat-vault");
+const {
+  CYBER_ZONES,
+  ROGUE_RELICS,
+  RUNE_TREE,
+  defaultRoguelikeState,
+  runeCost,
+  computeRuneBonuses,
+  resolveWaveClear,
+  computeSquadStats,
+} = require("./taskbar-roguelike");
 
 const CAT_BY_ID = Object.fromEntries(CAT_CATALOG.map((c) => [c.id, c]));
 const ITEM_BY_ID = Object.fromEntries(SHOP_ITEMS.map((i) => [i.id, i]));
@@ -152,6 +162,7 @@ class CatSanctuary {
         { uid: "g-init-2", templateId: "a_cardboard", plus: 0 },
       ],
       jobs: [], // Array<{ slotId, jobId, catId, startedAt, endAt }>
+      roguelike: defaultRoguelikeState(),
       progress: {
         clearedStages: [],
         towerFloor: 1,
@@ -227,6 +238,7 @@ class CatSanctuary {
       ...raw,
       currencies: { ...def.currencies, ...(raw.currencies || {}) },
       pity: { ...def.pity, ...(raw.pity || {}) },
+      roguelike: { ...defaultRoguelikeState(), ...(raw.roguelike || {}) },
       progress: { ...def.progress, ...(raw.progress || {}) },
     };
   }
@@ -1206,10 +1218,107 @@ class CatSanctuary {
     for (const j of this.state.jobs || []) {
       j.endAt = Math.max(Date.now(), j.endAt - 15000);
     }
+    // Trigger Cyber-Cat Taskbar Hero OVERCLOCK (×2.0+ DPS & guaranteed crits!)
+    if (this.state.roguelike) {
+      const rBonus = computeRuneBonuses(this.state.roguelike.runes);
+      const ocMs = (8 + (rBonus.ocSec || 0)) * 1000;
+      this.state.roguelike.overclockUntil = Math.max(Date.now() + ocMs, this.state.roguelike.overclockUntil || 0);
+    }
     this.bumpQuest("q_voice", 1);
     if (cnt <= 12) this.addActivity(4);
     this.save();
     return { fishGain, gemGain, spiritGain, expGain, bonusDrop };
+  }
+
+  // --- Cyber-Cat Taskbar Hero (Idle Roguelike) Methods ---
+  roguelikeWaveClear(rng = Math.random) {
+    this.ensureDailyReset();
+    const res = resolveWaveClear(this, { rng });
+    this.save();
+    return { ...res, snapshot: this.snapshot() };
+  }
+
+  roguelikePickRelic(relicId) {
+    const rl = this.state.roguelike;
+    if (!Array.isArray(rl.pendingChoice) || !rl.pendingChoice.includes(relicId)) {
+      throw Error("当前没有可选的该赛博遗物");
+    }
+    const rel = ROGUE_RELICS.find((x) => x.id === relicId);
+    rl.relics = [...(rl.relics || []), relicId].slice(0, 12);
+    rl.pendingChoice = null;
+    this.save();
+    return { message: `⚡ 获得赛博遗物【${rel.icon}${rel.name}】：${rel.desc}`, snapshot: this.snapshot() };
+  }
+
+  roguelikeSetSquad(catIds) {
+    if (!Array.isArray(catIds) || !catIds.length) throw Error("请至少选择 1 只猫咪出战");
+    const valid = [...new Set(catIds)].filter((id) => this.state.cats[id]).slice(0, 3);
+    if (!valid.length) throw Error("未找到已拥有的猫咪");
+    this.state.roguelike.squadIds = valid;
+    this.save();
+    return { message: `⚔️ 已更新任务栏赛博小队（${valid.length}/3 猫）`, snapshot: this.snapshot() };
+  }
+
+  roguelikeUpgradeRune(runeId) {
+    const rune = RUNE_TREE.find((r) => r.id === runeId);
+    if (!rune) throw Error("符文节点不存在");
+    const rl = this.state.roguelike;
+    const lv = rl.runes[runeId] || 0;
+    if (lv >= rune.maxLv) throw Error(`「${rune.name}」已满级 Lv.${rune.maxLv}`);
+    const cost = runeCost(rune, lv);
+    if ((rl.chips || 0) < cost) throw Error(`赛博芯片不足（需要 ${cost} 🧩）`);
+    rl.chips -= cost;
+    rl.runes[runeId] = lv + 1;
+    this.save();
+    return { message: `🧩 「${rune.name}」升级至 Lv.${lv + 1}！`, snapshot: this.snapshot() };
+  }
+
+  roguelikeResetRunes() {
+    const rl = this.state.roguelike;
+    let refund = 0;
+    for (const r of RUNE_TREE) {
+      const lv = rl.runes[r.id] || 0;
+      for (let i = 0; i < lv; i++) refund += runeCost(r, i);
+    }
+    rl.runes = {};
+    rl.chips = (rl.chips || 0) + refund;
+    this.save();
+    return { message: `♻️ 免费洗点成功！已全额返还 ${refund} 🧩 赛博芯片`, snapshot: this.snapshot() };
+  }
+
+  roguelikeResetRun() {
+    const rl = this.state.roguelike;
+    const bonusChips = Math.max(5, Math.floor((rl.wave || 1) * 3.5));
+    rl.chips = (rl.chips || 0) + bonusChips;
+    rl.wave = 1;
+    rl.relics = [];
+    rl.pendingChoice = null;
+    this.save();
+    return { message: `🔄 已开启新一轮肉鸽征程，结算转生奖励 +${bonusChips} 🧩 赛博芯片！`, snapshot: this.snapshot() };
+  }
+
+  roguelikeClaimOffline(now = Date.now()) {
+    const rl = this.state.roguelike;
+    const mins = Math.min(720, Math.floor((now - (rl.lastOfflineAt || now)) / 60000));
+    if (mins < 2) throw Error("离线不足 2 分钟，再挂一会儿来收菜吧~");
+    const rBonus = computeRuneBonuses(rl.runes);
+    const eff = 1 + (rBonus.offlinePct || 0) / 100;
+    const wavesEst = Math.max(1, Math.floor(mins * 0.45 * eff));
+    const fish = Math.round(wavesEst * (18 + (rl.bestWave || 1) * 2.5));
+    const chips = Math.round(wavesEst * (4 + (rl.bestWave || 1) * 0.5));
+    const dust = Math.round(wavesEst * 3);
+    this.state.currencies.fish += fish;
+    this.state.currencies.stardust = (this.state.currencies.stardust || 0) + dust;
+    rl.chips = (rl.chips || 0) + chips;
+    rl.lastOfflineAt = now;
+    this.save();
+    return { message: `🌙 领取 ${mins} 分钟离线挂机收益：+${fish}🐟 +${chips}🧩 +${dust}🌟`, snapshot: this.snapshot() };
+  }
+
+  roguelikeSetOverlayMode(mode) {
+    this.state.roguelike.overlayMode = mode === "single" ? "single" : "taskbar";
+    this.save();
+    return this.snapshot();
   }
 
   snapshot() {
@@ -1278,6 +1387,17 @@ class CatSanctuary {
       synergies: SYNERGIES.map((s) => ({ ...s, unlocked: this.activeSynergies().some((a) => a.id === s.id) })),
       quests,
       battle: this.activeBattle,
+      roguelike: {
+        ...this.state.roguelike,
+        squad: computeSquadStats(this),
+        pendingRelicObjs: (this.state.roguelike.pendingChoice || []).map((id) => ROGUE_RELICS.find((r) => r.id === id)).filter(Boolean),
+        relicObjs: (this.state.roguelike.relics || []).map((id) => ROGUE_RELICS.find((r) => r.id === id)).filter(Boolean),
+        runeNodes: RUNE_TREE.map((r) => ({
+          ...r,
+          lv: this.state.roguelike.runes?.[r.id] || 0,
+          nextCost: runeCost(r, this.state.roguelike.runes?.[r.id] || 0),
+        })),
+      },
       catalog: {
         elements: ELEMENTS,
         rarities: RARITIES,
