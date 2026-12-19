@@ -1,21 +1,39 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Cyber-Cat Taskbar Hero v3.1.0 — 60fps Multi-Enemy Action Strip + Custom Cyber Mechs + Loot Pillars + Click Lightning
+// Cyber-Cat Taskbar Hero v3.2.0 — 60fps Real Studio PNG Sprites (6 Hero Classes + 3 Cyber Monsters/Bosses)
 (() => {
   const tbMode = document.getElementById("tb-mode");
   const singleMode = document.getElementById("single-mode");
   const tbCanvas = document.getElementById("tb-canvas");
   const tctx = tbCanvas.getContext("2d");
   const relicBar = document.getElementById("relic-bar");
-  const mascotImg = new Image();
-  mascotImg.src = "../assets/pet/chibi_mascot.png";
+
+  // Preload all 9 studio transparent PNG sprites
+  const SPRITE_FILES = [
+    "hero_paladin.png",
+    "hero_mage.png",
+    "chibi_mascot.png",
+    "hero_blade.png",
+    "hero_ranger.png",
+    "hero_berserker.png",
+    "mon_hound.png",
+    "mon_drone.png",
+    "mon_boss.png",
+  ];
+  const SPRITES = {};
+  for (const fn of SPRITE_FILES) {
+    const img = new Image();
+    img.src = `../assets/pet/${fn}`;
+    SPRITES[fn] = img;
+  }
 
   let snap = null;
   let mode = "taskbar";
   let packKey = "";
-  let mapTheme = { bg1: "#0c1824", bg2: "#122434", accent: "#38d9b5" };
-  let enemies = []; // Array<{ id, type, name, affix, affixColor, isBoss, isGoblin, hp, maxHp, atk, color, x, targetX, hitUntil }>
+  let mapTheme = { bg1: "#0c1824", bg2: "#13293d", accent: "#38d9b5" };
+  let enemies = [];
   let hadGoblinInWave = false;
   let clearing = false;
+  let heroLungeUntil = [0, 0, 0];
   let projectiles = [];
   let enemyBolts = [];
   let sparks = [];
@@ -43,17 +61,16 @@
     bubbleTimer = setTimeout(() => bubble.classList.remove("show"), ms);
   }
 
-  function spawnShatter(x, y, color, count = 12) {
+  function spawnShatter(x, y, color, count = 14) {
     for (let i = 0; i < count; i++) {
       const ang = (Math.PI * 2 * i) / count + Math.random() * 0.4;
-      const sp = 2 + Math.random() * 4.5;
-      sparks.push({ x, y, vx: Math.cos(ang) * sp, vy: Math.sin(ang) * sp - 1.5, alpha: 1, r: 3 + Math.random() * 4, color });
+      const sp = 2.2 + Math.random() * 4.5;
+      sparks.push({ x, y, vx: Math.cos(ang) * sp, vy: Math.sin(ang) * sp - 1.6, alpha: 1, r: 3 + Math.random() * 4, color });
     }
   }
 
-  function spawnLootPillar(x, rarity) {
-    const map = { R: "#60a5fa", SR: "#c084fc", SSR: "#fbbf24", UR: "#38d9b5" };
-    pillars.push({ x, color: map[rarity] || "#fbbf24", alpha: 1, w: rarity === "UR" || rarity === "SSR" ? 26 : 16 });
+  function spawnLootPillar(x, color) {
+    pillars.push({ x, color: color || "#fbbf24", alpha: 1, w: 26 });
   }
 
   function applySnapshot(s) {
@@ -68,23 +85,30 @@
     const pack = sq.pack;
     if (pack) {
       mapTheme = { bg1: pack.bg1, bg2: pack.bg2, accent: pack.accent };
-      const key = `${pack.playMode}:${pack.mapId}:${pack.wave}`;
+      const key = `${pack.playMode}:${pack.stageCode}:${rl.totalKills || 0}`;
       if (key !== packKey || !enemies.length) {
         packKey = key;
         hadGoblinInWave = pack.enemies.some((e) => e.isGoblin);
         enemies = pack.enemies.map((e, i) => ({
           ...e,
-          x: tbCanvas.width + 60 + i * 95,
-          targetX: tbCanvas.width - 110 - i * 115,
+          x: tbCanvas.width + 65 + i * 96,
+          targetX: tbCanvas.width - 118 - i * 116,
           hitUntil: 0,
         }));
       }
-      document.getElementById("tb-wave").textContent = `${pack.mapName} · W${pack.wave}${pack.isBoss ? "👑" : ""}`;
+      const badge = pack.playMode === "endless"
+        ? `♾️ 无尽 Lv.${rl.endlessWave || 1}${pack.isBoss ? "👑" : ""}`
+        : `${pack.stageCode} · ${pack.chapterName}${pack.isBoss ? "👑" : pack.isMiniBoss ? "⚡" : ""}`;
+      document.getElementById("tb-wave").textContent = badge;
     }
 
-    document.getElementById("tb-dps").textContent = `DPS ${sq.dps || 45}`;
-    document.getElementById("tb-chips").textContent = `🧩 ${rl.chips || 0}`;
-    document.getElementById("tb-endless").textContent = rl.playMode === "endless" ? "🗺️地图" : "♾️无尽";
+    document.getElementById("tb-dps").textContent = `DPS ${sq.dps || 120}`;
+    const chestBtn = document.getElementById("tb-chests");
+    const totalChests = sq.totalChests || 0;
+    chestBtn.textContent = `🎁箱${totalChests}`;
+    chestBtn.classList.toggle("chest-hot", totalChests > 0);
+
+    document.getElementById("tb-endless").textContent = rl.playMode === "endless" ? "🗺️推关" : "♾️无尽";
     const ocEl = document.getElementById("tb-oc");
     const ocOn = !!sq.overclockActive;
     ocEl.hidden = !ocOn;
@@ -113,107 +137,65 @@
     }
   }
 
-  // Custom-drawn crisp cyberpunk monsters (no lazy emojis!)
-  function drawMonster(ctx, en, now) {
+  function drawMonsterSprite(ctx, en, now) {
     const t = now * 0.005;
     const hit = now < en.hitUntil;
-    const x = en.x + (hit ? 7 : 0);
-    const y = tbCanvas.height - 26;
-    const scale = en.isBoss ? 1.48 : 1.0;
-
-    ctx.save();
-    ctx.translate(x, y);
-    ctx.scale(scale, scale);
+    const x = en.x + (hit ? 8 : 0);
+    const groundY = tbCanvas.height - 22;
+    const isHover = en.type === "drone";
+    const bob = isHover ? (-16 + Math.sin(t * 2.6) * 7) : (-Math.abs(Math.sin(t * 2.2 + en.targetX)) * 5);
+    const size = en.isBoss ? 122 : en.isGoblin ? 84 : 92;
 
     // Ground shadow
-    ctx.fillStyle = "rgba(0,0,0,0.35)";
-    ctx.beginPath(); ctx.ellipse(0, 4, 28, 7, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.save();
+    ctx.fillStyle = "rgba(0,0,0,0.42)";
+    ctx.beginPath();
+    ctx.ellipse(x, groundY + 2, en.isBoss ? 44 : 28, 7, 0, 0, Math.PI * 2);
+    ctx.fill();
 
-    const bodyColor = hit ? "#ffffff" : en.color;
-    if (en.type === "drone") {
-      const hover = -26 + Math.sin(t * 2.2) * 7;
-      ctx.fillStyle = bodyColor;
-      ctx.beginPath(); ctx.ellipse(0, hover, 22, 14, 0, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = "#0b0f1a";
-      ctx.fillRect(-14, hover - 5, 16, 8);
-      ctx.fillStyle = "#ff4d6d";
-      ctx.fillRect(-12, hover - 3, 10, 4);
-      // Thruster flame
-      ctx.fillStyle = "#38bdf8";
-      ctx.beginPath(); ctx.moveTo(18, hover - 4); ctx.lineTo(32 + Math.sin(t * 9) * 4, hover); ctx.lineTo(18, hover + 4); ctx.fill();
-    } else if (en.type === "medic") {
-      const hover = -22 + Math.sin(t * 1.8) * 6;
-      ctx.fillStyle = bodyColor;
-      ctx.beginPath(); ctx.arc(0, hover, 18, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = "#ffffff";
-      ctx.fillRect(-3, hover - 9, 6, 18);
-      ctx.fillRect(-9, hover - 3, 18, 6);
-    } else if (en.type === "goblin") {
-      const hop = -Math.abs(Math.sin(t * 3.5)) * 12;
-      // Golden loot sack
-      ctx.fillStyle = "#f59e0b";
-      ctx.beginPath(); ctx.arc(12, hop - 22, 16, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = bodyColor;
-      ctx.beginPath(); ctx.roundRect(-16, hop - 30, 26, 28, 8); ctx.fill();
-      ctx.fillStyle = "#111827";
-      ctx.fillRect(-12, hop - 24, 14, 7);
-      ctx.fillStyle = "#fef08a";
-      ctx.fillRect(-10, hop - 22, 10, 3);
-    } else if (en.type === "rat") {
-      const dash = Math.sin(t * 4) * 3;
-      ctx.fillStyle = bodyColor;
-      ctx.beginPath(); ctx.ellipse(dash, -14, 22, 13, 0, 0, Math.PI * 2); ctx.fill();
-      ctx.beginPath(); ctx.arc(-14 + dash, -24, 8, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = "#f43f5e";
-      ctx.fillRect(-20 + dash, -17, 7, 4);
-    } else {
-      // Armored Cyber Hound / Giant Mech Boss
-      const bob = Math.sin(t * 2) * 3;
-      ctx.fillStyle = bodyColor;
-      ctx.beginPath(); ctx.roundRect(-24, -44 + bob, 48, 38, 10); ctx.fill();
-      // Horns / Ears
-      ctx.beginPath(); ctx.moveTo(-18, -44 + bob); ctx.lineTo(-24, -58 + bob); ctx.lineTo(-8, -44 + bob); ctx.fill();
-      ctx.beginPath(); ctx.moveTo(18, -44 + bob); ctx.lineTo(24, -58 + bob); ctx.lineTo(8, -44 + bob); ctx.fill();
-      // Glowing cyber visor
-      ctx.fillStyle = "#090d16";
-      ctx.fillRect(-20, -34 + bob, 32, 11);
-      ctx.fillStyle = en.isBoss ? "#fde047" : "#38d9b5";
-      ctx.fillRect(-17, -31 + bob, 24, 5);
-      // Legs
-      ctx.fillStyle = "#1e293b";
-      ctx.fillRect(-18, -8, 10, 10);
-      ctx.fillRect(8, -8, 10, 10);
+    // Boss or Goblin glowing aura
+    if (en.isBoss || en.isGoblin) {
+      ctx.shadowColor = en.isBoss ? "#fb7185" : "#fbbf24";
+      ctx.shadowBlur = 18;
+    }
+    if (hit) ctx.filter = "brightness(2.3) saturate(1.4)";
+
+    const img = SPRITES[en.sprite] || SPRITES["mon_hound.png"];
+    if (img && img.complete && img.naturalWidth > 0) {
+      // Flip horizontally if needed so monsters face left toward heroes
+      ctx.drawImage(img, x - size / 2, groundY - size + bob + 8, size, size);
     }
     ctx.restore();
 
-    // Affix / Boss tag + HP bar above enemy
-    const barW = en.isBoss ? 120 : 68;
-    const topY = y - (en.isBoss ? 92 : 62);
+    // Affix / Name tag + HP bar
+    const barW = en.isBoss ? 126 : 74;
+    const topY = groundY - size + bob + (en.isBoss ? 2 : 6);
     if (en.affix) {
       ctx.fillStyle = en.affixColor || "#fbbf24";
-      ctx.font = "bold 15px sans-serif";
+      ctx.font = "bold 14px sans-serif";
       ctx.textAlign = "center";
-      ctx.fillText(en.affix, x, topY - 6);
+      ctx.fillText(en.affix, x, Math.max(14, topY - 4));
     }
-    ctx.fillStyle = "rgba(0,0,0,0.55)";
-    ctx.fillRect(x - barW / 2, topY, barW, 8);
+    const barY = Math.max(18, topY + 2);
+    ctx.fillStyle = "rgba(0,0,0,0.65)";
+    ctx.fillRect(x - barW / 2, barY, barW, 8);
     ctx.fillStyle = en.isBoss ? "#fbbf24" : (en.isGoblin ? "#fde047" : "#fb7185");
-    ctx.fillRect(x - barW / 2, topY, barW * Math.max(0, en.hp / Math.max(1, en.maxHp)), 8);
+    ctx.fillRect(x - barW / 2, barY, barW * Math.max(0, en.hp / Math.max(1, en.maxHp)), 8);
   }
 
   function damageEnemy(en, dmg, isCrit, now) {
     en.hp = Math.max(0, en.hp - dmg);
     en.hitUntil = now + 100;
     floatNums.push({
-      x: en.x + (Math.random() - 0.5) * 34,
-      y: tbCanvas.height - (en.isBoss ? 96 : 70),
-      vy: -1.5, alpha: 1,
+      x: en.x + (Math.random() - 0.5) * 36,
+      y: tbCanvas.height - (en.isBoss ? 104 : 78),
+      vy: -1.6, alpha: 1,
       text: isCrit ? `-${dmg}💥` : `-${dmg}`,
       color: isCrit ? "#fde047" : "#eef2ff",
     });
     if (en.hp <= 0) {
-      spawnShatter(en.x, tbCanvas.height - 46, en.color, en.isBoss ? 22 : 12);
-      if (en.isGoblin || en.isBoss) spawnLootPillar(en.x, en.isBoss ? "SSR" : "SR");
+      spawnShatter(en.x, tbCanvas.height - 52, en.color, en.isBoss ? 24 : 13);
+      if (en.isGoblin || en.isBoss) spawnLootPillar(en.x, en.isBoss ? "#fbbf24" : "#c084fc");
     }
   }
 
@@ -221,17 +203,17 @@
     const W = tbCanvas.width, H = tbCanvas.height;
     const t = now * 0.004;
     const rl = snap?.roguelike || {};
-    const sq = rl.squad || { members: [{ nickname: "元气咪咪" }], dps: 45, critChance: 15, spdMult: 1, overclockActive: false };
+    const sq = rl.squad || { members: [], dps: 120, critChance: 15, spdMult: 1, overclockActive: false };
 
-    // Dynamic map-themed cyberpunk gradient + parallax skyline
+    // Chapter-themed cyberpunk gradient
     const bg = tctx.createLinearGradient(0, 0, W, H);
     bg.addColorStop(0, mapTheme.bg1);
     bg.addColorStop(1, mapTheme.bg2);
     tctx.fillStyle = bg;
     tctx.fillRect(0, 0, W, H);
 
-    // Parallax neon buildings
-    tctx.fillStyle = "rgba(255,255,255,0.04)";
+    // Parallax neon skyline
+    tctx.fillStyle = "rgba(255,255,255,0.045)";
     const bScroll = (now * 0.025) % 120;
     for (let x = -bScroll; x < W + 120; x += 60) {
       const bh = 28 + ((Math.floor((x + bScroll) / 60) * 37) % 44);
@@ -239,7 +221,7 @@
     }
 
     // Scrolling neon road
-    tctx.strokeStyle = sq.overclockActive ? "rgba(251,191,36,0.32)" : (mapTheme.accent + "44");
+    tctx.strokeStyle = sq.overclockActive ? "rgba(251,191,36,0.38)" : (mapTheme.accent + "48");
     tctx.lineWidth = 2;
     const scroll = (now * 0.09) % 44;
     tctx.beginPath();
@@ -252,9 +234,9 @@
     // Loot light pillars
     pillars = pillars.filter((p) => p.alpha > 0.03);
     for (const p of pillars) {
-      p.alpha -= 0.015;
+      p.alpha -= 0.014;
       tctx.save();
-      tctx.globalAlpha = p.alpha * 0.65;
+      tctx.globalAlpha = p.alpha * 0.72;
       const pg = tctx.createLinearGradient(p.x, 0, p.x, H);
       pg.addColorStop(0, "transparent");
       pg.addColorStop(1, p.color);
@@ -263,65 +245,83 @@
       tctx.restore();
     }
 
-    // Draw 3-Cat Squad on the left
-    const members = sq.members?.length ? sq.members : [{ nickname: "元气咪咪" }];
+    // Draw 3-Hero Cyber-Cat Squad using their REAL unique studio PNG sprites!
+    const members = sq.members?.length
+      ? sq.members
+      : [
+          { name: "圣盾重猫·铁壁", roleIcon: "🛡️", sprite: "hero_paladin.png", projColor: "#fbbf24", lv: 1 },
+          { name: "星穹法猫·灵犀", roleIcon: "🔮", sprite: "hero_mage.png", projColor: "#60a5fa", lv: 1 },
+          { name: "樱花牧猫·甜心", roleIcon: "💚", sprite: "chibi_mascot.png", projColor: "#38d9b5", lv: 1 },
+        ];
     const count = Math.min(3, members.length);
     for (let i = 0; i < count; i++) {
-      const cx = 62 + i * 82;
-      const hop = Math.abs(Math.sin(t * 2.4 + i * 1.1)) * 8;
-      if (mascotImg.complete && mascotImg.naturalWidth > 0) {
+      const m = members[i];
+      const lunging = now < (heroLungeUntil[i] || 0);
+      const cx = 64 + i * 90 + (lunging ? 12 : 0);
+      const hop = Math.abs(Math.sin(t * 2.4 + i * 1.15)) * 7;
+
+      // Ground shadow
+      tctx.fillStyle = "rgba(0,0,0,0.38)";
+      tctx.beginPath();
+      tctx.ellipse(cx, H - 18, 28, 6, 0, 0, Math.PI * 2);
+      tctx.fill();
+
+      const img = SPRITES[m.sprite] || SPRITES["chibi_mascot.png"];
+      if (img && img.complete && img.naturalWidth > 0) {
         tctx.save();
-        if (sq.overclockActive) { tctx.shadowColor = "#fbbf24"; tctx.shadowBlur = 16; }
-        tctx.drawImage(mascotImg, cx - 42, H - 108 - hop, 84, 84);
+        if (sq.overclockActive) {
+          tctx.shadowColor = "#fbbf24";
+          tctx.shadowBlur = 18;
+        } else if (lunging) {
+          tctx.shadowColor = m.projColor || "#38d9b5";
+          tctx.shadowBlur = 12;
+        }
+        tctx.drawImage(img, cx - 48, H - 114 - hop, 96, 96);
         tctx.restore();
       }
-      tctx.fillStyle = "rgba(255,255,255,0.78)";
-      tctx.font = "bold 16px sans-serif";
+      const shortName = (m.name || "").split("·")[1] || (m.name || "").slice(0, 3);
+      tctx.fillStyle = "rgba(240,246,255,0.88)";
+      tctx.font = "bold 14px sans-serif";
       tctx.textAlign = "center";
-      tctx.fillText(members[i].nickname.slice(0, 4), cx, H - 4);
+      tctx.fillText(`${m.roleIcon || ""}${shortName} Lv.${m.lv || 1}`, cx, H - 4);
     }
 
-    // Move living enemies toward their battle positions
+    // Move & render living enemies
     const alive = enemies.filter((e) => e.hp > 0);
     for (const en of alive) {
-      if (en.x > en.targetX) en.x = Math.max(en.targetX, en.x - 4.5);
-      drawMonster(tctx, en, now);
+      if (en.x > en.targetX) en.x = Math.max(en.targetX, en.x - 4.8);
+      drawMonsterSprite(tctx, en, now);
     }
 
-    // Enemy actions: drones shoot back & medics heal injured allies!
-    if (alive.length && now - lastEnemyActAt > 1400) {
+    // Enemy counter-fire
+    if (alive.length && now - lastEnemyActAt > 1450) {
       lastEnemyActAt = now;
-      const drone = alive.find((e) => e.type === "drone" || e.isBoss);
-      if (drone) {
-        enemyBolts.push({ x: drone.x - 24, y: H - 56, vx: -11, color: "#fb7185" });
-      }
-      const medic = alive.find((e) => e.type === "medic");
-      const hurt = alive.find((e) => e.hp < e.maxHp);
-      if (medic && hurt) {
-        const heal = Math.round(hurt.maxHp * 0.08);
-        hurt.hp = Math.min(hurt.maxHp, hurt.hp + heal);
-        floatNums.push({ x: hurt.x, y: H - 72, vy: -1.1, alpha: 1, text: `+${heal}💚`, color: "#34d399" });
+      const shooter = alive.find((e) => e.type === "drone" || e.isBoss);
+      if (shooter) {
+        enemyBolts.push({ x: shooter.x - 28, y: H - 58, vx: -11.5, color: "#fb7185" });
       }
     }
-    enemyBolts = enemyBolts.filter((b) => b.x > 160);
+    enemyBolts = enemyBolts.filter((b) => b.x > 180);
     for (const b of enemyBolts) {
       b.x += b.vx;
       tctx.fillStyle = b.color;
       tctx.beginPath(); tctx.arc(b.x, b.y, 5, 0, Math.PI * 2); tctx.fill();
     }
 
-    // Squad auto-fire
-    const interval = Math.max(210, Math.round(700 / (sq.spdMult || 1) / (sq.overclockActive ? 1.55 : 1)));
+    // Squad auto-fire with class-colored projectiles & attack lunge
+    const interval = Math.max(200, Math.round(680 / (sq.spdMult || 1) / (sq.overclockActive ? 1.55 : 1)));
     if (alive.length && !clearing && !(rl.pendingRelicObjs?.length) && now - lastAttackAt > interval) {
       lastAttackAt = now;
       const shooterIdx = Math.floor(Math.random() * count);
+      const shooter = members[shooterIdx];
+      heroLungeUntil[shooterIdx] = now + 130;
       const target = alive[0];
       const isCrit = Math.random() * 100 < (sq.critChance || 15);
-      const dmg = Math.max(14, Math.round((sq.dps || 45) * (isCrit ? 1.7 : 1.0) * (0.9 + Math.random() * 0.2)));
+      const dmg = Math.max(16, Math.round((sq.dps || 120) * (isCrit ? 1.75 : 1.0) * (0.9 + Math.random() * 0.2)));
       projectiles.push({
-        x: 92 + shooterIdx * 82, y: H - 62, vx: 18,
+        x: 96 + shooterIdx * 90, y: H - 66, vx: 20,
         targetId: target.id, dmg, isCrit,
-        color: sq.overclockActive ? "#fbbf24" : (isCrit ? "#f472b6" : mapTheme.accent),
+        color: sq.overclockActive ? "#fbbf24" : (shooter?.projColor || mapTheme.accent),
       });
     }
 
@@ -329,26 +329,26 @@
     for (const pr of projectiles) {
       pr.x += pr.vx;
       const tgt = alive.find((e) => e.id === pr.targetId) || alive[0];
-      if (!tgt || pr.x >= tgt.x - 24) {
+      if (!tgt || pr.x >= tgt.x - 26) {
         if (tgt) damageEnemy(tgt, pr.dmg, pr.isCrit, now);
         continue;
       }
       tctx.save();
       tctx.fillStyle = pr.color;
       tctx.shadowColor = pr.color;
-      tctx.shadowBlur = 12;
-      tctx.beginPath(); tctx.roundRect(pr.x - 14, pr.y - 4, 28, 8, 4); tctx.fill();
+      tctx.shadowBlur = 14;
+      tctx.beginPath(); tctx.roundRect(pr.x - 16, pr.y - 4, 32, 8, 4); tctx.fill();
       tctx.restore();
       nextProj.push(pr);
     }
     projectiles = nextProj;
 
-    // Check wave clear when all enemies defeated!
+    // Stage clear -> settle rewards, chest drop & next stage!
     if (enemies.length && !enemies.some((e) => e.hp > 0) && !clearing) {
       clearing = true;
       window.pet.invoke("pet:rlWaveClear", { hadGoblin: hadGoblinInWave }).then((res) => {
-        if (res?.dropRarity) spawnLootPillar(W - 220, res.dropRarity);
-        if (res?.note) { lootToast = res.note; lootToastUntil = performance.now() + 2800; }
+        if (res?.droppedChest) spawnLootPillar(W - 220, res.droppedChest.color);
+        if (res?.note) { lootToast = res.note; lootToastUntil = performance.now() + 3000; }
         if (res?.snapshot) applySnapshot(res.snapshot);
         clearing = false;
       }).catch(() => { clearing = false; });
@@ -393,12 +393,12 @@
     // Loot toast
     if (lootToast && now < lootToastUntil) {
       tctx.save();
-      tctx.fillStyle = "rgba(8,14,26,0.90)";
+      tctx.fillStyle = "rgba(8,14,26,0.92)";
       tctx.strokeStyle = mapTheme.accent;
       tctx.lineWidth = 2;
-      tctx.beginPath(); tctx.roundRect(W / 2 - 220, 4, 440, 30, 9); tctx.fill(); tctx.stroke();
-      tctx.fillStyle = "#8efbe2"; tctx.font = "bold 18px sans-serif"; tctx.textAlign = "center";
-      tctx.fillText(lootToast, W / 2, 26); tctx.restore();
+      tctx.beginPath(); tctx.roundRect(W / 2 - 240, 4, 480, 30, 9); tctx.fill(); tctx.stroke();
+      tctx.fillStyle = "#8efbe2"; tctx.font = "bold 17px sans-serif"; tctx.textAlign = "center";
+      tctx.fillText(lootToast, W / 2, 25); tctx.restore();
     }
   }
 
@@ -406,12 +406,12 @@
   tbCanvas.addEventListener("click", () => {
     const alive = enemies.filter((e) => e.hp > 0);
     if (!alive.length || clearing) return;
-    const sq = snap?.roguelike?.squad || { dps: 45 };
+    const sq = snap?.roguelike?.squad || { dps: 120 };
     const tgt = alive[0];
     lightnings.push({ x: tgt.x, alpha: 1 });
     const now = performance.now();
     for (const en of alive.slice(0, 2)) {
-      damageEnemy(en, Math.round((sq.dps || 45) * 0.75), true, now);
+      damageEnemy(en, Math.round((sq.dps || 120) * 0.78), true, now);
     }
   });
 
@@ -457,17 +457,15 @@
   bindDrag(document.getElementById("tb-drag"));
   bindDrag(stage);
 
-  document.getElementById("tb-map").onclick = async () => {
-    const maps = (snap?.roguelike?.maps || []).filter((m) => m.unlocked);
-    if (!maps.length) return;
-    const curIdx = maps.findIndex((m) => m.id === snap.roguelike.mapId);
-    const next = maps[(curIdx + 1) % maps.length];
-    const r = await window.pet.invoke("pet:rlSelectMap", next.id, "map");
-    if (r?.message) { lootToast = r.message; lootToastUntil = performance.now() + 2400; }
-  };
+  // Clicking 🗺️选图 opens the 7x12 Chapter & Stage Selector Modal in Sanctuary!
+  document.getElementById("tb-map").onclick = () => window.pet.invoke("pet:openSanctuary", "roguelike:map");
+  // Clicking 🎁箱 opens the Chest Opener in Sanctuary!
+  document.getElementById("tb-chests").onclick = () => window.pet.invoke("pet:openSanctuary", "roguelike:chests");
   document.getElementById("tb-endless").onclick = async () => {
     const isEndless = snap?.roguelike?.playMode === "endless";
-    const r = await window.pet.invoke("pet:rlSelectMap", snap?.roguelike?.mapId || "neon_market", isEndless ? "map" : "endless");
+    const ch = snap?.roguelike?.chapter || 1;
+    const st = snap?.roguelike?.stage || 1;
+    const r = await window.pet.invoke("pet:rlSelectStage", ch, st, isEndless ? "stage" : "endless");
     if (r?.message) { lootToast = r.message; lootToastUntil = performance.now() + 2400; }
   };
   document.getElementById("tb-sanctuary").onclick = () => window.pet.invoke("pet:openSanctuary", "roguelike");

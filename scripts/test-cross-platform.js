@@ -407,7 +407,7 @@ try {
     /今日挑战次数已用完/,
   );
 
-  // 14. Cyber-Cat Taskbar Hero (Idle Roguelike, Boss 3-Pick Relics, 12-Node Rune Tree + Free Respec, Offline Loot)
+  // 14. Cyber-Cat Taskbar Hero v3.2.0 (7x12 Stages, 5-Tier Chests -> 8-Rarity Gear, 6 Hero Classes, Relics & Runes)
   const dpsBefore = pet.snapshot().roguelike.squad.dps;
   pet.roguelikeUpgradeRune("rune_atk");
   assert.ok(pet.snapshot().roguelike.squad.dps > dpsBefore, "Upgrading rune_atk must boost Taskbar DPS");
@@ -415,22 +415,43 @@ try {
   pet.roguelikeResetRunes();
   assert.ok(pet.snapshot().roguelike.chips > chipsBeforeRespec, "Free respec must refund all chips");
 
-  // Push through Wave 5 Boss -> must offer 3-pick Roguelike Relics & unlock Map 2
-  for (let w = 1; w <= 5; w++) pet.roguelikeWaveClear({ hadGoblin: w === 2 });
-  const pending = pet.snapshot().roguelike.pendingChoice;
-  assert.strictEqual(pending?.length, 3, "Boss Wave 5 must offer 3 Roguelike Relics");
-  pet.roguelikePickRelic(pending[0]);
-  assert.strictEqual(pet.snapshot().roguelike.relics.length, 1);
+  // Stage lock enforcement: 1-2 is locked initially
+  assert.throws(() => pet.roguelikeSelectStage(1, 2, "stage"), /尚未解锁/);
 
-  // Map selection (unlocked Map 2 succeeds, locked Map 6 rejects) + Endless Abyss Mode
-  pet.roguelikeSelectMap("quantum_lab", "map");
-  assert.strictEqual(pet.snapshot().roguelike.mapId, "quantum_lab");
-  assert.throws(() => pet.roguelikeSelectMap("omega_core", "map"), /才能解锁/);
-  pet.roguelikeSelectMap("quantum_lab", "endless");
+  // Clear Chapter 1 (1-1 through 1-12) -> unlocks 2-1, unlocks hero_blade, drops chests, offers 3-pick Relics on 1-4/1-8/1-12
+  for (let s = 1; s <= 12; s++) {
+    const r = pet.roguelikeWaveClear({ hadGoblin: s === 2 });
+    if (r.snapshot.roguelike.pendingChoice?.length === 3) {
+      pet.roguelikePickRelic(r.snapshot.roguelike.pendingChoice[0]);
+    }
+  }
+  const afterCh1 = pet.snapshot().roguelike;
+  assert.strictEqual(afterCh1.chapter, 2, "Clearing 1-12 with autoAdvance must advance to Chapter 2");
+  assert.strictEqual(afterCh1.stage, 1);
+  assert.ok(afterCh1.heroes.hero_blade, "Clearing 1-12 must unlock 4th Hero Class (hero_blade)");
+  assert.ok(afterCh1.squad.totalChests >= 2, "Starter chest + Boss chest must be available");
+
+  // Toggle auto-advance off & select 1-12 for farming, then switch to Endless Abyss
+  pet.roguelikeToggleAutoAdvance(false);
+  pet.roguelikeSelectStage(1, 12, "stage");
+  assert.strictEqual(pet.snapshot().roguelike.chapter, 1);
+  assert.strictEqual(pet.snapshot().roguelike.stage, 12);
+  pet.roguelikeSelectStage(1, 12, "endless");
   assert.strictEqual(pet.snapshot().roguelike.playMode, "endless");
   pet.roguelikeWaveClear();
   assert.strictEqual(pet.snapshot().roguelike.bestEndless, 1);
-  assert.ok(pet.snapshot().roguelike.squad.pack.enemies.length >= 3, "Wave pack must spawn 3+ enemies");
+  assert.ok(pet.snapshot().roguelike.squad.pack.enemies.length >= 3, "Stage pack must spawn 3+ enemies");
+
+  // Open Treasure Chests -> 8-Rarity Gear with random affixes -> Equip to Hero -> Dismantle low-tier
+  pet.state.roguelike.chests.wood = (pet.state.roguelike.chests.wood || 0) + 5;
+  const openRes = pet.roguelikeOpenChest("wood", 5);
+  assert.strictEqual(openRes.items.length, 5, "Opening 5 wood chests must yield 5 equipment pieces");
+  assert.ok(openRes.items[0].affixes.length >= 1, "Looted equipment must roll random affixes");
+  const firstGear = openRes.items[0];
+  pet.roguelikeEquipHeroGear("hero_paladin", firstGear.uid);
+  assert.strictEqual(pet.snapshot().roguelike.heroes.hero_paladin.gear[firstGear.slot], firstGear.uid);
+  pet.roguelikeSetHeroSquad(["hero_paladin", "hero_mage", "hero_blade"]);
+  assert.strictEqual(pet.snapshot().roguelike.squad.members.length, 3);
 
   // Offline idle loot test (60 minutes elapsed)
   const offRes = pet.roguelikeClaimOffline(Date.now() + 60 * 60 * 1000);

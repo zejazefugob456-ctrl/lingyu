@@ -2133,6 +2133,12 @@ if (!waylandOnly) {
   ipcMain.handle("pet:claimMilestone", (_, count) => { const r = catSanctuary.claimVoiceMilestone(count); broadcastPet(r.snapshot); return r; });
   ipcMain.handle("pet:rlWaveClear", (_, opts) => { const r = catSanctuary.roguelikeWaveClear(opts || {}); broadcastPet(r.snapshot); return r; });
   ipcMain.handle("pet:rlSelectMap", (_, mapId, playMode) => { const r = catSanctuary.roguelikeSelectMap(mapId, playMode); broadcastPet(r.snapshot); return r; });
+  ipcMain.handle("pet:rlSelectStage", (_, ch, st, playMode) => { const r = catSanctuary.roguelikeSelectStage(ch, st, playMode); broadcastPet(r.snapshot); return r; });
+  ipcMain.handle("pet:rlToggleAuto", (_, enabled) => { const r = catSanctuary.roguelikeToggleAutoAdvance(enabled); broadcastPet(r.snapshot); return r; });
+  ipcMain.handle("pet:rlOpenChest", (_, tierId, count) => { const r = catSanctuary.roguelikeOpenChest(tierId, count); broadcastPet(r.snapshot); return r; });
+  ipcMain.handle("pet:rlEquipHeroGear", (_, heroId, uid) => { const r = catSanctuary.roguelikeEquipHeroGear(heroId, uid); broadcastPet(r.snapshot); return r; });
+  ipcMain.handle("pet:rlDismantleLow", (_, maxIdx) => { const r = catSanctuary.roguelikeDismantleLow(maxIdx); broadcastPet(r.snapshot); return r; });
+  ipcMain.handle("pet:rlSetHeroSquad", (_, ids) => { const r = catSanctuary.roguelikeSetHeroSquad(ids); broadcastPet(r.snapshot); return r; });
   ipcMain.handle("pet:rlPickRelic", (_, id) => { const r = catSanctuary.roguelikePickRelic(id); broadcastPet(r.snapshot); return r; });
   ipcMain.handle("pet:rlSetSquad", (_, ids) => { const r = catSanctuary.roguelikeSetSquad(ids); broadcastPet(r.snapshot); return r; });
   ipcMain.handle("pet:rlUpgradeRune", (_, id) => { const r = catSanctuary.roguelikeUpgradeRune(id); broadcastPet(r.snapshot); return r; });

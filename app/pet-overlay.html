@@ -40,6 +40,10 @@
         padding: 1px 6px; cursor: pointer;
       }
       .tb-btn:hover { background: rgba(56, 217, 181, 0.24); color: #8efbe2; border-color: #38d9b5; }
+      .tb-btn.chest-hot {
+        border-color: #fbbf24; color: #fde047; background: rgba(251, 191, 36, 0.22);
+        box-shadow: 0 0 8px rgba(251, 191, 36, 0.45);
+      }
       #tb-canvas { display: block; width: 520px; height: 74px; }
 
       /* Inline 3-pick Roguelike Relic overlay */
@@ -109,13 +113,13 @@
     <div id="tb-mode">
       <div class="tb-top" id="tb-drag">
         <div class="tb-info">
-          <span class="tb-wave" id="tb-wave">W1 · 霓虹街区</span>
-          <span class="tb-dps" id="tb-dps">DPS 45</span>
-          <span id="tb-chips" style="color:#c084fc">🧩 40</span>
+          <span class="tb-wave" id="tb-wave">1-1 · 霓虹夜市</span>
+          <span class="tb-dps" id="tb-dps">DPS 120</span>
           <span class="tb-oc" id="tb-oc" hidden>⚡超频×2</span>
         </div>
         <div class="tb-btns">
-          <button id="tb-map" class="tb-btn" type="button" title="切换已解锁地图">🗺️换图</button>
+          <button id="tb-map" class="tb-btn" type="button" title="打开 7×12 章节选图面板">🗺️选图</button>
+          <button id="tb-chests" class="tb-btn" type="button" title="打开宝箱开极品装备">🎁箱0</button>
           <button id="tb-endless" class="tb-btn" type="button" title="切换无尽深渊模式">♾️无尽</button>
           <button id="tb-sanctuary" class="tb-btn" type="button">殿堂</button>
           <button id="tb-to-single" class="tb-btn" type="button">单猫</button>

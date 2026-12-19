@@ -31,14 +31,20 @@ const {
 } = require("./cat-data");
 const { writeVault, readVault, verifyGiftCode } = require("./cat-vault");
 const {
-  CYBER_MAPS,
+  HERO_CLASSES,
+  CHAPTERS,
+  EQUIP_RARITIES,
+  CHEST_TIERS,
   ROGUE_RELICS,
   RUNE_TREE,
+  stageIndex,
   defaultRoguelikeState,
-  getMap,
   runeCost,
+  heroExpNext,
   computeRuneBonuses,
-  resolveWaveClear,
+  computeHeroStats,
+  openTreasureChest,
+  resolveStageClear,
   computeSquadStats,
 } = require("./taskbar-roguelike");
 
@@ -234,12 +240,23 @@ class CatSanctuary {
 
   mergeDefaults(raw) {
     const def = this.defaultState();
+    const rlDef = defaultRoguelikeState();
+    const rlRaw = raw.roguelike || {};
+    const roguelike = {
+      ...rlDef,
+      ...rlRaw,
+      chests: { ...rlDef.chests, ...(rlRaw.chests || {}) },
+      heroes: { ...rlDef.heroes, ...(rlRaw.heroes || {}) },
+      runes: { ...rlDef.runes, ...(rlRaw.runes || {}) },
+      lootBag: Array.isArray(rlRaw.lootBag) ? rlRaw.lootBag : rlDef.lootBag,
+      squadHeroIds: Array.isArray(rlRaw.squadHeroIds) && rlRaw.squadHeroIds.length ? rlRaw.squadHeroIds : rlDef.squadHeroIds,
+    };
     return {
       ...def,
       ...raw,
       currencies: { ...def.currencies, ...(raw.currencies || {}) },
       pity: { ...def.pity, ...(raw.pity || {}) },
-      roguelike: { ...defaultRoguelikeState(), ...(raw.roguelike || {}) },
+      roguelike,
       progress: { ...def.progress, ...(raw.progress || {}) },
     };
   }
@@ -1231,29 +1248,126 @@ class CatSanctuary {
     return { fishGain, gemGain, spiritGain, expGain, bonusDrop };
   }
 
-  // --- Cyber-Cat Taskbar Hero (Idle Roguelike) Methods ---
+  // --- Cyber-Cat Taskbar Hero (v3.2.0: 7x12 Stages, Chests, 8-Tier Gear & 6 Hero Classes) ---
   roguelikeWaveClear(opts = {}) {
     this.ensureDailyReset();
-    const res = resolveWaveClear(this, opts);
+    const res = resolveStageClear(this, opts);
     this.save();
     return { ...res, snapshot: this.snapshot() };
   }
 
-  roguelikeSelectMap(mapId, playMode = "map") {
+  roguelikeSelectStage(chapter, stage, playMode = "stage") {
     const rl = this.state.roguelike;
     if (playMode === "endless") {
       rl.playMode = "endless";
       this.save();
-      return { message: `♾️ 已进入【无尽深渊】第 ${rl.endlessWave || 1} 波！`, snapshot: this.snapshot() };
+      return { message: `♾️ 已进入【无尽深渊】第 ${rl.endlessWave || 1} 层！`, snapshot: this.snapshot() };
     }
-    const m = getMap(mapId);
-    if ((rl.bestWave || 1) < m.minWave) {
-      throw Error(`需先推进至第 ${m.minWave} 波才能解锁【${m.name}】`);
+    const ch = Math.max(1, Math.min(7, parseInt(chapter, 10) || 1));
+    const st = Math.max(1, Math.min(12, parseInt(stage, 10) || 1));
+    const idx = stageIndex(ch, st);
+    if (idx > (rl.maxStageIdx || 1)) {
+      throw Error(`关卡 ${ch}-${st} 尚未解锁！请先通关前置关卡。`);
     }
-    rl.playMode = "map";
-    rl.mapId = m.id;
+    rl.playMode = "stage";
+    rl.chapter = ch;
+    rl.stage = st;
+    const chObj = CHAPTERS[ch - 1];
     this.save();
-    return { message: `${m.icon} 已切换挂机地图：【${m.name}】（${m.bonus}）`, snapshot: this.snapshot() };
+    return { message: `${chObj.icon} 已切换至【第${ch}章 ${chObj.name} · ${ch}-${st}】`, snapshot: this.snapshot() };
+  }
+
+  roguelikeToggleAutoAdvance(enabled) {
+    const rl = this.state.roguelike;
+    rl.autoAdvance = typeof enabled === "boolean" ? enabled : !rl.autoAdvance;
+    this.save();
+    return {
+      message: rl.autoAdvance ? "🚀 已开启【自动推关】：通关后自动进入下一关" : "🔁 已开启【循环刷当前关】：专心刷宝箱与装备",
+      snapshot: this.snapshot(),
+    };
+  }
+
+  roguelikeOpenChest(tierId, count = 1, rng = Math.random) {
+    const rl = this.state.roguelike;
+    const avail = rl.chests?.[tierId] || 0;
+    const n = Math.max(1, Math.min(10, Math.min(avail || 1, parseInt(count, 10) || 1)));
+    const items = [];
+    let tierName = "";
+    for (let i = 0; i < n; i++) {
+      const r = openTreasureChest(rl, tierId, rng);
+      tierName = r.tier.name;
+      items.push(r.item);
+    }
+    const best = [...items].sort((a, b) => (b.rarityIdx || 0) - (a.rarityIdx || 0))[0];
+    this.save();
+    return {
+      items,
+      message: `🎁 开启 ${n} 个「${tierName}」→ 最高获得 [${best.rarityName}] ${best.name} (iLv.${best.ilv})！`,
+      snapshot: this.snapshot(),
+    };
+  }
+
+  roguelikeEquipHeroGear(heroId, gearUid) {
+    const rl = this.state.roguelike;
+    const hero = rl.heroes?.[heroId];
+    if (!hero) throw Error("该职业尚未解锁");
+    const gear = (rl.lootBag || []).find((g) => g.uid === gearUid);
+    if (!gear) throw Error("背包中未找到该装备");
+    // Unequip from any other hero if already worn
+    for (const h of Object.values(rl.heroes)) {
+      if (h.gear?.[gear.slot] === gearUid) h.gear[gear.slot] = null;
+    }
+    hero.gear = hero.gear || { weapon: null, armor: null, accessory: null };
+    hero.gear[gear.slot] = gearUid;
+    const tpl = HERO_CLASSES.find((x) => x.id === heroId);
+    this.save();
+    return { message: `⚔️ ${tpl?.name || heroId} 穿戴了 [${gear.rarityName}] ${gear.name}！`, snapshot: this.snapshot() };
+  }
+
+  roguelikeDismantleLow(maxRarityIdx = 2) {
+    const rl = this.state.roguelike;
+    const equipped = new Set();
+    for (const h of Object.values(rl.heroes || {})) {
+      for (const uid of Object.values(h.gear || {})) {
+        if (uid) equipped.add(uid);
+      }
+    }
+    const rarityOrder = EQUIP_RARITIES.map((r) => r.id);
+    const keep = [];
+    let count = 0;
+    let dustGain = 0;
+    let fishGain = 0;
+    for (const g of rl.lootBag || []) {
+      const rIdx = rarityOrder.indexOf(g.rarity);
+      if (!equipped.has(g.uid) && rIdx >= 0 && rIdx <= maxRarityIdx) {
+        const rObj = EQUIP_RARITIES[rIdx];
+        count++;
+        dustGain += rObj.dust;
+        fishGain += Math.round(rObj.dust * 1.5);
+      } else {
+        keep.push(g);
+      }
+    }
+    if (count === 0) throw Error("没有可分解的未穿戴低阶装备");
+    rl.lootBag = keep;
+    this.state.currencies.stardust = (this.state.currencies.stardust || 0) + dustGain;
+    this.state.currencies.fish += fishGain;
+    this.save();
+    return { message: `♻️ 一键分解 ${count} 件低阶装备：+${dustGain}🌟星尘 +${fishGain}🐟小鱼干`, snapshot: this.snapshot() };
+  }
+
+  roguelikeSetHeroSquad(heroIds) {
+    const rl = this.state.roguelike;
+    if (!Array.isArray(heroIds) || !heroIds.length) throw Error("请至少选择 1 名猫猫英雄出战");
+    const valid = [...new Set(heroIds)].filter((id) => rl.heroes?.[id]).slice(0, 3);
+    if (!valid.length) throw Error("未找到已解锁的猫猫英雄");
+    rl.squadHeroIds = valid;
+    this.save();
+    return { message: `⚔️ 已更新任务栏出战阵容（${valid.length}/3 职业）`, snapshot: this.snapshot() };
+  }
+
+  roguelikeSelectMap(mapId, playMode = "stage") {
+    return this.roguelikeSelectStage(this.state.roguelike.chapter || 1, this.state.roguelike.stage || 1, playMode === "endless" ? "endless" : "stage");
   }
 
   roguelikePickRelic(relicId) {
@@ -1269,12 +1383,7 @@ class CatSanctuary {
   }
 
   roguelikeSetSquad(catIds) {
-    if (!Array.isArray(catIds) || !catIds.length) throw Error("请至少选择 1 只猫咪出战");
-    const valid = [...new Set(catIds)].filter((id) => this.state.cats[id]).slice(0, 3);
-    if (!valid.length) throw Error("未找到已拥有的猫咪");
-    this.state.roguelike.squadIds = valid;
-    this.save();
-    return { message: `⚔️ 已更新任务栏赛博小队（${valid.length}/3 猫）`, snapshot: this.snapshot() };
+    return this.roguelikeSetHeroSquad(catIds);
   }
 
   roguelikeUpgradeRune(runeId) {
@@ -1408,11 +1517,24 @@ class CatSanctuary {
       roguelike: {
         ...this.state.roguelike,
         squad: computeSquadStats(this),
-        maps: CYBER_MAPS.map((m) => ({
-          ...m,
-          unlocked: (this.state.roguelike.bestWave || 1) >= m.minWave,
-          active: (this.state.roguelike.playMode || "map") === "map" && (this.state.roguelike.mapId || "neon_market") === m.id,
-        })),
+        chapters: CHAPTERS,
+        chestTiers: CHEST_TIERS,
+        equipRarities: EQUIP_RARITIES,
+        heroList: HERO_CLASSES.map((tpl) => {
+          const inst = this.state.roguelike.heroes?.[tpl.id] || null;
+          const activeCatPower = this.computeCatStats(this.state.activeCatId)?.power || 300;
+          const sanctuaryBoost = 1 + Math.min(2.5, activeCatPower / 2500);
+          return {
+            ...tpl,
+            unlocked: !!inst,
+            inSquad: (this.state.roguelike.squadHeroIds || []).includes(tpl.id),
+            lv: inst?.lv || 1,
+            exp: inst?.exp || 0,
+            expNext: heroExpNext(inst?.lv || 1),
+            gear: inst?.gear || { weapon: null, armor: null, accessory: null },
+            stats: inst ? computeHeroStats(this.state.roguelike, tpl.id, sanctuaryBoost) : { ...tpl.base, power: Math.round(tpl.base.hp * 0.25 + tpl.base.atk * 5 + tpl.base.def * 3) },
+          };
+        }),
         pendingRelicObjs: (this.state.roguelike.pendingChoice || []).map((id) => ROGUE_RELICS.find((r) => r.id === id)).filter(Boolean),
         relicObjs: (this.state.roguelike.relics || []).map((id) => ROGUE_RELICS.find((r) => r.id === id)).filter(Boolean),
         runeNodes: RUNE_TREE.map((r) => ({
