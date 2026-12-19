@@ -12,7 +12,7 @@ permissions:
 jobs:
   build-mac:
     name: macOS Build & Test (arm64 + x64)
-    runs-on: macos-14
+    runs-on: macos-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
