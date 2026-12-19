@@ -51,7 +51,9 @@
     "productName": "Lingyu",
     "copyright": "Copyright (c) 2026 Lingyu Contributors (GPL-3.0-only)",
     "asar": true,
+    "npmRebuild": false,
     "asarUnpack": [
+      "node_modules/koffi/**",
       "node_modules/@koromix/**"
     ],
     "files": [
