@@ -1302,24 +1302,38 @@ async function openProgram(name) {
     return;
   }
   if (linux) return driver.launch(name);
-  if (process.platform === "win32" && windowsApps.includes(name))
-    return openWindowsApp(name);
-  if (process.platform === "win32" && !Object.hasOwn(programs, name)) {
+  if (process.platform === "win32") {
     if (driver.focusWindow?.(name)) return;
     const found = findInstalledApp(name);
-    if (!found) throw Error("Could not find " + name + ".");
-    if (found.isShell || /\.(?:lnk|url)$/i.test(found.path)) {
-      // Launch shortcuts via explorer.exe so they inherit standard user integrity
-      // (avoids UIPI / single-instance wake failures for tray apps like QQLive, WeChat, QQ, NetEase).
-      execFile("explorer.exe", [found.path], { windowsHide: true }, () => {});
+    if (found) {
+      if (found.isShell) {
+        execFile("explorer.exe", [found.path], { windowsHide: true }, () => {});
+        return;
+      }
+      if (/\.(?:lnk|url)$/i.test(found.path)) {
+        // Launch via explorer.exe with verbatim quotes so spaced/Chinese shortcut paths
+        // always open at standard user integrity (waking tray apps like QQLive/WeChat/QQ/Chrome/WPS).
+        const child = require("node:child_process").spawn(
+          "explorer.exe",
+          ['"' + found.path + '"'],
+          { windowsVerbatimArguments: true, detached: true, stdio: "ignore" },
+        );
+        child.unref();
+        return;
+      }
+      const err = await shell.openPath(found.path);
+      if (err) {
+        const child = require("node:child_process").spawn(
+          "explorer.exe",
+          ['"' + found.path + '"'],
+          { windowsVerbatimArguments: true, detached: true, stdio: "ignore" },
+        );
+        child.unref();
+      }
       return;
     }
-    const err = await shell.openPath(found.path);
-    if (err) {
-      execFile("explorer.exe", [found.path], { windowsHide: true }, () => {});
-      return;
-    }
-    return;
+    if (windowsApps.includes(name)) return openWindowsApp(name);
+    if (!Object.hasOwn(programs, name)) throw Error("Could not find " + name + ".");
   }
   const target = programs[name][mac ? 0 : 1];
   if (mac) await promisify(execFile)("/usr/bin/open", ["-a", target]);
