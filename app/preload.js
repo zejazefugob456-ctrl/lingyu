@@ -47,6 +47,7 @@ contextBridge.exposeInMainWorld("sky", {
         "personaSet",
         "timersCancel",
         "watcherStop",
+        "openPet",
       ].includes(name)
     )
       return ipc.invoke(name, ...args);

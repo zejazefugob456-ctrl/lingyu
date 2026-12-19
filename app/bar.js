@@ -30,16 +30,16 @@ video.muted = true;
 
 // The window is transparent, so it must never clip #bar.lingyu-deck or fractional DPI borders.
 // Grow it before the bar grows and shrink it after, or the edges are cut off.
-let size = { width: 332, height: 52 },
+let size = { width: 358, height: 52 },
   shrink;
 const measure = document.createElement("canvas").getContext("2d");
 function wantedWidth() {
   const drawer = $("lingyu-drawer");
   if (!$("sheet").hidden || !$("settings").hidden || (drawer && !drawer.hidden))
-    return 376;
+    return 392;
   if (mode === "idle" && (!hint || input.value))
-    return over || input.value ? 368 : 326;
-  if (mode === "listening" && !said) return 316;
+    return over || input.value ? 392 : 354;
+  if (mode === "listening" && !said) return 340;
   const style = getComputedStyle(input);
   measure.font = style.font || style.fontSize + " sans-serif";
   const extra = { listening: 210, paused: 165 + $("carry").offsetWidth };

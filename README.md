@@ -56,8 +56,14 @@ Download the latest release (~120 MB, with built-in 22 MB OTA auto-updates) for 
 | **Voice Personas + Scheduled Automation** | **✅ 6 Personas + Timers** | ❌ | ❌ | ❌ | ❌ | ❌ |
 | **Win + Mac 1-Click Installer + 22 MB OTA** | **✅ Full Auto OTA** | Manual | Manual | Linux-first | macOS only | Manual |
 
-### Key Highlights (v1.9.0 Transcendent Edition)
+### Key Highlights (v2.0.0 Cat Sanctuary Edition)
 
+- **🐾 Studio-Grade Desktop Cat Companion + Complete RPG Sanctuary (0 ms Voice Impact)**
+  - **60fps Live Desktop Cat**: Draggable, breathing/blinking/tail-wagging chibi cat that purrs with floating hearts when petted and cheers you on with free Fish & Gems every time you use Lingyu voice commands!
+  - **Deep Care & 5-Stage Evolution**: 6 vitals + 7 RPG combat stats + Feeding, Bathing, Laser Toy, 4-Stat Training Dojo, and 5 evolution tiers up to Cosmic Cat Deity.
+  - **Fair Gacha with Pity**: 3 banners (16 elemental cats / 3-slot gear / free fish banner), guaranteed SR+ on 10-pull, 50-pull soft pity, 70-pull hard pity for SSR/UR, and duplicate star-ups.
+  - **Turn-Based Combat & 4 Dungeon Modes**: 6-element advantage chain, Skill & Ultimate moves, manual & auto-battle across **20 Story Stages, 3 Daily Dungeons, Endless Tower, and 2 World Bosses**.
+  - **8 Multi-Slot Idle Careers + Gear Enhancement (+15) + Synergies + Daily Quests**: Dispatch up to 3 cats simultaneously with random bonus events, plus voice commands (*"Summon cat"*, *"Feed cat"*, *"Go to work"*, *"Open gacha"*).
 - **🎯 Cross-Platform Native OS Text-Direct Click (0 Token)**
   - Uses native **Windows WinRT OCR** (with automatic CJK phrase clustering) and **macOS Apple Vision** (`VNRecognizeTextRequest`) — zero downloads. Say *"click Skip Ad"* / *"click Confirm"* to locate and click text directly without uploading screenshots.
 - **👀 Zero-Token Background Screen Watcher**

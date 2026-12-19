@@ -1,0 +1,501 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Lingyu Cat Sanctuary RPG UI Controller (6 full tabs, live timers, battle arena, gacha)
+(() => {
+  let snap = null;
+  let tab = "care";
+  let gachaBanner = "cat";
+  let lastPulls = [];
+  let battleSub = "story";
+  let activeChapter = 1;
+  let autoTimer = null;
+  let toastTimer = null;
+
+  const $ = (id) => document.getElementById(id);
+
+  function toast(msg) {
+    if (!msg) return;
+    const el = $("toast");
+    el.textContent = msg;
+    el.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { el.hidden = true; }, 3200);
+  }
+
+  async function call(ch, ...args) {
+    try {
+      const res = await window.pet.invoke(ch, ...args);
+      if (res?.snapshot) snap = res.snapshot;
+      else if (ch === "pet:state" || ch === "pet:selectCat") snap = res;
+      else if (ch === "pet:startBattle" || ch === "pet:battleAction") {
+        snap = await window.pet.invoke("pet:state");
+        snap.battle = res;
+      }
+      if (res?.message) toast(res.message);
+      render();
+      return res;
+    } catch (e) {
+      toast(e?.message?.replace(/^Error invoking remote method.*?:\s*/, "") || "操作失败");
+      return null;
+    }
+  }
+
+  function rarityColor(r) {
+    return snap?.catalog?.rarities?.[r]?.color || "#7dd3fc";
+  }
+
+  function renderHeader() {
+    if (!snap) return;
+    const c = snap.currencies;
+    $("res-strip").innerHTML = `
+      <span class="res-pill">🐟 小鱼干 <b>${c.fish}</b></span>
+      <span class="res-pill">💎 灵晶 <b>${c.gem}</b></span>
+      <span class="res-pill">🎫 扭蛋券 <b>${c.tickets}</b></span>
+      <span class="res-pill">💠 强化石 <b>${c.stones}</b></span>
+    `;
+    $("toggle-desktop").textContent = snap.desktopVisible ? "桌面小猫：开" : "桌面小猫：关";
+  }
+
+  function renderCare() {
+    const cat = snap.activeCat;
+    const s = cat.stats;
+    const elInfo = snap.catalog.elements[cat.element];
+    const nextEvo = snap.catalog.evolutions[(cat.evo || 0) + 1];
+    const inv = snap.inventory || {};
+
+    const bar = (label, val, color) => `
+      <div class="bar-row">
+        <span class="bar-label">${label}</span>
+        <div class="bar-track"><div class="bar-fill" style="width:${Math.min(100, Math.round(val))}%;background:${color}"></div></div>
+        <span class="bar-val">${Math.round(val)}</span>
+      </div>`;
+
+    return `
+      <div class="grid-2">
+        <div class="card">
+          <div class="portrait-box" style="border-color:${rarityColor(cat.rarity)}">
+            <img src="../assets/pet/${cat.portrait}" alt="${cat.name}" />
+            <span class="rarity-tag" style="background:${rarityColor(cat.rarity)}">${cat.rarity} ${"★".repeat(cat.stars || 0)}</span>
+            <span class="elem-tag">${elInfo.icon} ${elInfo.name}</span>
+            <div class="power-badge">
+              <span>${cat.nickname} · Lv.${cat.lv}</span>
+              <span style="color:#5ef5d3">⚔️ ${s.power}</span>
+            </div>
+          </div>
+          <div style="font-size:11px;color:#f6d38b;margin-bottom:8px;display:flex;justify-content:space-between">
+            <span>形态：<b>${s.evoTitle}</b></span>
+            <span>EXP ${cat.exp}/${cat.expNext}</span>
+          </div>
+          ${bar("饱食度", cat.hunger, "#fbbf24")}
+          ${bar("心情值", cat.mood, "#f472b6")}
+          ${bar("体力值", cat.stamina, "#38d9b5")}
+          ${bar("清洁度", cat.hygiene, "#60a5fa")}
+          ${bar("亲密度", Math.min(100, cat.bond), "#c084fc")}
+          <div class="stats-grid">
+            <div class="stat-chip"><span>生命</span><b>${s.hp}</b></div>
+            <div class="stat-chip"><span>攻击</span><b>${s.atk}</b></div>
+            <div class="stat-chip"><span>防御</span><b>${s.def}</b></div>
+            <div class="stat-chip"><span>速度</span><b>${s.spd}</b></div>
+            <div class="stat-chip"><span>暴击</span><b>${s.crit}%</b></div>
+            <div class="stat-chip"><span>暴伤</span><b>${s.cdmg}%</b></div>
+          </div>
+        </div>
+
+        <div style="display:flex;flex-direction:column;gap:12px">
+          <div class="card">
+            <div class="card-title"><span>🍽️ 日常喂养与亲密互动</span><small style="color:#9aa6bf">被动：${cat.passive}</small></div>
+            <div class="btn-grid">
+              <button class="act-btn" data-care="pet">🤚 撸猫呼噜<small>心情+12 亲密+</small></button>
+              <button class="act-btn" data-care="bathe">🫧 洗澡香波<small>剩余 ${inv.bubble_bath || 0}</small></button>
+              <button class="act-btn" data-care="play">🪄 激光逗猫<small>剩余 ${inv.catnip_toy || 0}</small></button>
+              <button class="act-btn" data-care="feed" data-item="fish_dried">🐟 小鱼干<small>剩余 ${inv.fish_dried || 0}</small></button>
+              <button class="act-btn" data-care="feed" data-item="salmon">🍣 三文鱼<small>剩余 ${inv.salmon || 0}</small></button>
+              <button class="act-btn" data-care="feed" data-item="king_crab">🦀 帝王蟹罐<small>剩余 ${inv.king_crab || 0}</small></button>
+              <button class="act-btn" data-care="exp" data-item="exp_small">📘 初级经验<small>剩余 ${inv.exp_small || 0}</small></button>
+              <button class="act-btn" data-care="exp" data-item="exp_large">📙 大师秘籍<small>剩余 ${inv.exp_large || 0}</small></button>
+            </div>
+            <div class="card-title" style="margin-top:6px"><span>🏋️ 灵猫特训道场（80🐟 + 15体力 → 永久加属性）</span></div>
+            <div class="btn-grid">
+              <button class="act-btn" data-care="train" data-item="hp">❤️ 生命特训<small>永久HP +18</small></button>
+              <button class="act-btn" data-care="train" data-item="atk">⚔️ 攻击特训<small>永久ATK +4</small></button>
+              <button class="act-btn" data-care="train" data-item="def">🛡️ 防御特训<small>永久DEF +3</small></button>
+              <button class="act-btn" data-care="train" data-item="spd">💨 速度特训<small>永久SPD +2</small></button>
+            </div>
+            <div style="display:flex;justify-content:space-between;align-items:center;padding-top:6px;border-top:1px solid rgba(255,255,255,0.08)">
+              <div style="font-size:12px;color:#9aa6bf">
+                ${nextEvo ? `下一形态：<b style="color:#f6d38b">${nextEvo.title}</b>（需 Lv.${nextEvo.minLv} · ${nextEvo.costFish}🐟 + ${nextEvo.costGem}💎）` : "✨ 已达最高进化形态【宇宙猫神】！"}
+              </div>
+              ${nextEvo ? `<button class="gold-btn" data-care="evolve">✨ 突破进化</button>` : ""}
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-title"><span>🐱 切换出战 / 桌面伴随灵猫（已拥有 ${snap.cats.length}/16）</span></div>
+            <div class="cat-strip">
+              ${snap.cats.map((c) => `
+                <div class="cat-mini ${c.id === cat.id ? "active" : ""}" data-select-cat="${c.id}">
+                  <img src="../assets/pet/${c.portrait}" alt="${c.name}" />
+                  <div style="color:${rarityColor(c.rarity)};font-weight:700">${c.rarity} Lv.${c.lv}</div>
+                  <div style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${c.nickname}</div>
+                </div>
+              `).join("")}
+            </div>
+          </div>
+        </div>
+      </div>`;
+  }
+
+  function renderGacha() {
+    const p = snap.pity;
+    const pityCount = gachaBanner === "gear" ? p.gear : p.cat;
+    const descMap = {
+      cat: "🌟 灵猫召唤池：16 只元素灵猫（UR 3% / SSR 14% / SR 38%），50抽软保底、70抽硬保底必出 SSR/UR！重复自动升星！",
+      gear: "⚔️ 神装锻造池：武器 / 护甲 / 饰品三槽神装，50抽软保底、70抽硬保底必出 SSR/UR 神装！",
+      fish: "🐟 免费小鱼干池：纯消耗打工小鱼干（100🐟/抽，900🐟/十连），产出猫粮、经验书与强化石！",
+    };
+    return `
+      <div class="card">
+        <div class="sub-tabs">
+          <button class="sub-btn ${gachaBanner === "cat" ? "active" : ""}" data-banner="cat">🌟 灵猫召唤池</button>
+          <button class="sub-btn ${gachaBanner === "gear" ? "active" : ""}" data-banner="gear">⚔️ 神装锻造池</button>
+          <button class="sub-btn ${gachaBanner === "fish" ? "active" : ""}" data-banner="fish">🐟 小鱼干福利池</button>
+        </div>
+        <p style="font-size:12px;color:#cfd8ea;margin-bottom:10px">${descMap[gachaBanner]}</p>
+        ${gachaBanner !== "fish" ? `
+          <div class="bar-row" style="margin-bottom:12px">
+            <span class="bar-label" style="width:92px">保底进度</span>
+            <div class="bar-track"><div class="bar-fill" style="width:${Math.min(100, (pityCount / 70) * 100)}%;background:linear-gradient(90deg,#38d9b5,#fbbf24)"></div></div>
+            <span class="bar-val" style="width:60px">${pityCount}/70</span>
+          </div>` : ""}
+        <div style="display:flex;gap:10px">
+          <button class="pri-btn" data-pull="1">${gachaBanner === "fish" ? "单抽（100🐟）" : "单抽（1🎫 或 120💎）"}</button>
+          <button class="gold-btn" data-pull="10">${gachaBanner === "fish" ? "十连抽（900🐟）" : "十连必出 SR+（10🎫 或 1080💎）"}</button>
+        </div>
+        ${lastPulls.length ? `
+          <div class="gacha-results">
+            ${lastPulls.map((r, i) => `
+              <div class="pull-card ${r.rarity}" style="animation-delay:${i * 45}ms">
+                ${r.portrait ? `<img src="../assets/pet/${r.portrait}" />` : `<div style="font-size:34px;line-height:64px">${r.icon || "⚔️"}</div>`}
+                <div style="font-size:11px;font-weight:800;color:${rarityColor(r.rarity)}">${r.rarity} ${r.isNew ? "NEW!" : r.starUp ? `★${r.stars}` : ""}</div>
+                <div style="font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${r.name}</div>
+              </div>
+            `).join("")}
+          </div>` : `<div style="margin-top:16px;text-align:center;color:#7e8ba3;font-size:12px">点击上方按钮开启星穹祈愿 ✨</div>`}
+      </div>`;
+  }
+
+  function renderBattle() {
+    const b = snap.battle;
+    if (b) {
+      const p = b.player, e = b.enemy;
+      const pEl = snap.catalog.elements[p.element], eEl = snap.catalog.elements[e.element];
+      return `
+        <div class="card">
+          <div class="card-title">
+            <span>⚔️ 第 ${b.turn} 回合 · ${b.over ? (b.won ? "🎉 战斗胜利" : "😿 战斗结束") : "请选择本回合策略"}</span>
+            <button class="sm-btn" id="exit-battle">返回副本列表</button>
+          </div>
+          <div class="arena">
+            <div class="fighter">
+              <img src="../assets/pet/${p.portrait}" />
+              <div style="font-weight:700;margin:6px 0 4px">${pEl.icon} ${p.name}</div>
+              <div class="bar-row"><span class="bar-label">HP</span><div class="bar-track"><div class="bar-fill" style="width:${(p.hp / p.maxHp) * 100}%;background:#38d9b5"></div></div><span class="bar-val">${p.hp}</span></div>
+              <div class="bar-row"><span class="bar-label">灵力</span><div class="bar-track"><div class="bar-fill" style="width:${p.mp}%;background:#fbbf24"></div></div><span class="bar-val">${p.mp}</span></div>
+              ${p.shield > 0 ? `<div style="font-size:11px;color:#60a5fa">🛡️ 护盾：${p.shield}</div>` : ""}
+            </div>
+            <div class="vs-text">VS</div>
+            <div class="fighter">
+              <div class="enemy-avatar">${e.icon}</div>
+              <div style="font-weight:700;margin:6px 0 4px">${eEl.icon} ${e.name} (Lv.${e.lv})</div>
+              <div class="bar-row"><span class="bar-label">HP</span><div class="bar-track"><div class="bar-fill" style="width:${(e.hp / e.maxHp) * 100}%;background:#fb7185"></div></div><span class="bar-val">${e.hp}</span></div>
+              <div style="font-size:11px;color:#9aa6bf">累计伤害：${b.totalDamage}</div>
+            </div>
+          </div>
+          ${!b.over ? `
+            <div style="display:flex;gap:8px;justify-content:center">
+              <button class="act-btn" style="flex:1" data-bact="attack">🐾 灵爪普攻<small>灵力 +30</small></button>
+              <button class="act-btn" style="flex:1" data-bact="skill" ${p.mp < 35 ? "disabled" : ""}>✨ ${p.skill.name}<small>消耗 35 灵力</small></button>
+              <button class="gold-btn" style="flex:1" data-bact="ult" ${p.mp < 100 ? "disabled" : ""}>💥 ${p.ult.name} (100灵力)</button>
+              <button class="pri-btn" id="auto-battle">⚡ 自动战斗</button>
+            </div>` : `
+            <div style="display:flex;gap:10px;justify-content:center">
+              <button class="pri-btn" data-start-battle="${b.mode}:${b.stageId}">再来一局</button>
+              <button class="ghost-btn" id="exit-battle-2">返回副本选择</button>
+            </div>`}
+          <div class="battle-log">${b.logs.map((l) => `<div>${l}</div>`).join("")}</div>
+        </div>`;
+    }
+
+    const ch = snap.catalog.chapters.find((c) => c.chapter === activeChapter) || snap.catalog.chapters[0];
+    const cleared = new Set(snap.progress.clearedStages || []);
+    return `
+      <div class="card">
+        <div class="sub-tabs">
+          <button class="sub-btn ${battleSub === "story" ? "active" : ""}" data-bsub="story">🗺️ 主线冒险 (20关)</button>
+          <button class="sub-btn ${battleSub === "daily" ? "active" : ""}" data-bsub="daily">🎁 每日资源本</button>
+          <button class="sub-btn ${battleSub === "tower" ? "active" : ""}" data-bsub="tower">🗼 无尽通天猫塔</button>
+          <button class="sub-btn ${battleSub === "boss" ? "active" : ""}" data-bsub="boss">👑 世界 Boss</button>
+        </div>
+        ${battleSub === "story" ? `
+          <div class="sub-tabs">
+            ${snap.catalog.chapters.map((c) => `<button class="sub-btn ${c.chapter === activeChapter ? "active" : ""}" data-chap="${c.chapter}">第${c.chapter}章·${c.name}</button>`).join("")}
+          </div>
+          <div class="list-grid">
+            ${ch.stages.map((st) => `
+              <div class="item-row">
+                <div>
+                  <h4>${st.icon} ${st.id} ${st.name} ${st.boss ? "👑" : ""} ${cleared.has(st.id) ? "✅" : ""}</h4>
+                  <p>敌方：${st.enemy} (Lv.${st.lv}) · 奖励 ${st.fish}🐟 ${st.gem}💎</p>
+                </div>
+                <button class="sm-btn" data-start-battle="story:${st.id}">出战</button>
+              </div>
+            `).join("")}
+          </div>` : ""}
+        ${battleSub === "daily" ? `
+          <div class="list-grid-3">
+            ${snap.catalog.dailyDungeons.map((d) => `
+              <div class="item-row" style="flex-direction:column;align-items:flex-start">
+                <h4>${d.icon} ${d.name}</h4>
+                <p>${d.desc}（今日已通关 ${snap.progress.dailyCleared?.[d.id] || 0} 次）</p>
+                <button class="sm-btn" style="margin-top:6px" data-start-battle="daily:${d.id}">立即挑战</button>
+              </div>
+            `).join("")}
+          </div>` : ""}
+        ${battleSub === "tower" ? `
+          <div class="item-row">
+            <div>
+              <h4>🗼 无尽通天猫塔 · 当前第 ${snap.progress.towerFloor || 1} 层（历史最高：${snap.progress.bestTower || 0} 层）</h4>
+              <p>每 5 层遭遇精英猫王，通关必掉灵猫扭蛋券 + 强化石！</p>
+            </div>
+            <button class="gold-btn" data-start-battle="tower:${snap.progress.towerFloor || 1}">挑战第 ${snap.progress.towerFloor || 1} 层</button>
+          </div>` : ""}
+        ${battleSub === "boss" ? `
+          <div class="list-grid">
+            ${snap.catalog.worldBosses.map((wb) => `
+              <div class="item-row">
+                <div>
+                  <h4>${wb.icon} ${wb.name}</h4>
+                  <p>${wb.desc} · 最高输出：<b>${snap.progress.bestBossDamage?.[wb.id] || 0}</b></p>
+                </div>
+                <button class="gold-btn" data-start-battle="boss:${wb.id}">讨伐</button>
+              </div>
+            `).join("")}
+          </div>` : ""}
+      </div>`;
+  }
+
+  function renderJobs() {
+    const active = snap.activeJobs || [];
+    const hasDone = active.some((j) => j.done);
+    return `
+      <div style="display:flex;flex-direction:column;gap:12px">
+        <div class="card">
+          <div class="card-title">
+            <span>⏱️ 进行中的打工工位（${active.length}/3）</span>
+            <button class="pri-btn" id="claim-jobs" ${hasDone ? "" : "disabled"}>一键领取全部收益</button>
+          </div>
+          ${active.length ? `
+            <div class="list-grid-3">
+              ${active.map((j) => `
+                <div class="item-row" style="flex-direction:column;align-items:flex-start">
+                  <h4>${j.job.icon} ${j.job.name}</h4>
+                  <p>打工猫：${j.catName}</p>
+                  <p style="color:${j.done ? "#5ef5d3" : "#fbbf24"};font-weight:700">${j.done ? "✅ 已完成，可领薪！" : `剩余 ${j.remainingSec} 秒`}</p>
+                </div>
+              `).join("")}
+            </div>` : `<p style="font-size:12px;color:#8e9bb4">当前无猫咪在打工，快派你的猫咪去赚小鱼干和灵晶吧！</p>`}
+        </div>
+        <div class="card">
+          <div class="card-title"><span>💼 8 大趣味职业派遣（当前选定：${snap.activeCat.nickname} · Lv.${snap.activeCat.lv} · 体力 ${Math.round(snap.activeCat.stamina)}）</span></div>
+          <div class="list-grid">
+            ${snap.catalog.jobs.map((j) => `
+              <div class="item-row">
+                <div>
+                  <h4>${j.icon} ${j.name} <small style="color:#f6d38b">Lv.${j.minLv}+</small></h4>
+                  <p>${j.desc}</p>
+                  <p style="color:#8efbe2">耗时 ${j.durSec}s · 耗体 ${j.staminaCost} · 产 ${j.fish}🐟 ${j.gem}💎${j.stone ? ` ${j.stone}💠` : ""}</p>
+                </div>
+                <button class="sm-btn" data-start-job="${j.id}">派遣</button>
+              </div>
+            `).join("")}
+          </div>
+        </div>
+      </div>`;
+  }
+
+  function renderGear() {
+    const cat = snap.activeCat;
+    return `
+      <div style="display:flex;flex-direction:column;gap:12px">
+        <div class="card">
+          <div class="card-title"><span>🛡️ 装备仓库与强化（当前为 ${cat.nickname} 穿戴）</span></div>
+          <div class="list-grid">
+            ${snap.gears.map((g) => `
+              <div class="item-row">
+                <div>
+                  <h4 style="color:${rarityColor(g.template.rarity)}">[${g.template.rarity}] ${g.template.name} ${g.plus ? `+${g.plus}` : ""} ${g.equippedBy === cat.id ? "✅已穿戴" : ""}</h4>
+                  <p>HP+${g.stats.hp} ATK+${g.stats.atk} DEF+${g.stats.def} SPD+${g.stats.spd} CRIT+${g.stats.crit}%</p>
+                </div>
+                <div style="display:flex;gap:5px">
+                  <button class="sm-btn" data-equip="${g.uid}">穿戴</button>
+                  <button class="sm-btn" data-enhance="${g.uid}">强化</button>
+                </div>
+              </div>
+            `).join("")}
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-title"><span>🛒 灵猫集市商店</span></div>
+          <div class="list-grid">
+            ${snap.catalog.shop.map((it) => `
+              <div class="item-row">
+                <div>
+                  <h4>${it.icon} ${it.name}</h4>
+                  <p>${it.desc}</p>
+                </div>
+                <button class="sm-btn" data-buy="${it.id}">${it.priceFish ? `${it.priceFish}🐟` : `${it.priceGem}💎`}</button>
+              </div>
+            `).join("")}
+          </div>
+        </div>
+      </div>`;
+  }
+
+  function renderCodex() {
+    const owned = new Set(snap.cats.map((c) => c.id));
+    return `
+      <div style="display:flex;flex-direction:column;gap:12px">
+        <div class="card">
+          <div class="card-title"><span>🎯 每日任务（免费赚灵晶与扭蛋券）</span></div>
+          <div class="list-grid">
+            ${snap.quests.map((q) => `
+              <div class="item-row">
+                <div>
+                  <h4>${q.name} (${q.progress}/${q.target})</h4>
+                  <p>${q.desc} · 奖 ${q.rewardFish}🐟 ${q.rewardGem}💎${q.rewardTicket ? ` ${q.rewardTicket}🎫` : ""}</p>
+                </div>
+                <button class="sm-btn" data-quest="${q.id}" ${q.claimed || q.progress < q.target ? "disabled" : ""}>${q.claimed ? "已领取" : "领取"}</button>
+              </div>
+            `).join("")}
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-title"><span>✨ 灵猫羁绊光环（收集即永久生效）</span></div>
+          <div class="list-grid-3">
+            ${snap.synergies.map((s) => `
+              <div class="item-row" style="flex-direction:column;align-items:flex-start;opacity:${s.unlocked ? 1 : 0.55}">
+                <h4>${s.unlocked ? "✨" : "🔒"} ${s.name}</h4>
+                <p>${s.desc}</p>
+              </div>
+            `).join("")}
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-title"><span>📖 全灵猫图鉴（已收集 ${owned.size}/${snap.catalog.cats.length}）</span></div>
+          <div class="list-grid-3">
+            ${snap.catalog.cats.map((c) => `
+              <div class="item-row" style="opacity:${owned.has(c.id) ? 1 : 0.45}">
+                <div>
+                  <h4 style="color:${rarityColor(c.rarity)}">[${c.rarity}] ${c.name}</h4>
+                  <p>${snap.catalog.elements[c.element].icon} ${c.ult.name}</p>
+                </div>
+                <span style="font-size:11px">${owned.has(c.id) ? "✅" : "未获得"}</span>
+              </div>
+            `).join("")}
+          </div>
+        </div>
+      </div>`;
+  }
+
+  function render() {
+    if (!snap) return;
+    renderHeader();
+    document.querySelectorAll(".tab-btn").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
+    const views = { care: renderCare, gacha: renderGacha, battle: renderBattle, jobs: renderJobs, gear: renderGear, codex: renderCodex };
+    $("content").innerHTML = (views[tab] || renderCare)();
+    bindEvents();
+  }
+
+  function bindEvents() {
+    document.querySelectorAll("[data-care]").forEach((el) => {
+      el.onclick = () => call("pet:care", el.dataset.care, el.dataset.item || "");
+    });
+    document.querySelectorAll("[data-select-cat]").forEach((el) => {
+      el.onclick = () => call("pet:selectCat", el.dataset.selectCat);
+    });
+    document.querySelectorAll("[data-banner]").forEach((el) => {
+      el.onclick = () => { gachaBanner = el.dataset.banner; lastPulls = []; render(); };
+    });
+    document.querySelectorAll("[data-pull]").forEach((el) => {
+      el.onclick = async () => {
+        const res = await call("pet:pullGacha", gachaBanner, Number(el.dataset.pull));
+        if (res?.results) { lastPulls = res.results; render(); }
+      };
+    });
+    document.querySelectorAll("[data-bsub]").forEach((el) => {
+      el.onclick = () => { battleSub = el.dataset.bsub; render(); };
+    });
+    document.querySelectorAll("[data-chap]").forEach((el) => {
+      el.onclick = () => { activeChapter = Number(el.dataset.chap); render(); };
+    });
+    document.querySelectorAll("[data-start-battle]").forEach((el) => {
+      el.onclick = () => {
+        clearInterval(autoTimer);
+        const [mode, stageId] = el.dataset.startBattle.split(":");
+        call("pet:startBattle", { mode, stageId });
+      };
+    });
+    document.querySelectorAll("[data-bact]").forEach((el) => {
+      el.onclick = () => call("pet:battleAction", el.dataset.bact);
+    });
+    const autoBtn = $("auto-battle");
+    if (autoBtn) {
+      autoBtn.onclick = () => {
+        clearInterval(autoTimer);
+        autoTimer = setInterval(async () => {
+          if (!snap?.battle || snap.battle.over) { clearInterval(autoTimer); return; }
+          await call("pet:battleAction", "auto");
+        }, 380);
+      };
+    }
+    const exitBattle = () => { clearInterval(autoTimer); if (snap) snap.battle = null; render(); };
+    if ($("exit-battle")) $("exit-battle").onclick = exitBattle;
+    if ($("exit-battle-2")) $("exit-battle-2").onclick = exitBattle;
+
+    document.querySelectorAll("[data-start-job]").forEach((el) => {
+      el.onclick = () => call("pet:startJob", el.dataset.startJob);
+    });
+    if ($("claim-jobs")) {
+      $("claim-jobs").onclick = async () => {
+        const res = await call("pet:claimJobs");
+        if (res?.logs?.length) toast(res.logs[0]);
+      };
+    }
+    document.querySelectorAll("[data-equip]").forEach((el) => {
+      el.onclick = () => call("pet:equipGear", snap.activeCatId, el.dataset.equip);
+    });
+    document.querySelectorAll("[data-enhance]").forEach((el) => {
+      el.onclick = () => call("pet:enhanceGear", el.dataset.enhance);
+    });
+    document.querySelectorAll("[data-buy]").forEach((el) => {
+      el.onclick = () => call("pet:buyItem", el.dataset.buy, 1);
+    });
+    document.querySelectorAll("[data-quest]").forEach((el) => {
+      el.onclick = () => call("pet:claimQuest", el.dataset.quest);
+    });
+  }
+
+  document.querySelectorAll(".tab-btn").forEach((b) => {
+    b.onclick = () => { clearInterval(autoTimer); tab = b.dataset.tab; render(); };
+  });
+  $("close-win").onclick = () => window.pet.invoke("pet:closeSanctuary");
+  $("toggle-desktop").onclick = () => call("pet:toggleDesktop");
+
+  window.pet.on("pet:update", (s) => { snap = s; render(); });
+  window.pet.on("pet:tab", (nextTab) => { if (nextTab) { tab = nextTab; render(); } });
+
+  setInterval(() => {
+    if (tab === "jobs" && snap?.activeJobs?.length) call("pet:state");
+  }, 2000);
+
+  call("pet:state");
+})();

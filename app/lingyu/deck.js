@@ -8,6 +8,7 @@
   const varsEl = document.getElementById("mem-vars");
   const listEl = document.getElementById("mem-list");
   const clearBtn = document.getElementById("mem-clear");
+  const petBtn = document.getElementById("pet-btn");
   const dockBtn = document.getElementById("dock-btn");
   const drawer = document.getElementById("lingyu-drawer");
   const hudHits = document.getElementById("hud-hits");
@@ -199,6 +200,10 @@
       render(await window.sky.invoke("memoryClear"));
       requestAnimationFrame(syncHeight);
     } catch {}
+  });
+
+  petBtn?.addEventListener("click", () => {
+    window.sky.invoke("openPet", "care").catch(() => {});
   });
 
   dockBtn?.addEventListener("click", async () => {

@@ -119,6 +119,10 @@ const {
   parseMcpCommand,
   McpBridge,
 } = require("./lingyu/mcp-bridge");
+const {
+  CatSanctuary,
+  parsePetVoiceCommand,
+} = require("./lingyu/cat-engine");
 const voiceprint = new VoiceprintStore(
   path.join(app.getPath("userData"), "voiceprint.json"),
 );
@@ -131,7 +135,12 @@ const playground = new PlaygroundEngine(
 const mcpBridge = new McpBridge(
   path.join(app.getPath("userData"), "mcp.json"),
 );
+const catSanctuary = new CatSanctuary(
+  path.join(app.getPath("userData"), "cat-pet.json"),
+);
 let screenWatcher;
+let petOverlayWin = null;
+let petSanctuaryWin = null;
 const { permissions, requestMicrophone, OldAccess } = require("./permissions");
 const { compact, BarBounds } = require("./bar-bounds");
 const {
@@ -1989,6 +1998,119 @@ handle("watcherStop", () => {
   const stopped = screenWatcher?.stop("manual") || false;
   return { ok: true, stopped };
 });
+
+function broadcastPet(snap) {
+  const s = snap || catSanctuary.snapshot();
+  if (petOverlayWin && !petOverlayWin.isDestroyed()) petOverlayWin.webContents.send("pet:update", s);
+  if (petSanctuaryWin && !petSanctuaryWin.isDestroyed()) petSanctuaryWin.webContents.send("pet:update", s);
+}
+
+function cheerPet(msg) {
+  catSanctuary.onLingyuVoiceUsed(true);
+  if (petOverlayWin && !petOverlayWin.isDestroyed()) {
+    petOverlayWin.webContents.send("pet:cheer", msg || "主人太强啦！+18🐟");
+  }
+  broadcastPet();
+}
+
+function openPetOverlay() {
+  if (waylandOnly) return;
+  if (petOverlayWin && !petOverlayWin.isDestroyed()) {
+    petOverlayWin.showInactive();
+    return;
+  }
+  const area = screen.getPrimaryDisplay().workArea;
+  petOverlayWin = new BrowserWindow({
+    width: 170,
+    height: 180,
+    x: area.x + area.width - 196,
+    y: area.y + area.height - 200,
+    frame: false,
+    transparent: true,
+    resizable: false,
+    hasShadow: false,
+    alwaysOnTop: true,
+    skipTaskbar: true,
+    focusable: false,
+    webPreferences: {
+      preload: path.join(__dirname, "pet-preload.js"),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+  petOverlayWin.setVisibleOnAllWorkspaces?.(true, { visibleOnFullScreen: true });
+  petOverlayWin.loadFile(path.join(__dirname, "pet-overlay.html"));
+  petOverlayWin.on("closed", () => { petOverlayWin = null; });
+}
+
+function openPetSanctuary(tab = "care") {
+  if (waylandOnly) return;
+  if (petSanctuaryWin && !petSanctuaryWin.isDestroyed()) {
+    petSanctuaryWin.show();
+    petSanctuaryWin.focus();
+    petSanctuaryWin.webContents.send("pet:tab", tab);
+    broadcastPet();
+    return;
+  }
+  petSanctuaryWin = new BrowserWindow({
+    width: 880,
+    height: 640,
+    frame: false,
+    transparent: true,
+    resizable: false,
+    center: true,
+    show: false,
+    webPreferences: {
+      preload: path.join(__dirname, "pet-preload.js"),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+  petSanctuaryWin.loadFile(path.join(__dirname, "pet-sanctuary.html"));
+  petSanctuaryWin.once("ready-to-show", () => {
+    if (!petSanctuaryWin || petSanctuaryWin.isDestroyed()) return;
+    petSanctuaryWin.show();
+    petSanctuaryWin.webContents.send("pet:tab", tab);
+  });
+  petSanctuaryWin.on("closed", () => { petSanctuaryWin = null; });
+}
+
+handle("openPet", (tab = "care") => {
+  openPetSanctuary(tab);
+  return { ok: true };
+});
+if (!waylandOnly) {
+  ipcMain.handle("pet:state", () => catSanctuary.snapshot());
+  ipcMain.handle("pet:selectCat", (_, id) => { const s = catSanctuary.selectCat(id); broadcastPet(s); return s; });
+  ipcMain.handle("pet:care", (_, actName, itemId) => { const r = catSanctuary.care(actName, itemId); broadcastPet(r.snapshot); return r; });
+  ipcMain.handle("pet:buyItem", (_, itemId, qty) => { const r = catSanctuary.buyItem(itemId, qty); broadcastPet(r.snapshot); return r; });
+  ipcMain.handle("pet:pullGacha", (_, banner, count) => { const r = catSanctuary.pullGacha(banner, count); broadcastPet(r.snapshot); return r; });
+  ipcMain.handle("pet:equipGear", (_, catId, uid) => { const r = catSanctuary.equipGear(catId, uid); broadcastPet(r.snapshot); return r; });
+  ipcMain.handle("pet:enhanceGear", (_, uid) => { const r = catSanctuary.enhanceGear(uid); broadcastPet(r.snapshot); return r; });
+  ipcMain.handle("pet:startJob", (_, jobId, catId) => { const r = catSanctuary.startJob(jobId, catId); broadcastPet(r.snapshot); return r; });
+  ipcMain.handle("pet:claimJobs", () => { const r = catSanctuary.claimJobs(); broadcastPet(r.snapshot); return r; });
+  ipcMain.handle("pet:startBattle", (_, opts) => { const b = catSanctuary.startBattle(opts); broadcastPet(); return b; });
+  ipcMain.handle("pet:battleAction", (_, actName) => { const b = catSanctuary.battleAction(actName); broadcastPet(); return b; });
+  ipcMain.handle("pet:claimQuest", (_, qid) => { const r = catSanctuary.claimQuest(qid); broadcastPet(r.snapshot); return r; });
+  ipcMain.handle("pet:openSanctuary", (_, tab) => { openPetSanctuary(tab); return { ok: true }; });
+  ipcMain.handle("pet:closeSanctuary", () => { petSanctuaryWin?.close(); return { ok: true }; });
+  ipcMain.handle("pet:toggleDesktop", () => {
+    catSanctuary.state.desktopVisible = !catSanctuary.state.desktopVisible;
+    catSanctuary.save();
+    if (catSanctuary.state.desktopVisible) openPetOverlay();
+    else petOverlayWin?.close();
+    const s = catSanctuary.snapshot();
+    broadcastPet(s);
+    return { snapshot: s, message: catSanctuary.state.desktopVisible ? "桌面小猫已召唤！" : "桌面小猫已收起休息" };
+  });
+  ipcMain.on("pet:dragMove", (_, dx, dy) => {
+    if (!petOverlayWin || petOverlayWin.isDestroyed()) return;
+    const b = petOverlayWin.getBounds();
+    petOverlayWin.setPosition(b.x + Math.round(dx), b.y + Math.round(dy));
+  });
+}
 handle("personaSet", (id) => {
   const p = playground.setPersona(id);
   if (!p) throw Error("未找到该人格");
@@ -2352,6 +2474,7 @@ async function executeLingyuSkill(skill) {
   skillStore.markUsed(skill.id);
   const elapsed = Math.max(1, Date.now() - t0);
   skillStore.recordZeroTokenHit(`技能:${skill.name}`, elapsed, batch.length * 1600);
+  cheerPet(`技能「${skill.name}」太快啦！+18🐟`);
   playground.recordAction({
     elapsedMs: elapsed,
     zeroToken: true,
@@ -2403,6 +2526,32 @@ function getScreenWatcher() {
 }
 
 function tryLingyuSkillOrCompound(input) {
+  const petCmd = parsePetVoiceCommand(input);
+  if (petCmd) {
+    return (async () => {
+      if (petCmd.kind === "hide") {
+        catSanctuary.state.desktopVisible = false;
+        catSanctuary.save();
+        petOverlayWin?.close();
+        return "🐾 桌面小猫已回窝休息~";
+      }
+      if (petCmd.kind === "feed") {
+        const res = catSanctuary.care("feed", "fish_dried");
+        broadcastPet(res.snapshot);
+        cheerPet("啊呜！小鱼干真香！");
+        return res.message;
+      }
+      if (petCmd.kind === "pet") {
+        const res = catSanctuary.care("pet");
+        broadcastPet(res.snapshot);
+        cheerPet("呼噜呼噜~ ♥");
+        return res.message;
+      }
+      openPetSanctuary(petCmd.tab || "care");
+      if (catSanctuary.state.desktopVisible) openPetOverlay();
+      return "🐾 已打开灵猫殿堂！";
+    })();
+  }
   const watchCmd = parseWatchCommand(input);
   if (watchCmd) {
     return (async () => {
@@ -2833,6 +2982,9 @@ else
     presence = new Presence({ state: presenceState, choose, open: show, tr });
     applyPresence();
     if (!waylandOnly) updates.schedule(config.automaticUpdates);
+    if (!waylandOnly && catSanctuary.state.desktopVisible !== false) {
+      setTimeout(() => { try { openPetOverlay(); } catch {} }, 2500).unref?.();
+    }
     // macOS activates the app on its first launch. That must not reveal a
     // login start; a later Dock click still opens the bar.
     app.on("activate", (_, visible) => {

@@ -1,0 +1,931 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (c) 2026 Lingyu Contributors (https://github.com/zejazefugob456-ctrl/lingyu)
+// Lingyu Cat Sanctuary (v2.0.0) — Complete RPG Engine:
+// Care, 5-Stage Evolution, 3-Banner Gacha (50 soft / 70 hard pity + star-up),
+// Turn-Based Elemental Combat (20 Story + 3 Daily + Endless Tower + World Boss),
+// 8 Multi-Slot Idle Jobs with Random Events, Gear Enhancement, Synergies, Quests & Voice Hooks.
+
+const fs = require("node:fs");
+const path = require("node:path");
+const {
+  ELEMENTS,
+  RARITIES,
+  EVOLUTIONS,
+  CAT_CATALOG,
+  SHOP_ITEMS,
+  GEAR_TEMPLATES,
+  JOBS,
+  JOB_EVENTS,
+  STORY_CHAPTERS,
+  DAILY_DUNGEONS,
+  WORLD_BOSSES,
+  SYNERGIES,
+  DAILY_QUESTS,
+} = require("./cat-data");
+
+const CAT_BY_ID = Object.fromEntries(CAT_CATALOG.map((c) => [c.id, c]));
+const ITEM_BY_ID = Object.fromEntries(SHOP_ITEMS.map((i) => [i.id, i]));
+const GEAR_BY_ID = Object.fromEntries(GEAR_TEMPLATES.map((g) => [g.id, g]));
+const JOB_BY_ID = Object.fromEntries(JOBS.map((j) => [j.id, j]));
+const ALL_STORY_STAGES = STORY_CHAPTERS.flatMap((ch) =>
+  ch.stages.map((st, idx) => ({
+    ...st,
+    chapter: ch.chapter,
+    chapterName: ch.name,
+    element: ch.elemList[idx % ch.elemList.length],
+  })),
+);
+const STAGE_BY_ID = Object.fromEntries(ALL_STORY_STAGES.map((s) => [s.id, s]));
+
+function clamp(v, lo, hi) {
+  return Math.max(lo, Math.min(hi, v));
+}
+
+function todayKey() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+function expForNextLevel(lv) {
+  return Math.round(100 * Math.pow(lv, 1.38));
+}
+
+function parsePetVoiceCommand(text) {
+  const clean = String(text || "").trim().replace(/[。！!.?？]+$/, "");
+  if (/^(?:召唤猫咪|打开猫舍|看看我的猫|打开宠物|灵猫殿堂|显示猫咪|召唤灵猫)$/.test(clean)) {
+    return { kind: "open", tab: "care" };
+  }
+  if (/^(?:隐藏猫咪|收起猫咪|关闭猫咪|隐藏宠物)$/.test(clean)) {
+    return { kind: "hide" };
+  }
+  if (/^(?:喂猫|喂小猫|给猫喂食|喂小鱼干)$/.test(clean)) {
+    return { kind: "feed" };
+  }
+  if (/^(?:摸猫|撸猫|摸摸小猫|安抚猫咪)$/.test(clean)) {
+    return { kind: "pet" };
+  }
+  if (/^(?:猫去打工|猫咪打工|打开打工|去打工)$/.test(clean)) {
+    return { kind: "open", tab: "jobs" };
+  }
+  if (/^(?:猫咪抽卡|抽十连|打开扭蛋|去抽卡)$/.test(clean)) {
+    return { kind: "open", tab: "gacha" };
+  }
+  if (/^(?:猫咪战斗|去打副本|打开副本|打副本|爬猫塔)$/.test(clean)) {
+    return { kind: "open", tab: "battle" };
+  }
+  return null;
+}
+
+class CatSanctuary {
+  constructor(filePath) {
+    this.filePath = filePath;
+    this.activeBattle = null;
+    this.state = null;
+    this.load();
+  }
+
+  defaultState() {
+    const now = Date.now();
+    return {
+      version: 2,
+      createdAt: now,
+      lastTickAt: now,
+      desktopVisible: true,
+      activeCatId: "r_mimi",
+      currencies: {
+        fish: 680,
+        gem: 360,
+        tickets: 3,
+        stones: 6,
+      },
+      pity: {
+        cat: 0,
+        gear: 0,
+        totalPulls: 0,
+      },
+      cats: {
+        r_mimi: {
+          id: "r_mimi",
+          nickname: "元气咪咪",
+          lv: 1,
+          exp: 0,
+          stars: 0,
+          shards: 0,
+          evo: 0,
+          hunger: 88,
+          mood: 92,
+          stamina: 100,
+          hygiene: 90,
+          bond: 20,
+          fatigue: 0,
+          trainBonus: { hp: 0, atk: 0, def: 0, spd: 0 },
+          gear: { weapon: null, armor: null, charm: null },
+        },
+      },
+      inventory: {
+        fish_dried: 5,
+        salmon: 2,
+        bubble_bath: 2,
+        catnip_toy: 2,
+        exp_small: 3,
+      },
+      gears: [
+        { uid: "g-init-1", templateId: "w_wood_claw", plus: 0 },
+        { uid: "g-init-2", templateId: "a_cardboard", plus: 0 },
+      ],
+      jobs: [], // Array<{ slotId, jobId, catId, startedAt, endAt }>
+      progress: {
+        clearedStages: [],
+        towerFloor: 1,
+        bestTower: 0,
+        bestBossDamage: {},
+        dailyDate: todayKey(),
+        dailyCleared: {},
+        questDate: todayKey(),
+        questProg: {},
+        questClaimed: {},
+        gachaHistory: [],
+      },
+    };
+  }
+
+  load() {
+    try {
+      if (this.filePath && fs.existsSync(this.filePath)) {
+        const raw = JSON.parse(fs.readFileSync(this.filePath, "utf8"));
+        if (raw && raw.cats && raw.currencies) {
+          this.state = { ...this.defaultState(), ...raw };
+          this.ensureDailyReset();
+          this.tick();
+          return;
+        }
+      }
+    } catch {}
+    this.state = this.defaultState();
+    this.save();
+  }
+
+  save() {
+    if (!this.filePath) return;
+    try {
+      fs.mkdirSync(path.dirname(this.filePath), { recursive: true });
+      const tmp = `${this.filePath}.${process.pid}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify(this.state, null, 2), { mode: 0o600 });
+      fs.renameSync(tmp, this.filePath);
+    } catch {}
+  }
+
+  ensureDailyReset() {
+    const today = todayKey();
+    if (this.state.progress.dailyDate !== today) {
+      this.state.progress.dailyDate = today;
+      this.state.progress.dailyCleared = {};
+    }
+    if (this.state.progress.questDate !== today) {
+      this.state.progress.questDate = today;
+      this.state.progress.questProg = {};
+      this.state.progress.questClaimed = {};
+    }
+  }
+
+  bumpQuest(id, n = 1) {
+    this.ensureDailyReset();
+    this.state.progress.questProg[id] = (this.state.progress.questProg[id] || 0) + n;
+  }
+
+  tick(now = Date.now()) {
+    const elapsedMin = Math.max(0, (now - (this.state.lastTickAt || now)) / 60000);
+    if (elapsedMin < 1) return;
+    const hours = Math.min(24, elapsedMin / 60);
+    for (const cat of Object.values(this.state.cats)) {
+      cat.hunger = clamp(Math.round((cat.hunger - hours * 3.5) * 10) / 10, 15, 100);
+      cat.hygiene = clamp(Math.round((cat.hygiene - hours * 2.2) * 10) / 10, 20, 100);
+      cat.mood = clamp(Math.round((cat.mood - hours * 2.5) * 10) / 10, 20, 100);
+      cat.stamina = clamp(Math.round((cat.stamina + hours * 18) * 10) / 10, 0, 100);
+      cat.fatigue = clamp(Math.round((cat.fatigue - hours * 14) * 10) / 10, 0, 100);
+    }
+    this.state.lastTickAt = now;
+    this.save();
+  }
+
+  activeSynergies() {
+    const owned = new Set(Object.keys(this.state.cats));
+    return SYNERGIES.filter((s) => s.need.every((id) => owned.has(id)));
+  }
+
+  gearStats(gearObj) {
+    if (!gearObj) return { hp: 0, atk: 0, def: 0, spd: 0, crit: 0 };
+    const tpl = GEAR_BY_ID[gearObj.templateId];
+    if (!tpl) return { hp: 0, atk: 0, def: 0, spd: 0, crit: 0 };
+    const mult = 1 + (gearObj.plus || 0) * 0.14;
+    return {
+      hp: Math.round((tpl.hp || 0) * mult),
+      atk: Math.round((tpl.atk || 0) * mult),
+      def: Math.round((tpl.def || 0) * mult),
+      spd: Math.round((tpl.spd || 0) * mult),
+      crit: Number(((tpl.crit || 0) * (1 + (gearObj.plus || 0) * 0.08)).toFixed(1)),
+    };
+  }
+
+  computeCatStats(catId) {
+    const cat = this.state.cats[catId];
+    const tpl = CAT_BY_ID[catId];
+    if (!cat || !tpl) return null;
+    const rarity = RARITIES[tpl.rarity] || RARITIES.R;
+    const evo = EVOLUTIONS[cat.evo] || EVOLUTIONS[0];
+    const lvScale = 1 + (cat.lv - 1) * 0.095;
+    const starScale = 1 + (cat.stars || 0) * rarity.shardBonus;
+    const bondScale = 1 + Math.min(200, cat.bond || 0) * 0.0012;
+    const moodBonus = (cat.mood || 50) >= 80 ? 1.06 : 1.0;
+
+    let hp = tpl.base.hp * lvScale * starScale * evo.mult * bondScale + (cat.trainBonus?.hp || 0);
+    let atk = tpl.base.atk * lvScale * starScale * evo.mult * bondScale * moodBonus + (cat.trainBonus?.atk || 0);
+    let def = tpl.base.def * lvScale * starScale * evo.mult * bondScale + (cat.trainBonus?.def || 0);
+    let spd = tpl.base.spd + Math.floor((cat.lv - 1) * 0.6) + (cat.trainBonus?.spd || 0);
+    let crit = tpl.base.crit + (cat.stars || 0) * 1.5;
+    let cdmg = tpl.base.cdmg + (cat.evo || 0) * 8;
+
+    // Add equipped gear
+    for (const slot of ["weapon", "armor", "charm"]) {
+      const uid = cat.gear?.[slot];
+      if (!uid) continue;
+      const g = this.state.gears.find((x) => x.uid === uid);
+      const gs = this.gearStats(g);
+      hp += gs.hp; atk += gs.atk; def += gs.def; spd += gs.spd; crit += gs.crit;
+    }
+
+    // Add active synergies
+    let hpPct = 0, atkPct = 0, defPct = 0;
+    for (const syn of this.activeSynergies()) {
+      hpPct += syn.bonus.hpPct || 0;
+      atkPct += syn.bonus.atkPct || 0;
+      defPct += syn.bonus.defPct || 0;
+      spd += syn.bonus.spd || 0;
+      crit += syn.bonus.crit || 0;
+    }
+    hp = Math.round(hp * (1 + hpPct / 100));
+    atk = Math.round(atk * (1 + atkPct / 100));
+    def = Math.round(def * (1 + defPct / 100));
+    spd = Math.round(spd);
+    crit = Math.min(95, Number(crit.toFixed(1)));
+    const power = Math.round(hp * 0.45 + atk * 4.2 + def * 3.0 + spd * 2.2 + crit * 10);
+    return { hp, atk, def, spd, crit, cdmg, power, evoTitle: evo.title, evoAura: evo.aura };
+  }
+
+  addExp(catId, amount) {
+    const cat = this.state.cats[catId];
+    if (!cat || amount <= 0) return { leveledUp: false, lv: cat?.lv || 1 };
+    const bonus = catId === "r_mimi" ? 1.15 : 1.0;
+    cat.exp += Math.round(amount * bonus);
+    let leveledUp = false;
+    while (cat.lv < 100 && cat.exp >= expForNextLevel(cat.lv)) {
+      cat.exp -= expForNextLevel(cat.lv);
+      cat.lv++;
+      cat.stamina = 100;
+      leveledUp = true;
+    }
+    return { leveledUp, lv: cat.lv };
+  }
+
+  selectCat(catId) {
+    if (!this.state.cats[catId]) throw Error("未拥有该猫咪");
+    this.state.activeCatId = catId;
+    this.save();
+    return this.snapshot();
+  }
+
+  care(action, itemId = "") {
+    this.tick();
+    const cat = this.state.cats[this.state.activeCatId];
+    if (!cat) throw Error("未找到当前猫咪");
+    let msg = "";
+
+    if (action === "pet") {
+      const bondGain = cat.id === "sr_calico" ? 8 : 6;
+      cat.mood = clamp(cat.mood + 12, 0, 100);
+      cat.bond = Math.min(999, (cat.bond || 0) + bondGain);
+      cat.fatigue = clamp(cat.fatigue - 5, 0, 100);
+      this.addExp(cat.id, 18);
+      this.bumpQuest("q_care", 1);
+      msg = `撸了撸${cat.nickname}，发出满足的呼噜声~ 心情+12 亲密+${bondGain}`;
+    } else if (action === "bathe") {
+      if ((this.state.inventory.bubble_bath || 0) > 0) {
+        this.state.inventory.bubble_bath--;
+        cat.hygiene = 100;
+        cat.mood = clamp(cat.mood + 18, 0, 100);
+        cat.bond += 8;
+        msg = `用樱花香波给${cat.nickname}洗得香喷喷！清洁度回满！`;
+      } else {
+        cat.hygiene = clamp(cat.hygiene + 35, 0, 100);
+        cat.mood = clamp(cat.mood + 6, 0, 100);
+        msg = `给${cat.nickname}擦了擦毛，清洁度+35！`;
+      }
+      this.bumpQuest("q_care", 1);
+    } else if (action === "play") {
+      if ((this.state.inventory.catnip_toy || 0) > 0) {
+        this.state.inventory.catnip_toy--;
+        cat.mood = 100;
+        cat.stamina = clamp(cat.stamina + 25, 0, 100);
+        cat.bond += 18;
+        this.addExp(cat.id, 45);
+        msg = `挥舞激光逗猫棒！${cat.nickname}开心疯了，心情回满、经验+45！`;
+      } else {
+        cat.mood = clamp(cat.mood + 20, 0, 100);
+        cat.bond += 6;
+        this.addExp(cat.id, 22);
+        msg = `陪${cat.nickname}玩了一会儿，心情+20、经验+22！`;
+      }
+      this.bumpQuest("q_care", 1);
+    } else if (action === "feed") {
+      const fid = itemId || "fish_dried";
+      const item = ITEM_BY_ID[fid];
+      if (!item || item.kind !== "food") throw Error("无效食物");
+      if ((this.state.inventory[fid] || 0) <= 0) {
+        if (item.priceFish > 0 && this.state.currencies.fish >= item.priceFish) {
+          this.state.currencies.fish -= item.priceFish;
+        } else {
+          throw Error(`背包中没有「${item.name}」且小鱼干不足`);
+        }
+      } else {
+        this.state.inventory[fid]--;
+      }
+      cat.hunger = clamp(cat.hunger + (item.hunger || 25), 0, 100);
+      cat.mood = clamp(cat.mood + (item.mood || 8), 0, 100);
+      cat.stamina = clamp(cat.stamina + (item.stamina || 10), 0, 100);
+      cat.bond += Math.round((item.bond || 5) * (cat.id === "sr_calico" ? 1.25 : 1));
+      this.addExp(cat.id, 30);
+      this.bumpQuest("q_care", 1);
+      msg = `投喂了${item.icon}${item.name}！${cat.nickname}大口干饭，饱食+${item.hunger}！`;
+    } else if (action === "exp") {
+      const eid = itemId || "exp_small";
+      const item = ITEM_BY_ID[eid];
+      if (!item || item.kind !== "exp") throw Error("无效经验道具");
+      if ((this.state.inventory[eid] || 0) <= 0) throw Error(`背包中没有「${item.name}」`);
+      this.state.inventory[eid]--;
+      const res = this.addExp(cat.id, item.exp);
+      msg = `${cat.nickname}吸收了${item.name}（+${item.exp} EXP）${res.leveledUp ? `，升级到 Lv.${res.lv}！` : ""}`;
+    } else if (action === "train") {
+      const stat = ["hp", "atk", "def", "spd"].includes(itemId) ? itemId : "atk";
+      if (cat.stamina < 15) throw Error("猫咪体力不足（需要15体力），先喂食或休息吧！");
+      if (this.state.currencies.fish < 80) throw Error("特训需要 80 小鱼干");
+      cat.stamina -= 15;
+      cat.fatigue = clamp(cat.fatigue + 10, 0, 100);
+      this.state.currencies.fish -= 80;
+      const gain = stat === "hp" ? 18 : stat === "atk" ? 4 : stat === "def" ? 3 : 2;
+      cat.trainBonus[stat] = (cat.trainBonus[stat] || 0) + gain;
+      const res = this.addExp(cat.id, 65);
+      msg = `完成特训！${stat.toUpperCase()} 永久 +${gain}，经验 +65${res.leveledUp ? `（升至 Lv.${res.lv}！）` : ""}`;
+    } else if (action === "evolve") {
+      const nextEvo = EVOLUTIONS[(cat.evo || 0) + 1];
+      if (!nextEvo) throw Error("已进化至最高形态「宇宙猫神」！");
+      if (cat.lv < nextEvo.minLv) throw Error(`需要达到 Lv.${nextEvo.minLv} 才能突破进化`);
+      if (this.state.currencies.fish < nextEvo.costFish || this.state.currencies.gem < nextEvo.costGem) {
+        throw Error(`突破需要 ${nextEvo.costFish} 小鱼干 + ${nextEvo.costGem} 灵晶`);
+      }
+      this.state.currencies.fish -= nextEvo.costFish;
+      this.state.currencies.gem -= nextEvo.costGem;
+      cat.evo++;
+      msg = `✨ 突破成功！${cat.nickname} 进化为【${nextEvo.title}】，全属性大幅跃升！`;
+    } else {
+      throw Error("未知互动操作");
+    }
+
+    this.save();
+    return { message: msg, snapshot: this.snapshot() };
+  }
+
+  buyItem(itemId, qty = 1) {
+    const item = ITEM_BY_ID[itemId];
+    if (!item) throw Error("商品不存在");
+    const count = Math.max(1, Math.min(99, parseInt(qty, 10) || 1));
+    const costFish = (item.priceFish || 0) * count;
+    const costGem = (item.priceGem || 0) * count;
+    if (this.state.currencies.fish < costFish) throw Error(`小鱼干不足（需要 ${costFish}）`);
+    if (this.state.currencies.gem < costGem) throw Error(`灵晶不足（需要 ${costGem}）`);
+    this.state.currencies.fish -= costFish;
+    this.state.currencies.gem -= costGem;
+    if (itemId === "stone") this.state.currencies.stones += count;
+    else if (itemId === "ticket") this.state.currencies.tickets += count;
+    else this.state.inventory[itemId] = (this.state.inventory[itemId] || 0) + count;
+    this.save();
+    return { message: `购买成功：${item.icon}${item.name} ×${count}`, snapshot: this.snapshot() };
+  }
+
+  pullGacha(banner = "cat", count = 1, rng = Math.random) {
+    this.tick();
+    const n = count === 10 ? 10 : 1;
+    if (banner === "fish") {
+      const cost = n === 10 ? 900 : 100;
+      if (this.state.currencies.fish < cost) throw Error(`小鱼干不足（需要 ${cost}）`);
+      this.state.currencies.fish -= cost;
+      const pool = ["fish_dried", "salmon", "bubble_bath", "catnip_toy", "exp_small", "exp_large", "stone"];
+      const results = [];
+      for (let i = 0; i < n; i++) {
+        const pick = pool[Math.floor(rng() * pool.length)];
+        const item = ITEM_BY_ID[pick];
+        if (pick === "stone") this.state.currencies.stones++;
+        else this.state.inventory[pick] = (this.state.inventory[pick] || 0) + 1;
+        results.push({ type: "item", id: pick, name: item.name, icon: item.icon, rarity: pick === "stone" || pick === "exp_large" ? "SR" : "R" });
+      }
+      this.bumpQuest("q_gacha", n);
+      this.save();
+      return { banner, results, snapshot: this.snapshot() };
+    }
+
+    // Cat or Gear premium banner: use tickets first, then 120 gems per pull (10-pull = 1080 gems)
+    const ticketUse = Math.min(this.state.currencies.tickets, n);
+    const remain = n - ticketUse;
+    const gemCost = remain === 10 ? 1080 : remain * 120;
+    if (this.state.currencies.gem < gemCost) {
+      throw Error(`灵晶或扭蛋券不足（还需 ${gemCost} 灵晶）`);
+    }
+    this.state.currencies.tickets -= ticketUse;
+    this.state.currencies.gem -= gemCost;
+
+    const results = [];
+    let gotSrOrHigher = false;
+    const pityKey = banner === "gear" ? "gear" : "cat";
+
+    for (let i = 0; i < n; i++) {
+      this.state.pity[pityKey] = (this.state.pity[pityKey] || 0) + 1;
+      this.state.pity.totalPulls = (this.state.pity.totalPulls || 0) + 1;
+      const p = this.state.pity[pityKey];
+
+      // Soft pity starts at 50 (+4% per pull), hard pity at 70
+      const softBoost = p >= 50 ? (p - 49) * 0.04 : 0;
+      const urRate = Math.min(0.25, 0.03 + softBoost * 0.25);
+      const ssrRate = Math.min(0.95, 0.14 + softBoost);
+
+      let rarity = "R";
+      const roll = rng();
+      if (p >= 70) {
+        rarity = roll < 0.22 ? "UR" : "SSR";
+      } else if (roll < urRate) {
+        rarity = "UR";
+      } else if (roll < urRate + ssrRate) {
+        rarity = "SSR";
+      } else if (roll < urRate + ssrRate + 0.38 || (n === 10 && i === 9 && !gotSrOrHigher)) {
+        rarity = "SR";
+      }
+
+      if (rarity !== "R") gotSrOrHigher = true;
+      if (rarity === "SSR" || rarity === "UR") this.state.pity[pityKey] = 0;
+
+      if (banner === "gear") {
+        const candidates = GEAR_TEMPLATES.filter((g) => g.rarity === rarity);
+        const tpl = candidates[Math.floor(rng() * candidates.length)] || GEAR_TEMPLATES[0];
+        const uid = `g-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+        this.state.gears.push({ uid, templateId: tpl.id, plus: 0 });
+        results.push({ type: "gear", uid, id: tpl.id, name: tpl.name, slot: tpl.slot, rarity, isNew: true });
+      } else {
+        const candidates = CAT_CATALOG.filter((c) => c.rarity === rarity);
+        const tpl = candidates[Math.floor(rng() * candidates.length)] || CAT_CATALOG[0];
+        const existing = this.state.cats[tpl.id];
+        let isNew = false;
+        let starUp = false;
+        if (!existing) {
+          isNew = true;
+          this.state.cats[tpl.id] = {
+            id: tpl.id,
+            nickname: tpl.name,
+            lv: 1, exp: 0, stars: 0, shards: 0, evo: 0,
+            hunger: 90, mood: 95, stamina: 100, hygiene: 95, bond: 15, fatigue: 0,
+            trainBonus: { hp: 0, atk: 0, def: 0, spd: 0 },
+            gear: { weapon: null, armor: null, charm: null },
+          };
+        } else {
+          existing.shards = (existing.shards || 0) + 1;
+          if (existing.stars < 6) {
+            existing.stars++;
+            starUp = true;
+          } else {
+            this.state.currencies.gem += rarity === "UR" ? 150 : rarity === "SSR" ? 80 : 30;
+          }
+        }
+        results.push({
+          type: "cat", id: tpl.id, name: tpl.name, rarity, element: tpl.element,
+          portrait: tpl.portrait, isNew, starUp, stars: this.state.cats[tpl.id].stars,
+        });
+      }
+    }
+
+    this.state.progress.gachaHistory = [
+      ...results.map((r) => ({ name: r.name, rarity: r.rarity, at: Date.now() })),
+      ...(this.state.progress.gachaHistory || []),
+    ].slice(0, 40);
+    this.bumpQuest("q_gacha", n);
+    this.save();
+    return { banner, results, snapshot: this.snapshot() };
+  }
+
+  equipGear(catId, gearUid) {
+    const cat = this.state.cats[catId || this.state.activeCatId];
+    const g = this.state.gears.find((x) => x.uid === gearUid);
+    if (!cat || !g) throw Error("装备或猫咪不存在");
+    const tpl = GEAR_BY_ID[g.templateId];
+    // Unequip from any other cat holding this exact gear
+    for (const c of Object.values(this.state.cats)) {
+      if (c.gear?.[tpl.slot] === gearUid) c.gear[tpl.slot] = null;
+    }
+    cat.gear[tpl.slot] = gearUid;
+    this.save();
+    return { message: `${cat.nickname} 穿戴了「${tpl.name}${g.plus ? ` +${g.plus}` : ""}」`, snapshot: this.snapshot() };
+  }
+
+  enhanceGear(gearUid) {
+    const g = this.state.gears.find((x) => x.uid === gearUid);
+    if (!g) throw Error("装备不存在");
+    if ((g.plus || 0) >= 15) throw Error("已强化至满级 +15！");
+    const stoneCost = 1 + Math.floor((g.plus || 0) / 3);
+    const fishCost = 100 + (g.plus || 0) * 65;
+    if (this.state.currencies.stones < stoneCost) throw Error(`强化石不足（需要 ${stoneCost} 颗）`);
+    if (this.state.currencies.fish < fishCost) throw Error(`小鱼干不足（需要 ${fishCost}）`);
+    this.state.currencies.stones -= stoneCost;
+    this.state.currencies.fish -= fishCost;
+    g.plus = (g.plus || 0) + 1;
+    this.save();
+    const tpl = GEAR_BY_ID[g.templateId];
+    return { message: `✨ 强化成功！「${tpl.name}」升至 +${g.plus}！`, snapshot: this.snapshot() };
+  }
+
+  startJob(jobId, catId) {
+    this.tick();
+    const job = JOB_BY_ID[jobId];
+    const cat = this.state.cats[catId || this.state.activeCatId];
+    if (!job || !cat) throw Error("职业或猫咪不存在");
+    if (this.state.jobs.length >= 3) throw Error("最多同时开启 3 个打工工位");
+    if (this.state.jobs.some((j) => j.catId === cat.id)) throw Error(`${cat.nickname} 正在打工中！`);
+    if (cat.lv < job.minLv) throw Error(`需要 Lv.${job.minLv} 才能接取「${job.name}」`);
+    if (cat.stamina < job.staminaCost) throw Error(`体力不足（需要 ${job.staminaCost} 体力）`);
+
+    cat.stamina -= job.staminaCost;
+    const now = Date.now();
+    this.state.jobs.push({
+      slotId: `job-${now}-${Math.random().toString(36).slice(2, 5)}`,
+      jobId: job.id,
+      catId: cat.id,
+      startedAt: now,
+      endAt: now + job.durSec * 1000,
+    });
+    this.bumpQuest("q_job", 1);
+    this.save();
+    return { message: `${cat.nickname} 已出发打工「${job.icon}${job.name}」（${job.durSec}秒）`, snapshot: this.snapshot() };
+  }
+
+  claimJobs(now = Date.now(), rng = Math.random) {
+    this.tick(now);
+    const done = this.state.jobs.filter((j) => now >= j.endAt);
+    if (!done.length) throw Error("暂无已完成的打工班次");
+    const remaining = this.state.jobs.filter((j) => now < j.endAt);
+    const logs = [];
+    let totalFish = 0, totalGem = 0, totalStone = 0;
+
+    for (const active of done) {
+      const job = JOB_BY_ID[active.jobId];
+      const cat = this.state.cats[active.catId];
+      if (!job || !cat) continue;
+      const evt = JOB_EVENTS[Math.floor(rng() * JOB_EVENTS.length)];
+      const cyberMult = cat.id === "ssr_cyber" ? 1.18 : (cat.id === "r_tuxedo" && job.id === "mouse_ops" ? 1.15 : 1.0);
+      const fish = Math.round(job.fish * evt.fishMult * cyberMult);
+      const gem = Math.round(job.gem * evt.gemMult * cyberMult);
+      const stone = (job.stone || 0) + (evt.extraStone || 0);
+      this.state.currencies.fish += fish;
+      this.state.currencies.gem += gem;
+      this.state.currencies.stones += stone;
+      cat.mood = clamp(cat.mood + (evt.moodDelta || 5), 0, 100);
+      cat.bond += 8;
+      this.addExp(cat.id, job.exp);
+      totalFish += fish; totalGem += gem; totalStone += stone;
+      logs.push(`${cat.nickname} 完成「${job.name}」：${evt.text}（+${fish}🐟 +${gem}💎${stone ? ` +${stone}强化石` : ""}）`);
+    }
+    this.state.jobs = remaining;
+    this.save();
+    return { logs, totalFish, totalGem, totalStone, snapshot: this.snapshot() };
+  }
+
+  // --- Turn-Based Strategy Battle System ---
+  startBattle({ mode = "story", stageId = "1-1", catId } = {}) {
+    this.tick();
+    const cid = catId || this.state.activeCatId;
+    const cat = this.state.cats[cid];
+    const tpl = CAT_BY_ID[cid];
+    const stats = this.computeCatStats(cid);
+    if (!cat || !tpl || !stats) throw Error("请先选择出战猫咪");
+
+    let enemy;
+    let rewardBase;
+    if (mode === "story") {
+      const st = STAGE_BY_ID[stageId] || ALL_STORY_STAGES[0];
+      enemy = { name: st.enemy, icon: st.icon, lv: st.lv, element: st.element, hp: st.hp, maxHp: st.hp, atk: st.atk, def: st.def, spd: st.spd, boss: !!st.boss };
+      rewardBase = { stageId: st.id, fish: st.fish, gem: st.gem, exp: st.exp, stone: st.boss ? 2 : 0, firstClear: !this.state.progress.clearedStages.includes(st.id) };
+    } else if (mode === "daily") {
+      const d = DAILY_DUNGEONS.find((x) => x.id === stageId) || DAILY_DUNGEONS[0];
+      const scale = 1 + Math.max(0, cat.lv - 1) * 0.12;
+      enemy = { name: d.enemy, icon: d.iconEnemy, lv: cat.lv, element: "water", hp: Math.round(320 * scale), maxHp: Math.round(320 * scale), atk: Math.round(42 * scale), def: Math.round(16 * scale), spd: 105 };
+      rewardBase = { dailyId: d.id, rewardType: d.rewardType, fish: d.rewardType === "fish" ? Math.round(700 * scale) : 150, gem: 45, exp: d.rewardType === "exp" ? Math.round(450 * scale) : 120, stone: d.rewardType === "stone" ? 4 : 0 };
+    } else if (mode === "tower") {
+      const fl = this.state.progress.towerFloor || 1;
+      const scale = Math.pow(1.16, fl - 1);
+      const isBoss = fl % 5 === 0;
+      const elems = Object.keys(ELEMENTS);
+      enemy = {
+        name: isBoss ? `通天塔第${fl}层·守关猫王` : `通天塔第${fl}层·幻影守卫`,
+        icon: isBoss ? "🦁" : "🗿",
+        lv: fl * 2,
+        element: elems[fl % elems.length],
+        hp: Math.round(280 * scale * (isBoss ? 1.45 : 1)),
+        maxHp: Math.round(280 * scale * (isBoss ? 1.45 : 1)),
+        atk: Math.round(38 * scale * (isBoss ? 1.2 : 1)),
+        def: Math.round(14 * scale),
+        spd: 100 + fl,
+        boss: isBoss,
+      };
+      rewardBase = { towerFloor: fl, fish: Math.round(220 * scale), gem: isBoss ? 120 : 35, exp: Math.round(160 * scale), stone: isBoss ? 3 : 1 };
+    } else if (mode === "boss") {
+      const wb = WORLD_BOSSES.find((b) => b.id === stageId) || WORLD_BOSSES[0];
+      enemy = { name: wb.name, icon: wb.icon, lv: 50, element: wb.element, hp: wb.hp, maxHp: wb.hp, atk: wb.atk, def: wb.def, spd: wb.spd, boss: true };
+      rewardBase = { bossId: wb.id, fish: 0, gem: 0, exp: 320, stone: 2 };
+    } else {
+      throw Error("未知副本模式");
+    }
+
+    this.activeBattle = {
+      mode,
+      stageId,
+      turn: 1,
+      over: false,
+      won: false,
+      totalDamage: 0,
+      player: {
+        id: cat.id, name: cat.nickname, element: tpl.element, portrait: tpl.portrait,
+        hp: stats.hp, maxHp: stats.hp, mp: 35, maxMp: 100, shield: 0,
+        atk: stats.atk, def: stats.def, spd: stats.spd, crit: stats.crit, cdmg: stats.cdmg,
+        atkUpTurns: 0,
+        skill: tpl.skill, ult: tpl.ult,
+      },
+      enemy: { ...enemy, defDownTurns: 0, burnTurns: 0, stunned: false },
+      rewardBase,
+      rewardEarned: null,
+      logs: [`⚔️ 战斗开始！${cat.nickname}（${ELEMENTS[tpl.element].icon}${ELEMENTS[tpl.element].name}）迎战 ${enemy.icon}${enemy.name}（${ELEMENTS[enemy.element].icon}${ELEMENTS[enemy.element].name}）`],
+    };
+    return this.activeBattle;
+  }
+
+  battleAction(action = "attack", rng = Math.random) {
+    const b = this.activeBattle;
+    if (!b || b.over) throw Error("当前没有进行中的战斗");
+    const p = b.player;
+    const e = b.enemy;
+
+    const elemMult = (attEl, defEl) => {
+      if (ELEMENTS[attEl]?.beats === defEl) return attEl === "light" || attEl === "dark" ? 1.25 : 1.30;
+      if (ELEMENTS[defEl]?.beats === attEl) return 0.88;
+      return 1.0;
+    };
+
+    // Player turn
+    let chosen = action;
+    if (chosen === "auto") {
+      chosen = p.mp >= 100 ? "ult" : p.mp >= 35 ? "skill" : "attack";
+    }
+    if (chosen === "ult" && p.mp < 100) chosen = p.mp >= 35 ? "skill" : "attack";
+    if (chosen === "skill" && p.mp < 35) chosen = "attack";
+
+    let mult = 1.0;
+    let moveName = "灵爪普攻";
+    let extraCrit = 0;
+    let effect = "";
+    if (chosen === "attack") {
+      p.mp = Math.min(100, p.mp + 30);
+    } else if (chosen === "skill") {
+      p.mp = Math.max(0, p.mp - 35 + (p.id === "ur_lingyu" ? 15 : 0));
+      mult = p.skill.mult;
+      moveName = p.skill.name;
+      effect = p.skill.effect;
+    } else if (chosen === "ult") {
+      p.mp = 0;
+      mult = p.ult.mult;
+      moveName = p.ult.name;
+      effect = p.ult.effect;
+    }
+
+    if (effect === "critBoost") extraCrit = 35;
+    const atkEff = p.atk * (p.atkUpTurns > 0 ? 1.22 : 1.0) * (p.id === "ssr_crimson" && p.hp < p.maxHp * 0.5 ? 1.2 : 1.0);
+    const defEff = e.def * (e.defDownTurns > 0 ? 0.78 : 1.0);
+    const isCrit = rng() * 100 < (p.crit + extraCrit);
+    const eMult = elemMult(p.element, e.element);
+    let dmg = Math.max(12, Math.round((atkEff * mult * (100 / (100 + defEff * 1.4))) * eMult * (isCrit ? p.cdmg / 100 : 1.0) * (0.94 + rng() * 0.12)));
+
+    e.hp = Math.max(0, e.hp - dmg);
+    b.totalDamage += dmg;
+    b.logs.push(`🐾 ${p.name} 施展【${moveName}】造成 ${dmg} 伤害${isCrit ? " 💥暴击！" : ""}${eMult > 1 ? " ✨元素克制！" : ""}`);
+
+    if (isCrit && p.id === "ssr_ragdoll") p.mp = Math.min(100, p.mp + 10);
+    if (effect === "defDown") { e.defDownTurns = 2; b.logs.push("🛡️ 目标防御降低 2 回合！"); }
+    if (effect === "atkUp") { p.atkUpTurns = 2; b.logs.push("🔥 自身攻击提升 2 回合！"); }
+    if (effect === "burn") { e.burnTurns = 2; b.logs.push("🔥 目标陷入灼烧状态！"); }
+    if (effect === "shield") { const sh = Math.round(p.maxHp * 0.24); p.shield += sh; b.logs.push(`🫧 获得 ${sh} 点护盾！`); }
+    if (effect === "heal") { const hl = Math.round(p.maxHp * 0.25); p.hp = Math.min(p.maxHp, p.hp + hl); b.logs.push(`💚 回复 ${hl} 点生命！`); }
+    if (effect === "lifesteal") { const hl = Math.round(dmg * 0.28); p.hp = Math.min(p.maxHp, p.hp + hl); b.logs.push(`🌙 吸取 ${hl} 点生命！`); }
+    if (effect === "stun" && rng() < 0.5) { e.stunned = true; b.logs.push("⚡ 目标被电击眩晕！"); }
+
+    if (e.burnTurns > 0 && e.hp > 0) {
+      const bd = Math.max(10, Math.round(e.maxHp * 0.045));
+      e.hp = Math.max(0, e.hp - bd);
+      b.totalDamage += bd;
+      e.burnTurns--;
+      b.logs.push(`🔥 灼烧造成 ${bd} 持续伤害！`);
+    }
+
+    // Check victory
+    if (e.hp <= 0) {
+      return this.finishBattle(true);
+    }
+
+    // Enemy turn
+    if (e.stunned) {
+      e.stunned = false;
+      b.logs.push(`💫 ${e.name} 处于眩晕状态，无法行动！`);
+    } else {
+      const eScale = e.boss && b.turn % 3 === 0 ? 1.38 : 1.0;
+      const eEl = elemMult(e.element, p.element);
+      let edmg = Math.max(8, Math.round((e.atk * eScale * (100 / (100 + p.def * 1.45))) * eEl * (p.id === "sr_british" ? 0.9 : 1.0) * (0.94 + rng() * 0.12)));
+      if (p.shield > 0) {
+        const absorbed = Math.min(p.shield, edmg);
+        p.shield -= absorbed;
+        edmg -= absorbed;
+      }
+      p.hp = Math.max(0, p.hp - edmg);
+      p.mp = Math.min(100, p.mp + 15);
+      b.logs.push(`${e.icon} ${e.name} ${eScale > 1 ? "狂暴重击" : "反击"}造成 ${edmg} 伤害！`);
+    }
+
+    if (p.id === "ur_solaris" && p.hp > 0) {
+      p.hp = Math.min(p.maxHp, p.hp + Math.round(p.maxHp * 0.05));
+    }
+    if (p.atkUpTurns > 0) p.atkUpTurns--;
+    if (e.defDownTurns > 0) e.defDownTurns--;
+    b.turn++;
+
+    // World Boss ends after 10 turns with damage-based reward even if Boss survives
+    if (p.hp <= 0 || (b.mode === "boss" && b.turn > 10)) {
+      return this.finishBattle(b.mode === "boss");
+    }
+    b.logs = b.logs.slice(-14);
+    return b;
+  }
+
+  finishBattle(won) {
+    const b = this.activeBattle;
+    b.over = true;
+    b.won = won;
+    const rb = b.rewardBase;
+    let fish = 0, gem = 0, exp = 0, stone = 0, ticket = 0;
+
+    if (b.mode === "boss") {
+      const prev = this.state.progress.bestBossDamage[rb.bossId] || 0;
+      if (b.totalDamage > prev) this.state.progress.bestBossDamage[rb.bossId] = b.totalDamage;
+      fish = Math.round(260 + b.totalDamage * 0.12);
+      gem = Math.min(260, Math.round(45 + b.totalDamage * 0.015));
+      exp = rb.exp;
+      stone = b.totalDamage >= 4000 ? 4 : 2;
+      if (b.totalDamage >= 8000) ticket = 1;
+      b.logs.push(`🏆 讨伐结算！累计输出 ${b.totalDamage} 伤害！`);
+    } else if (won) {
+      const firstMult = rb.firstClear ? 1.8 : 1.0;
+      fish = Math.round(rb.fish * firstMult);
+      gem = Math.round(rb.gem * (rb.firstClear ? 2.0 : 0.4));
+      exp = rb.exp;
+      stone = rb.stone || 0;
+      if (rb.stageId && !this.state.progress.clearedStages.includes(rb.stageId)) {
+        this.state.progress.clearedStages.push(rb.stageId);
+        if (rb.stageId.endsWith("-4")) ticket = 1;
+      }
+      if (rb.towerFloor) {
+        this.state.progress.towerFloor = rb.towerFloor + 1;
+        this.state.progress.bestTower = Math.max(this.state.progress.bestTower || 0, rb.towerFloor);
+        if (rb.towerFloor % 5 === 0) ticket = 1;
+      }
+      if (rb.dailyId) {
+        this.state.progress.dailyCleared[rb.dailyId] = (this.state.progress.dailyCleared[rb.dailyId] || 0) + 1;
+      }
+      b.logs.push(`🎉 胜利！获得 +${fish}🐟 +${gem}💎 +${exp}EXP${stone ? ` +${stone}强化石` : ""}${ticket ? ` +${ticket}🎫` : ""}`);
+    } else {
+      fish = 35; exp = 40;
+      b.logs.push("😿 惜败！获得安慰奖励 +35🐟 +40EXP，强化装备或升阶再来吧！");
+    }
+
+    this.state.currencies.fish += fish;
+    this.state.currencies.gem += gem;
+    this.state.currencies.stones += stone;
+    this.state.currencies.tickets += ticket;
+    this.addExp(b.player.id, exp);
+    this.bumpQuest("q_battle", 1);
+    b.rewardEarned = { fish, gem, exp, stone, ticket };
+    b.logs = b.logs.slice(-16);
+    this.save();
+    return b;
+  }
+
+  claimQuest(questId) {
+    this.ensureDailyReset();
+    const q = DAILY_QUESTS.find((x) => x.id === questId);
+    if (!q) throw Error("任务不存在");
+    if (this.state.progress.questClaimed[questId]) throw Error("已领取过该任务奖励");
+    const prog = this.state.progress.questProg[questId] || 0;
+    if (prog < q.target) throw Error(`进度未满（${prog}/${q.target}）`);
+    this.state.progress.questClaimed[questId] = true;
+    this.state.currencies.fish += q.rewardFish;
+    this.state.currencies.gem += q.rewardGem;
+    this.state.currencies.tickets += q.rewardTicket;
+    this.save();
+    return {
+      message: `领取任务「${q.name}」：+${q.rewardFish}🐟 +${q.rewardGem}💎${q.rewardTicket ? ` +${q.rewardTicket}🎫` : ""}`,
+      snapshot: this.snapshot(),
+    };
+  }
+
+  onLingyuVoiceUsed(zeroToken = false) {
+    this.state.currencies.fish += zeroToken ? 18 : 12;
+    this.state.currencies.gem += zeroToken ? 5 : 3;
+    const cat = this.state.cats[this.state.activeCatId];
+    if (cat) {
+      cat.bond = Math.min(999, (cat.bond || 0) + 2);
+      cat.mood = clamp(cat.mood + 2, 0, 100);
+    }
+    this.bumpQuest("q_voice", 1);
+    this.save();
+  }
+
+  snapshot() {
+    this.ensureDailyReset();
+    const cats = Object.values(this.state.cats).map((c) => {
+      const tpl = CAT_BY_ID[c.id];
+      const stats = this.computeCatStats(c.id);
+      return {
+        ...c,
+        name: tpl.name,
+        rarity: tpl.rarity,
+        element: tpl.element,
+        portrait: tpl.portrait,
+        fur: tpl.fur, belly: tpl.belly, ear: tpl.ear, eye: tpl.eye, collar: tpl.collar,
+        skill: tpl.skill, ult: tpl.ult, passive: tpl.passive,
+        expNext: expForNextLevel(c.lv),
+        stats,
+      };
+    });
+    const activeCat = cats.find((c) => c.id === this.state.activeCatId) || cats[0];
+    const now = Date.now();
+    const activeJobs = this.state.jobs.map((j) => ({
+      ...j,
+      job: JOB_BY_ID[j.jobId],
+      catName: this.state.cats[j.catId]?.nickname || j.catId,
+      remainingSec: Math.max(0, Math.ceil((j.endAt - now) / 1000)),
+      done: now >= j.endAt,
+    }));
+    const gears = this.state.gears.map((g) => ({
+      ...g,
+      template: GEAR_BY_ID[g.templateId],
+      stats: this.gearStats(g),
+      equippedBy: Object.values(this.state.cats).find((c) => Object.values(c.gear || {}).includes(g.uid))?.id || null,
+    }));
+    const quests = DAILY_QUESTS.map((q) => ({
+      ...q,
+      progress: Math.min(q.target, this.state.progress.questProg[q.id] || 0),
+      claimed: !!this.state.progress.questClaimed[q.id],
+    }));
+
+    return {
+      desktopVisible: this.state.desktopVisible !== false,
+      activeCatId: activeCat?.id,
+      activeCat,
+      cats,
+      currencies: this.state.currencies,
+      pity: this.state.pity,
+      inventory: this.state.inventory,
+      gears,
+      activeJobs,
+      progress: this.state.progress,
+      synergies: SYNERGIES.map((s) => ({ ...s, unlocked: this.activeSynergies().some((a) => a.id === s.id) })),
+      quests,
+      battle: this.activeBattle,
+      catalog: {
+        elements: ELEMENTS,
+        rarities: RARITIES,
+        evolutions: EVOLUTIONS,
+        cats: CAT_CATALOG,
+        shop: SHOP_ITEMS,
+        jobs: JOBS,
+        chapters: STORY_CHAPTERS,
+        dailyDungeons: DAILY_DUNGEONS,
+        worldBosses: WORLD_BOSSES,
+      },
+    };
+  }
+}
+
+module.exports = {
+  CatSanctuary,
+  parsePetVoiceCommand,
+  expForNextLevel,
+};

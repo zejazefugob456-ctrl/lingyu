@@ -1,5 +1,5 @@
 // The bar at rest. Matches Lingyu Command Deck minimum size + DPI safety buffer.
-const compact = { width: 332, height: 52 };
+const compact = { width: 358, height: 52 };
 
 // Keep the bar's top center as its anchor. A panel that grows near a
 // display edge may have to shift, but closing it should undo that shift.

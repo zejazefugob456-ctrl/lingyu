@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'" />
+    <title>灵驭 · 灵猫殿堂</title>
+    <link rel="stylesheet" href="pet-sanctuary.css" />
+  </head>
+  <body>
+    <div id="app">
+      <header class="top-bar">
+        <div class="brand">
+          <span class="brand-badge">🐾</span>
+          <div>
+            <div class="brand-title">灵驭 · 灵猫殿堂</div>
+            <div class="brand-sub">语音控电脑即得灵晶 · 零损耗桌宠 RPG</div>
+          </div>
+        </div>
+        <div class="res-strip" id="res-strip"></div>
+        <div class="win-actions">
+          <button id="toggle-desktop" class="ghost-btn" type="button">桌面小猫：开</button>
+          <button id="close-win" class="close-btn" type="button" title="关闭">✕</button>
+        </div>
+      </header>
+
+      <nav class="tab-nav" id="tab-nav">
+        <button data-tab="care" class="tab-btn active" type="button">🐾 养成进化</button>
+        <button data-tab="gacha" class="tab-btn" type="button">🎰 灵猫扭蛋</button>
+        <button data-tab="battle" class="tab-btn" type="button">⚔️ 副本战斗</button>
+        <button data-tab="jobs" class="tab-btn" type="button">💼 灵猫打工</button>
+        <button data-tab="gear" class="tab-btn" type="button">🛡️ 装备商店</button>
+        <button data-tab="codex" class="tab-btn" type="button">📖 图鉴任务</button>
+      </nav>
+
+      <main id="content" class="content"></main>
+      <div id="toast" class="toast" hidden></div>
+    </div>
+    <script src="pet-sanctuary.js"></script>
+  </body>
+</html>

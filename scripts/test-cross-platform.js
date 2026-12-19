@@ -27,6 +27,7 @@ const {
 const { parseDirectTextClick, findTextMatch } = require("../app/lingyu/vision-click");
 const { parseWatchCommand, ScreenWatcher } = require("../app/lingyu/screen-watcher");
 const { parseMcpCommand, McpBridge } = require("../app/lingyu/mcp-bridge");
+const { CatSanctuary, parsePetVoiceCommand } = require("../app/lingyu/cat-engine");
 
 // 1. ActionCache synonyms + atomic flush
 assert.strictEqual(normalize("取消托管"), "取消托管");
@@ -275,6 +276,78 @@ try {
   assert.deepStrictEqual(parseMcpCommand('调用工具 ping {"msg":"hi"}'), {
     kind: "call", tool: "ping", args: { msg: "hi" },
   });
+
+  // 13. Lingyu Cat Sanctuary v2.0.0 RPG Full System Verification
+  assert.deepStrictEqual(parsePetVoiceCommand("召唤猫咪"), { kind: "open", tab: "care" });
+  assert.deepStrictEqual(parsePetVoiceCommand("抽十连"), { kind: "open", tab: "gacha" });
+  assert.deepStrictEqual(parsePetVoiceCommand("喂猫"), { kind: "feed" });
+  assert.deepStrictEqual(parsePetVoiceCommand("隐藏猫咪"), { kind: "hide" });
+
+  const pet = new CatSanctuary(path.join(tmpDir, "cat-pet.json"));
+  const p0 = pet.snapshot().activeCat.stats.power;
+  pet.care("pet");
+  pet.care("feed", "fish_dried");
+  pet.care("bathe");
+  pet.care("play");
+  pet.care("train", "atk");
+  assert.ok(pet.snapshot().activeCat.stats.power > p0, "Training must increase combat power");
+
+  // Equip + Enhance gear increases power
+  const initGear = pet.snapshot().gears[0];
+  pet.equipGear("r_mimi", initGear.uid);
+  const pEquipped = pet.snapshot().activeCat.stats.power;
+  pet.enhanceGear(initGear.uid);
+  assert.ok(pet.snapshot().activeCat.stats.power > pEquipped, "Enhancing gear must increase power");
+
+  // Shop purchase & Gacha 70-pull hard pity guarantee (worst-case rng=0.999)
+  pet.state.currencies.gem = 10000;
+  pet.state.currencies.fish = 5000;
+  const fishPull = pet.pullGacha("fish", 10);
+  assert.strictEqual(fishPull.results.length, 10);
+  const gearPull = pet.pullGacha("gear", 10);
+  assert.strictEqual(gearPull.results.length, 10);
+  let sawHigh = false;
+  for (let i = 0; i < 7; i++) {
+    const ten = pet.pullGacha("cat", 10, () => 0.999);
+    assert.ok(ten.results.some((r) => r.rarity !== "R"), "10-pull must guarantee SR+");
+    if (ten.results.some((r) => r.rarity === "SSR" || r.rarity === "UR")) sawHigh = true;
+  }
+  assert.strictEqual(sawHigh, true, "70-pull hard pity must guarantee SSR/UR");
+
+  // Multi-slot Idle Jobs + Claim
+  pet.startJob("cafe", "r_mimi");
+  assert.strictEqual(pet.snapshot().activeJobs.length, 1);
+  const jobClaim = pet.claimJobs(Date.now() + 120000);
+  assert.ok(jobClaim.totalFish > 0 && jobClaim.totalGem > 0, "Claiming job must grant fish & gems");
+
+  // Evolution test
+  pet.addExp("r_mimi", 12000);
+  pet.care("evolve");
+  assert.strictEqual(pet.snapshot().cats.find((c) => c.id === "r_mimi").evo, 1, "Cat must evolve to stage 1");
+
+  // Turn-based Battle across Story, Daily, Tower, and World Boss
+  for (const cfg of [
+    { mode: "story", stageId: "1-1" },
+    { mode: "daily", stageId: "daily_fish" },
+    { mode: "tower", stageId: "1" },
+    { mode: "boss", stageId: "wb_dogking" },
+  ]) {
+    pet.startBattle({ ...cfg, catId: "r_mimi" });
+    let guardSteps = 0;
+    while (!pet.activeBattle.over && guardSteps++ < 40) {
+      pet.battleAction("auto");
+    }
+    assert.strictEqual(pet.activeBattle.over, true, `Battle ${cfg.mode} must finish cleanly`);
+    assert.ok(pet.activeBattle.rewardEarned, `Battle ${cfg.mode} must award rewards`);
+  }
+  assert.ok(pet.snapshot().progress.bestBossDamage.wb_dogking > 0, "World Boss damage must be recorded");
+
+  // Daily quest & Lingyu voice synergy
+  pet.onLingyuVoiceUsed(true);
+  pet.onLingyuVoiceUsed(true);
+  pet.onLingyuVoiceUsed(true);
+  const qRes = pet.claimQuest("q_voice");
+  assert.ok(qRes.message.includes("灵驭人猫合一"));
 
   // Real async ScreenWatcher + real MCP Stdio JSON-RPC 2.0 round-trip
   const mcpServerJs = path.join(tmpDir, "echo-mcp.js");
