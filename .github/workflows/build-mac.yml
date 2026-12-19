@@ -107,10 +107,35 @@ jobs:
       - name: Run Windows automated test suite
         run: npm run test:mac
 
+      - name: Prepare Windows one-click installer encoding (UTF-8 BOM + ASCII CRLF)
+        shell: pwsh
+        run: |
+          $ps = Get-Content -Raw -Encoding UTF8 "scripts/win-installer/install.ps1"
+          [IO.File]::WriteAllText((Resolve-Path "scripts/win-installer/install.ps1"), $ps, [Text.UTF8Encoding]::new($true))
+          $bat = "@echo off`r`nchcp 65001 >nul`r`npowershell -NoProfile -ExecutionPolicy Bypass -File `"%~dp0install.ps1`"`r`nif errorlevel 1 pause`r`n"
+          [IO.File]::WriteAllText((Resolve-Path "scripts/win-installer/0-一键全部安装灵驭.bat"), $bat, [Text.Encoding]::ASCII)
+
       - name: Build Windows portable ZIP (x64)
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
         run: npx electron-builder --win zip --x64 --publish never
+
+      - name: Verify Windows ZIP contains one-click installer & Lingyu.exe
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $zip = Get-ChildItem "dist/Lingyu-*-win-*.zip" | Select-Object -First 1
+          if (-not $zip) { throw "Windows ZIP not found" }
+          $arc = [IO.Compression.ZipFile]::OpenRead($zip.FullName)
+          try {
+            $names = $arc.Entries | ForEach-Object { $_.FullName }
+            foreach ($need in @("Lingyu.exe", "install.ps1", "0-一键全部安装灵驭.bat")) {
+              if (-not ($names -contains $need)) { throw "Missing required file in ZIP: $need" }
+            }
+            Write-Host "Verified Windows ZIP ($($zip.Name)): Lingyu.exe, install.ps1, 0-一键全部安装灵驭.bat all present!"
+          } finally {
+            $arc.Dispose()
+          }
 
       - name: Upload Windows build artifact
         uses: actions/upload-artifact@v4
