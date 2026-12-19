@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (c) 2026 Lingyu Contributors (https://github.com/zejazefugob456-ctrl/lingyu)
-const { readFileSync, writeFile, writeFileSync, mkdirSync } = require("node:fs");
+const { readFileSync, writeFile, writeFileSync, rename, renameSync, mkdirSync } = require("node:fs");
 const { dirname } = require("node:path");
 
 const GRID = 16; // 16x16 = 256 grayscale samples
@@ -11,16 +11,20 @@ const MAX_MAE = 9;
 const MIN_STD = 12;
 const ALLOWED_ACTIONS = new Set(["click", "double_click", "right_click"]);
 const AMBIGUOUS_RE =
-  /^(?:这|那|这里|那里|这个|那个|它|上面|下面|左边|右边|继续|好|好的|可以|行|确定吧|再点一次|重试|here|there|this|that|it|yes|ok|管上|压死|能压就压|随便出|随便压|换一组|打左边|打右边|打中间|打上面|打下面|打这个|打那个|打小兵|买这个|买那个|选第一个|选第二个|选第三个|往左走|往右走|往前走|往后走|放技能|闪现|大招)$/i;
+  /^(?:这|那|这里|那里|这个|那个|它|上面|下面|左边|右边|继续|好|好的|可以|行|确定吧|再点一次|重试|here|there|this|that|it|yes|ok|管上|压死|能压就压|随便出|随便压|压它|管住|自动压|打左边|打右边|打中间|打上面|打下面|打这个|打那个|打小兵|买这个|买那个|选第一个|选第二个|选第三个|往左走|往右走|往前走|往后走|放技能|闪现|大招)$/i;
 const DYNAMIC_CARD_RE =
   /^(?:出|打|压|管上?|拆|留|选|跟|扔|放|配)?(?:[一二两三四]?[个张对把])?(?:10|[2-9ajqk]|一|二|三|四|五|六|七|八|九|十|钩|圈|尖|对子?|三带|四带|顺子|连对|飞机|通天顺|一条龙|炸弹|炸|王炸|双王|大王|小王|单张?|散牌|最小|最大)/i;
 const FIXED_SYNONYMS = {
-  "要不起": "不出", "不要": "不出", "过": "不出", "过了": "不出", "过牌": "不出",
-  "帮我选": "提示", "给个提示": "提示",
-  "叫": "叫地主", "抢": "抢地主", "超级加倍": "超级加倍",
-  "取消托管": "托管",
+  "要不起": "不出", "不要": "不出", "过": "不出", "过了": "不出", "过牌": "不出", "不打": "不出", "不跟": "不出",
+  "出": "出牌", "出了": "出牌", "打出去": "出牌", "确认出牌": "出牌", "点出牌": "出牌", "就这个": "出牌", "出吧": "出牌",
+  "帮我选": "提示", "给个提示": "提示", "换一个": "提示", "换一组": "提示", "再提示": "提示", "换牌": "提示",
+  "叫": "叫地主", "叫牌": "叫地主", "不叫地主": "不叫",
+  "抢": "抢地主", "不抢地主": "不抢", "别抢": "不抢",
+  "加倍": "加倍", "不加倍": "不加倍", "超级加倍": "超级加倍", "明牌": "明牌",
+  "取消托管": "取消托管", "解除托管": "取消托管", "别托管": "取消托管", "退出托管": "取消托管",
+  "开启托管": "托管", "自动托管": "托管", "帮我托管": "托管",
   "碰": "碰牌", "杠": "杠牌", "吃": "吃牌", "胡": "胡牌", "听": "听牌", "自摸": "自摸",
-  "继续游戏": "继续", "跳过剧情": "跳过", "接受对局": "接受",
+  "再来一局": "再来一局", "继续游戏": "继续", "跳过剧情": "跳过", "接受对局": "接受",
 };
 
 function normalize(text) {
@@ -43,15 +47,16 @@ function normalize(text) {
 function samplePatch(bitmap, width, height, nx, ny) {
   if (!bitmap || !width || !height) return null;
   if (!Number.isFinite(nx) || !Number.isFinite(ny)) return null;
+  const half = Math.max(16, Math.round(width * 0.015));
   const cx = Math.round((nx * width) / 1000);
   const cy = Math.round((ny * height) / 1000);
-  const x0 = Math.max(0, Math.min(width - HALF * 2, cx - HALF));
-  const y0 = Math.max(0, Math.min(height - HALF * 2, cy - HALF));
-  if (x0 < 0 || y0 < 0 || x0 + HALF * 2 > width || y0 + HALF * 2 > height)
+  const x0 = Math.max(0, Math.min(width - half * 2, cx - half));
+  const y0 = Math.max(0, Math.min(height - half * 2, cy - half));
+  if (x0 < 0 || y0 < 0 || x0 + half * 2 > width || y0 + half * 2 > height)
     return null;
 
   const out = new Uint8Array(GRID * GRID);
-  const step = (HALF * 2) / GRID;
+  const step = (half * 2) / GRID;
   let sum = 0;
   let sumSq = 0;
   let k = 0;
@@ -145,7 +150,10 @@ class ActionCache {
             ts,
           }));
         }
-        writeFile(this.filePath, JSON.stringify(obj), () => {});
+        const tmp = this.filePath + ".tmp";
+        writeFile(tmp, JSON.stringify(obj), (err) => {
+          if (!err) rename(tmp, this.filePath, () => {});
+        });
       } catch {}
     }, 500);
   }
@@ -240,7 +248,9 @@ class ActionCache {
           action, x, y, patch, ts,
         }));
       }
-      writeFileSync(this.filePath, JSON.stringify(obj));
+      const tmp = this.filePath + ".tmp";
+      writeFileSync(tmp, JSON.stringify(obj));
+      renameSync(tmp, this.filePath);
     } catch {}
   }
   stats() {
@@ -251,6 +261,13 @@ class ActionCache {
       items.push({ command: key, action: list[0]?.action || "click", count: list.length });
     }
     return { commands: this.entries.size, variants, items: items.reverse().slice(0, 12) };
+  }
+  hintCoords(text) {
+    const key = normalize(text);
+    if (!key) return null;
+    const list = this.entries.get(key);
+    if (!list || !list.length) return null;
+    return { x: list[0].x, y: list[0].y };
   }
   clear() {
     this.entries.clear();

@@ -264,20 +264,37 @@ async function transcribe(wav, request, signal, language, tr) {
       "Local Whisper took more than {seconds} seconds. Try a shorter command or a smaller Whisper model.",
       tr,
     );
-  const res = await request(url + "/inference", {
-    method: "POST",
-    body: form,
-    redirect: "error",
-    signal: requestSignal,
-  }).catch((error) => {
-    if (error.message === "fetch failed")
+  const post = (targetUrl) =>
+    request(targetUrl + "/inference", {
+      method: "POST",
+      body: form,
+      redirect: "error",
+      signal: requestSignal,
+    });
+  let res;
+  try {
+    res = await post(url);
+  } catch (error) {
+    if (error.message === "fetch failed" && server && !signal?.aborted) {
+      // Auto-heal local speech server once if it crashed or slept
+      try {
+        const healedUrl = await ready("whisper", request, signal);
+        res = await post(healedUrl || url);
+      } catch (retryErr) {
+        if (retryErr.message === "fetch failed")
+          throw Error("Voice stopped unexpectedly. Try again.");
+        throw timeout(retryErr);
+      }
+    } else if (error.message === "fetch failed") {
       throw Error(
         server
           ? "Voice stopped unexpectedly. Try again."
           : "Local Whisper disconnected. Restart whisper-server and try again.",
       );
-    throw timeout(error);
-  });
+    } else {
+      throw timeout(error);
+    }
+  }
   if (!res.ok)
     throw Error("Local speech recognition failed. Check whisper-server.");
   const data = await res.json().catch((error) => {

@@ -1079,6 +1079,7 @@ function cancel() {
   guard.reset(numbers.active);
   disarm();
   epoch++;
+  executing = undefined;
   ui("cancel");
   if (!numbers.active) clearOverlay();
 }
@@ -1203,7 +1204,7 @@ const media = (kind, arg) =>
 async function takeMedia(kind, arg) {
   if (driver.gnome && kind === "record") shared();
   if (winGdi && kind !== "record") {
-    const raw = driver.capture(kind === "crop" ? 0 : kind === "frame_hd" ? 1920 : 1600);
+    const raw = driver.capture(kind === "crop" ? 0 : 1600);
     const { width, height } = raw;
     const isHd = kind === "frame_hd";
     const bmp = isHd ? applyCardRuler(raw.bitmap, width, height) : raw.bitmap;
@@ -1215,8 +1216,8 @@ async function takeMedia(kind, arg) {
       const h = Math.max(1, Math.min(height - y, Math.floor((height * arg.h) / 1000)));
       return img.crop({ x, y, width: w, height: h }).toDataURL();
     }
-    const dataUrl = "data:image/jpeg;base64," + img.toJPEG(isHd ? 82 : 76).toString("base64");
-    if (!isHd) actionCache?.setFrame(dataUrl, raw.bitmap, width, height);
+    const dataUrl = "data:image/jpeg;base64," + img.toJPEG(isHd ? 78 : 76).toString("base64");
+    actionCache?.setFrame(dataUrl, raw.bitmap, width, height);
     return dataUrl;
   }
   if (compositor && kind !== "record") {
@@ -1464,12 +1465,19 @@ async function execute(steps, localOnly, resolveStep) {
       : await guard.before(s, check, { requireReview: !!resolveStep });
     if (token !== epoch) throw Error("Cancelled");
     let arrived = false;
+    const nextStep = steps[index + 1];
+    const nextIsClick = Boolean(
+      nextStep &&
+        (nextStep.action?.includes("click") ||
+          (nextStep.action === "wait" && steps[index + 2]?.action?.includes("click"))),
+    );
     const verify = async () => {
       if (localOnly) return;
       if (token !== epoch) throw Error("Cancelled");
       const feedback = await guard.after(s, index < steps.length - 1, {
         arrived,
         settle: true,
+        nextIsClick,
       });
       if (feedback) result = [result, feedback].filter(Boolean).join(" ");
     };
@@ -1731,6 +1739,7 @@ function connect() {
     point: (text) => guard.point(text, config.language),
     partial: (text) => ui("partial", text),
     recall: (text, url) => (actionCache ??= new ActionCache(path.join(app.getPath("userData"), "action-cache.json"))).match(text, url),
+    hintCoords: (text) => (actionCache ??= new ActionCache(path.join(app.getPath("userData"), "action-cache.json"))).hintCoords(text),
     remember: (text, step, url) => (guard.unverified || guard.unverifiedClick) ? false : (actionCache ??= new ActionCache(path.join(app.getPath("userData"), "action-cache.json"))).remember(text, step, url),
     clearMemory: () => {
       (actionCache ??= new ActionCache(path.join(app.getPath("userData"), "action-cache.json"))).clear();

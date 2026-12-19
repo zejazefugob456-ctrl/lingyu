@@ -305,7 +305,7 @@ class Guard {
   // `arrived` means the pointer was on the target when the click went out. Then
   // an unchanged picture doesn't stop what follows, such as typing into the box
   // that was clicked. The same click still can't be sent again.
-  async after(step, more, { arrived = false, settle = false } = {}) {
+  async after(step, more, { arrived = false, settle = false, nextIsClick = false } = {}) {
     if (!mutates(step)) return "";
     // Any other input can send the words or open another conversation.
     if (!["type", "scroll"].includes(step.action)) this.typed = null;
@@ -322,12 +322,22 @@ class Guard {
       step.action.includes("click") &&
       Number.isFinite(step.x) &&
       Number.isFinite(step.y);
+    const fastAfter = this.reviewMode() === "never" && process.platform === "win32";
+    // For multi-click batches (e.g. selecting multiple cards in one batch),
+    // skip redundant full-screen captures between intermediate clicks and verify once at the end.
+    if (fastAfter && more && local && nextIsClick) {
+      await this.delay(24);
+      signal.throwIfAborted();
+      this.unverified = false;
+      this.unverifiedClick = false;
+      this.retry = null;
+      return "";
+    }
     const unchanged = (frame) =>
       frame === observation.frame ||
       (local && this.patchMatches(observation.frame, frame, step));
     let frame = await next();
     let same = unchanged(frame);
-    const fastAfter = this.reviewMode() === "never" && process.platform === "win32";
     if (same) {
       await this.delay(fastAfter ? 45 : 60);
       frame = await next();

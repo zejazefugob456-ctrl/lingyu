@@ -178,6 +178,18 @@ function frameHash(url) {
   return createHash("sha256").update(url).digest("hex");
 }
 
+const STOP_ONLY_RE = /^(?:停|停止|算了|别点了|先停|停一下|住手|取消操作)[。！.!]?$/;
+const AUTO_BEAT_RE = /^(?:帮我|请|给我)?(?:管上|压死|能压就压|随便压|压它|管住|自动压|直接压)(?:吧|呀|啊|一下)?[。！.!]?$/;
+const URGENT_GAME_RE =
+  /^(?:帮我|请|给我|点|点击|按)?(?:取消托管|解除托管|别托管|退出托管|托管|不出|不要|要不起|过|过了|过牌|不打|不跟|提示|换一个|换一组|再提示|出牌|出|出了|打出去|确认出牌|点出牌|管上|压死|能压就压|随便压|压它|管住|自动压|叫地主|不叫|抢地主|不抢|别抢|加倍|不加倍|超级加倍|明牌|准备|开始游戏|再来一局|重选|取消选择)(?:吧|呀|啊|一下)?[。！.!]?$/;
+
+function isCardCommand(text) {
+  if (typeof text !== "string") return false;
+  const clean = text.trim().replace(/[\s，。！？,.!?]+/g, "");
+  if (!clean || clean === "出牌" || clean === "不出") return false;
+  return /^(?:帮我|请|给我)?(?:出|打|压|拆|选|跟|扔)?(?:[一二两三四]?[个张对把])?(?:10|[2-9ajqk]|一|二|三|四|五|六|七|八|九|十|钩|圈|尖|对子?|三带|四带|顺子|连对|飞机|通天顺|一条龙|炸弹|炸|王炸|双王|大王|小王|单张?|散牌|最小|最大)/i.test(clean);
+}
+
 class Subscription {
   constructor(_, callbacks, Transport = Server) {
     Object.assign(this, callbacks);
@@ -202,6 +214,8 @@ class Subscription {
     };
     this.queue = [];
     this.asking = false;
+    this._preemptSeq = 0;
+    this._preemptCtrls = new Set();
     if (this._ear) { const fn = this._ear.resolve; this._ear = null; fn(""); }
     this.speech = new Speech(
       () => {
@@ -211,6 +225,52 @@ class Subscription {
         if (this.closed) return;
         const g = this.generation;
         if (this.current || this.asking) {
+          if (this.localVoice) {
+            const ctrl = pending?.controller ?? new AbortController();
+            const seq = ++this._preemptSeq;
+            this._preemptCtrls.add(ctrl);
+            this.speech
+              .transcript(url, ctrl.signal, pending)
+              .then((heard) => {
+                this._preemptCtrls.delete(ctrl);
+                if (this.closed || ctrl.signal.aborted || !heard) return;
+                if (seq < this._preemptSeq) return; // stale transcript arrived after newer utterance
+                const clean = heard.trim().replace(/[。！？.!,，]+$/g, "");
+                if (!clean) return;
+                if (STOP_ONLY_RE.test(clean)) {
+                  this.interrupt();
+                  this.done("已停止");
+                  return;
+                }
+                if (URGENT_GAME_RE.test(clean) || isCardCommand(clean)) {
+                  // Preempt stale turn immediately so fast game commands never stall into auto-play
+                  this.generation++;
+                  for (const q of this.queue) q.pending?.controller?.abort();
+                  this.queue = [];
+                  this._preShot = null;
+                  this.voiceTurn?.abort();
+                  this.voiceTurn = null;
+                  if (this.current) this.abort(this.current.id);
+                  this.current = null;
+                  this.asking = false;
+                  this.cancel();
+                  this.partial?.(clean);
+                  this._runAsk(clean, null, null, this.generation);
+                  return;
+                }
+                if (this.current || this.asking) {
+                  if (this.queue.length < 10)
+                    this.queue.push({ text: clean, url: null, pending: null });
+                  this.status("已记录后续指令，继续执行中…");
+                } else {
+                  this._runAsk(clean, null, null, this.generation);
+                }
+              })
+              .catch(() => {
+                this._preemptCtrls.delete(ctrl);
+              });
+            return;
+          }
           if (this.queue.length < 10) this.queue.push({ text: null, url, pending });
           this.status("已记录后续指令，继续执行中…");
           return;
@@ -437,13 +497,16 @@ class Subscription {
       this.voiceTurn = null;
       if (!text) return noTranscript(this);
       this.partial?.(text);
+      audio = null;
+    }
+    if (!audio && typeof text === "string" && text.trim()) {
       const workflow = this.workflow?.(text);
       if (workflow) {
         const result = await workflow;
         if (!this.closed && g === this.generation) this.done(result);
         return;
       }
-      const step = this.shortcuts.match(text, this.language);
+      const step = this.shortcuts?.match(text, this.language);
       const numbered = this.numbers?.(text);
       if (numbered) {
         const result = await numbered;
@@ -457,14 +520,40 @@ class Subscription {
       if (navigation(step)) {
         const result = await this.act(validate([step]), true);
         if (this.closed || g !== this.generation) return;
-        this.shortcuts.completed(step);
+        this.shortcuts?.completed(step);
         return this.done(result || "Done · " + text);
       }
       if (this._tryFocusWindow(text)) return;
       if (this.recall) {
-        const snap = localShotPromise ? await localShotPromise : "";
+        const snap = localShotPromise ? await localShotPromise : await this.frame().catch(() => "");
         if (this.closed || g !== this.generation) return;
         if (snap) localShotPromise = Promise.resolve(snap);
+        if (AUTO_BEAT_RE.test(text.trim()) && snap) {
+          const hintBtn = this.recall("提示", snap);
+          if (hintBtn) {
+            await this.act(validate([hintBtn]), true);
+            if (this.closed || g !== this.generation) return;
+            await new Promise((r) => setTimeout(r, 130));
+            if (this.closed || g !== this.generation) return;
+            const snap2 = await this.frame(true).catch(() => "");
+            if (this.closed || g !== this.generation) return;
+            const playBtn = snap2 && this.recall("出牌", snap2);
+            if (playBtn) {
+              await this.act(validate([playBtn]), true);
+              if (this.closed || g !== this.generation) return;
+              return this.done("秒管上");
+            }
+            if (snap2) localShotPromise = Promise.resolve(snap2);
+            text = "已点「提示」选牌，请核对已弹起的牌并直接点击亮起的「出牌」按钮";
+          } else {
+            const passBtn = this.recall("不出", snap);
+            if (passBtn) {
+              await this.act(validate([passBtn]), true);
+              if (this.closed || g !== this.generation) return;
+              return this.done("要不起 · 已不出");
+            }
+          }
+        }
         const cached = snap && this.recall(text, snap);
         if (cached) {
           const result = await this.act(validate([cached]), true);
@@ -517,7 +606,6 @@ class Subscription {
         return;
       }
       if (this.closed || g !== this.generation) return;
-      audio = null;
     }
     if (audio && this.useAstraEar) {
       this.status("聆听识别中…");
@@ -557,15 +645,13 @@ class Subscription {
       audio = null;
     }
     this.status("Looking…");
-    if (!turnController && this._tryFocusWindow(text)) return;
-    const cleanCmd = typeof text === "string" ? text.replace(/\s+/g, "") : "";
-    const isCardCmd = cleanCmd && cleanCmd !== "出牌" && cleanCmd !== "不出" && /^(?:帮我|请)?(?:出|打|压|拆|选|跟|扔)?(?:[一二两三四]?[个张对把])?(?:10|[2-9ajqk]|一|二|三|四|五|六|七|八|九|十|钩|圈|尖|对子?|三带|四带|顺子|连对|飞机|通天顺|一条龙|炸弹|炸|王炸|双王|大王|小王|单张?|散牌|最小|最大)/i.test(cleanCmd);
-    const isCombo = isCardCmd && /(?:顺子|连对|飞机|三带|四带|通天顺|一条龙|[3-9ajqk]{5,}|(?:[3-9]|10|[jqka])到(?:[3-9]|10|[jqka]))/i.test(cleanCmd);
+    const isCardCmd = isCardCommand(text);
     const url = (isCardCmd ? await this.frame(false, true).catch(() => "") : "") || prefetchedUrl || (localShotPromise ? await localShotPromise : "") || (await this.frame());
     if (this.closed || g !== this.generation) return;
     this.status("Thinking…");
     const hint = this.observe && (await this.observe(url));
     if (this.closed || g !== this.generation) return;
+    const playHint = isCardCmd ? this.hintCoords?.("出牌") : null;
     const input = [
       { type: "image", url },
       ...(hint ? [{ type: "text", text: hint, text_elements: [] }] : []),
@@ -575,7 +661,8 @@ class Subscription {
             type: "text",
             text: (() => {
               let t = isCardCmd
-                ? text + "（图底已叠加 0-1000 精确坐标尺：青色竖线每20一格，上下黄色数字=精确x，左右青色数字=精确y。直接读目标牌左上角数字条对应的黄色x点击，勿估算！若点乱请先点牌桌上方空白处取消全选再重选，或点「提示」。）"
+                ? text +
+                  `（底部0-1000标尺：黄字=x，青字=y。直读牌左上角黄字x点击，勿估算！${playHint ? `「出牌」按钮约(${playHint.x},${playHint.y})。` : ""}若见「取消托管」先点掉再出牌。）`
                 : text;
               if (!isCardCmd && this.listMinimized) {
                 const mins = this.listMinimized();
@@ -591,7 +678,7 @@ class Subscription {
     const { turn } = await this.server.request("turn/start", {
       threadId: this.threadId,
       input,
-      effort: isCombo ? "medium" : "low",
+      effort: "low",
       ...(this.tier ? { serviceTierForTurn: this.tier } : {}),
     });
     if (g !== this.generation || this.closed) {
@@ -712,8 +799,10 @@ class Subscription {
               !repeatForWait &&
               "Fresh screenshot is unchanged. Refer to the last image in this turn.",
             hint,
-            active.isCombo &&
-              "（重要：先看图中已高出一截/弹起的牌！若目标牌已全部弹起且合法，请只点亮起的「出牌」按钮文字正中，严禁再次点击已弹起的牌以免退回，也切勿点偏到按钮旁的空白牌桌导致全部取消选中！）",
+            active.isCombo && (() => {
+              const ph = this.hintCoords?.("出牌");
+              return `（先看已弹起的牌：若全对直接点亮起的「出牌」${ph ? `约(${ph.x},${ph.y})` : ""}，严禁重点击已弹起的牌或空白牌桌！）`;
+            })(),
           ]
             .filter(Boolean)
             .join("\n"),
@@ -761,7 +850,7 @@ class Subscription {
       this.current = null;
       this.turns = (this.turns || 0) + 1;
       if (this.turns >= 16 && !this.queue.length && !this.closed && !this.asking)
-        this._openThread().catch(() => {});
+        this._openThread().catch(() => { this.turns = 12; });
       if (this.queue.length && !this.closed) {
         const next = this.queue.shift();
         this._runAsk(next.text, next.url, next.pending, this.generation);
@@ -787,6 +876,9 @@ class Subscription {
   }
   interrupt() {
     this.generation++;
+    this._preemptSeq++;
+    for (const c of this._preemptCtrls) c.abort();
+    this._preemptCtrls.clear();
     for (const q of this.queue) q.pending?.controller?.abort();
     this.queue = [];
     this._preShot = null;
@@ -801,6 +893,9 @@ class Subscription {
   }
   close() {
     this.closed = true;
+    this._preemptSeq++;
+    for (const c of this._preemptCtrls) c.abort();
+    this._preemptCtrls.clear();
     for (const q of this.queue) q.pending?.controller?.abort();
     this.queue = [];
     this._preShot = null;

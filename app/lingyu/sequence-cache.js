@@ -3,7 +3,7 @@
 // Self-healing multi-step workflow memory (2-8 steps).
 // Reuses ActionCache's in-memory frame ring buffer (zero extra RAM).
 
-const { readFileSync, writeFile, writeFileSync, mkdirSync } = require("node:fs");
+const { readFileSync, writeFile, writeFileSync, rename, renameSync, mkdirSync } = require("node:fs");
 const { dirname } = require("node:path");
 const { samplePatch, comparePatch, normalize } = require("./action-cache");
 
@@ -95,7 +95,10 @@ class SequenceCache {
     this._saveTimer = setTimeout(() => {
       try {
         mkdirSync(dirname(this.filePath), { recursive: true });
-        writeFile(this.filePath, this._serialize(), () => {});
+        const tmp = this.filePath + ".tmp";
+        writeFile(tmp, this._serialize(), (err) => {
+          if (!err) rename(tmp, this.filePath, () => {});
+        });
       } catch {}
     }, 500);
   }
@@ -105,7 +108,9 @@ class SequenceCache {
     this._saveTimer = null;
     try {
       mkdirSync(dirname(this.filePath), { recursive: true });
-      writeFileSync(this.filePath, this._serialize());
+      const tmp = this.filePath + ".tmp";
+      writeFileSync(tmp, this._serialize());
+      renameSync(tmp, this.filePath);
     } catch {}
   }
   verifyStep(step, frameUrl) {
