@@ -1132,9 +1132,9 @@ function optimizeShotsWithPhysicsRollout(table, cue, targets, radius, shots) {
         }
         if (margin >= 3 && slowCheck.ok) margin++;
 
-        // 2-Ply Positional Play score from exact final resting positions of ALL balls
+        // 2-Ply Positional Play score from exact final resting positions of ALL balls (tie-breaker only!)
         const nextPos = scoreNextShotPosition(table, center.finalCue, center.finalTargets, radius, s.target.color);
-        const rank = margin * 14 + nextPos * 0.45 - Math.abs(degOff) * 2.5 - Math.abs(spdMul - 1.06) * 2.0;
+        const rank = margin * 16 - Math.abs(degOff) * 2.5 - Math.abs(spdMul - 1.05) * 2.0 + nextPos * 0.12;
         if (rank > bestRank) {
           bestRank = rank;
           bestAng = ang;
@@ -1159,8 +1159,9 @@ function optimizeShotsWithPhysicsRollout(table, cue, targets, radius, shots) {
         nextPosScore: bestNextPos,
         predictedCueRest: bestFinalCue,
         recommendedSpeedMul: Number(bestSpeedMul.toFixed(2)),
-        probability: Math.min(99, Math.max(s.probability, 72 + Math.min(8, bestMargin) * 3 + (bestNextPos >= 45 ? 3 : 0))),
-        score: Number((s.score + 130 + bestMargin * 20 + bestNextPos * 0.65).toFixed(2)),
+        probability: Math.min(99, Math.max(s.probability, 72 + Math.min(8, bestMargin) * 3)),
+        // Straightest, closest, highest-margin pot ALWAYS ranks #1 (never sacrifice a 5° straight pot for a 28° position shot!)
+        score: Number((s.score + 135 + bestMargin * 22 - (s.cutAngleDeg || 0) * 1.35 + bestNextPos * 0.12).toFixed(2)),
       });
     } else {
       enriched.push({
@@ -1250,18 +1251,20 @@ function computeShootAction(shot, table, width, height, power = "auto", calibrat
   const powerScale = Math.max(0.72, Math.min(1.25, Number(calibration?.powerScale) || 1.0));
   let pullPx;
   let holdMs;
+  let targetPowerPct = 0.46;
   if (power === "light") {
     pullPx = Math.max(45, table.tw * 0.065);
     holdMs = Math.round(260 * powerScale);
+    targetPowerPct = 0.24;
   } else if (power === "medium") {
     pullPx = Math.max(95, table.tw * 0.14);
     holdMs = Math.round(460 * powerScale);
+    targetPowerPct = 0.46;
   } else if (power === "hard") {
     pullPx = Math.max(170, table.tw * 0.25);
-    holdMs = Math.round(700 * powerScale);
+    holdMs = Math.round(680 * powerScale);
+    targetPowerPct = 0.70;
   } else {
-    // Live PocketRPG QQ 2D Billiards proven pot sweet-spot is 440ms..760ms (monotonic linear ramp before MAX peak!).
-    // Cap near-straight shots (<12°) at 530ms to prevent follow-through scratches while guaranteeing crisp pocket entry.
     const cutRad = ((shot.cutAngleDeg || 0) * Math.PI) / 180;
     const cosCut = Math.max(0.45, Math.cos(cutRad));
     const effDistNorm = (shot.distCG + shot.distTP / cosCut) / Math.max(1, table.tw);
@@ -1271,21 +1274,20 @@ function computeShootAction(shot, table, width, height, power = "auto", calibrat
       shot.bankWall === "防守" &&
       !/解球/.test(String(shot.pocket?.name || ""));
     if (isSoftSafety) {
-      // Gentle controlled defensive touch (260ms..460ms) so safety shots NEVER smash balls open!
       const safetyDistNorm = Math.min(1.0, (shot.distCG || 200) / Math.max(1, table.tw));
-      const rawSoft = (250 + safetyDistNorm * 210) * Math.max(0.65, spdMul) * powerScale;
-      holdMs = Math.round(Math.max(260, Math.min(460, rawSoft)));
+      const rawSoft = (250 + safetyDistNorm * 190) * Math.max(0.65, spdMul) * powerScale;
+      holdMs = Math.round(Math.max(250, Math.min(420, rawSoft)));
+      targetPowerPct = Number(Math.max(0.18, Math.min(0.34, 0.18 + safetyDistNorm * 0.16)).toFixed(2));
     } else {
-      let rawHold = (420 + effDistNorm * 245) * spdMul * powerScale;
+      let rawHold = (420 + effDistNorm * 240) * spdMul * powerScale;
       if ((shot.cutAngleDeg || 0) < 12 && shot.bankWall !== "开球" && effDistNorm < 0.70) {
         rawHold = Math.min(rawHold, 530);
       }
-      // Live PocketRPG sweet-spot cap: 680ms max on pot shots prevents high-speed jaw rattle-outs!
       const maxHold = shot.bankWall === "防守" || shot.bankWall === "开球" ? 720 : 680;
       holdMs = Math.round(Math.max(420, Math.min(maxHold, rawHold)));
+      targetPowerPct = Number(Math.max(0.34, Math.min(0.68, 0.34 + effDistNorm * 0.28)).toFixed(2));
     }
   }
-  // Start pull-back co-linearly from aimPt strictly along -cueVec so cue stick NEVER rotates off-angle!
   const endX = Number(
     Math.max(5, Math.min(995, ((shot.aimPt.x - shot.cueVec.x * pullPx) / width) * 1000)).toFixed(1),
   );
@@ -1295,9 +1297,10 @@ function computeShootAction(shot, table, width, height, power = "auto", calibrat
   return {
     aimMove: { action: "move", x: ax, y: ay },
     aimClick: { action: "click", x: ax, y: ay },
-    shootHold: { action: "click", x: ax, y: ay, hold_ms: holdMs },
+    shootHold: { action: "click", x: ax, y: ay, hold_ms: holdMs, power_pct: targetPowerPct },
     shootDrag: { action: "drag", x: ax, y: ay, to_x: endX, to_y: endY },
     holdMs,
+    targetPowerPct,
   };
 }
 
@@ -1903,6 +1906,65 @@ function computeSafetyShot(table, cue, targets, radius, reqColor, width, height)
   };
 }
 
+/**
+ * Visual-Servoing White Guideline Angle Sensor (<1ms):
+ * Reads the game's OWN white dashed aiming dots emitted from the cue ball and returns
+ * the exact angular offset (in degrees) between the game's real aim line and our desired aimPt!
+ */
+function measureAimGuidelineErrorDeg(bmp, width, height, cue, aimPt, maxDist = 260) {
+  if (!bmp || !cue || !aimPt) return null;
+  const dx = aimPt.x - cue.x, dy = aimPt.y - cue.y;
+  const dist = Math.hypot(dx, dy);
+  if (dist < 40) return null;
+  const expAng = Math.atan2(dy, dx);
+  const ux = Math.cos(expAng), uy = Math.sin(expAng);
+  const px = -uy, py = ux;
+  const endD = Math.min(maxDist, dist - 14);
+  let num = 0, den = 0, count = 0;
+  for (let d = 26; d <= endD; d += 2) {
+    for (let perp = -16; perp <= 16; perp += 1) {
+      const x = Math.round(cue.x + ux * d + px * perp);
+      const y = Math.round(cue.y + uy * d + py * perp);
+      if (x < 0 || x >= width || y < 0 || y >= height) continue;
+      const o = (y * width + x) * 4;
+      const b = bmp[o], g = bmp[o + 1], r = bmp[o + 2];
+      if (r >= 210 && g >= 210 && b >= 210 && Math.max(r, g, b) - Math.min(r, g, b) <= 28) {
+        const ang = Math.atan2(y - cue.y, x - cue.x);
+        let diff = ang - expAng;
+        while (diff > Math.PI) diff -= 2 * Math.PI;
+        while (diff < -Math.PI) diff += 2 * Math.PI;
+        num += diff * d;
+        den += d;
+        count++;
+      }
+    }
+  }
+  if (count < 6 || den <= 0) return null;
+  return { errDeg: Number(((num / den) * 180 / Math.PI).toFixed(3)), count };
+}
+
+/**
+ * Real Power-Bar Pixel Sensor (<0.3ms):
+ * Counts dark empty-slot pixels inside PocketRPG's curved bottom-right power meter.
+ * As the bar fills while holding left mouse button, darkPx drops monotonically!
+ */
+function countPowerBarDarkPx(bmp, width, height, table) {
+  if (!bmp || !table) return 0;
+  const bx0 = Math.max(0, Math.round(table.x0 + table.tw * 0.76));
+  const bx1 = Math.min(width - 1, Math.round(table.x0 + table.tw * 0.84));
+  const by0 = Math.max(0, Math.round(table.y0 + table.th * 1.03));
+  const by1 = Math.min(height - 1, Math.round(table.y0 + table.th * 1.24));
+  let darkPx = 0;
+  for (let y = by0; y <= by1; y += 2) {
+    const row = y * width * 4;
+    for (let x = bx0; x <= bx1; x += 2) {
+      const o = row + x * 4;
+      if (bmp[o] < 45 && bmp[o + 1] < 45 && bmp[o + 2] < 45) darkPx++;
+    }
+  }
+  return darkPx;
+}
+
 module.exports = {
   parseBilliardsCommand,
   detectTableFelt,
@@ -1912,6 +1974,8 @@ module.exports = {
   captureTableMotionSample,
   diffTableMotionSamples,
   computeTableMotionDiff,
+  measureAimGuidelineErrorDeg,
+  countPowerBarDarkPx,
   computeSafetyShot,
   solveBestShots,
   optimizeShotsWithPhysicsRollout,

@@ -136,6 +136,7 @@ const {
   solveBestCuePlacement,
   isSnookerFrame,
   detectTargetBallIcon,
+  countPowerBarDarkPx,
 } = require("./lingyu/billiards-engine");
 const { BilliardsLearner } = require("./lingyu/billiards-learner");
 const { runBilliardsAutopilot } = require("./lingyu/billiards-autopilot");
@@ -3278,7 +3279,52 @@ function tryLingyuSkillOrCompound(input) {
                   }
                 } catch {}
               }
-              await driver.click(pt, "left", 1, s.hold_ms || 0);
+              if (s.hold_ms > 0 && s.tableBox && typeof driver.mouseDown === "function" && typeof driver.mouseUp === "function" && typeof driver.capture === "function") {
+                // REAL POWER-BAR VISUAL SERVO RELEASE:
+                // Watch PocketRPG's curved bottom-right power meter at ~60Hz while holding left button;
+                // release the instant fill reaches targetPowerPct (with safe min/max holdMs guardrails)!
+                const baseSnap = driver.capture(0);
+                const baseDark = baseSnap?.bitmap ? countPowerBarDarkPx(baseSnap.bitmap, baseSnap.width, baseSnap.height, s.tableBox) : 0;
+                const targetPct = Math.max(0.18, Math.min(0.75, Number(s.power_pct) || 0.46));
+                const minMs = Math.max(180, Math.round(s.hold_ms * 0.55));
+                const maxMs = Math.min(760, Math.round(s.hold_ms * 1.18));
+                const tStart = Date.now();
+                let releasedReason = "max_guard";
+                let finalFill = 0;
+                driver.mouseDown(pt, "left");
+                try {
+                  while (Date.now() - tStart < maxMs) {
+                    if (epoch !== myEpoch) break;
+                    await delay(16);
+                    const elapsed = Date.now() - tStart;
+                    if (baseDark >= 200 && elapsed >= minMs) {
+                      const curSnap = driver.capture(0);
+                      if (curSnap?.bitmap) {
+                        const curDark = countPowerBarDarkPx(curSnap.bitmap, curSnap.width, curSnap.height, s.tableBox);
+                        finalFill = Math.max(0, (baseDark - curDark) / Math.max(120, baseDark * 0.55));
+                        if (finalFill >= targetPct) {
+                          releasedReason = "power_bar_hit";
+                          break;
+                        }
+                      }
+                    } else if (baseDark < 200 && elapsed >= s.hold_ms) {
+                      releasedReason = "fallback_ms";
+                      break;
+                    }
+                  }
+                } finally {
+                  driver.mouseUp("left");
+                }
+                try {
+                  fs.appendFileSync(
+                    autopilotLogPath,
+                    JSON.stringify({ at: new Date().toISOString(), event: "power_servo", elapsedMs: Date.now() - tStart, targetPct, finalFill: Number(finalFill.toFixed(2)), baseDark, releasedReason }) + "\n",
+                    "utf8",
+                  );
+                } catch {}
+              } else {
+                await driver.click(pt, "left", 1, s.hold_ms || 0);
+              }
             }
           }
         };

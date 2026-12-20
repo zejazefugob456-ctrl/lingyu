@@ -16,6 +16,7 @@ const {
   detectTurnSide,
   captureTableMotionSample,
   diffTableMotionSamples,
+  measureAimGuidelineErrorDeg,
   computeSafetyShot,
   COLOR_CN,
 } = require("./billiards-engine");
@@ -409,8 +410,35 @@ async function runBilliardsAutopilot({
     }
     noShotStreak = 0;
 
-    // 4. Execute zero-drift hardware-pinned 1px strike!
+    // 4. Visual-Servoing White-Guideline Closed-Loop Alignment + Real Power-Bar Strike!
     const actCfg = computeShootAction(chosen, analysis.table, raw.width, raw.height, "auto", cal);
+    let finalHoldStep = { ...actCfg.shootHold, effect: "none", tableBox: analysis.table };
+
+    // Move mouse to aimPt first, read the game's OWN white dashed guideline, and servo-correct any angle drift (>0.18°)!
+    if (chosen.aimPt) {
+      const preSt = await safeAct([
+        { action: "move", x: finalHoldStep.x, y: finalHoldStep.y, effect: "none" },
+        { action: "wait", ms: 130, effect: "none" },
+      ], "servo_aim_move");
+      if (preSt === "cancelled") {
+        return { done: true, message: `🎱 已停止自动驾驶（共击球 ${shotsFired} 杆 · 进袋 ${learner.hits}/${learner.hits + learner.misses}）` };
+      }
+      const servoRaw = await captureFrame();
+      if (servoRaw?.bitmap) {
+        const gErr = measureAimGuidelineErrorDeg(servoRaw.bitmap, servoRaw.width, servoRaw.height, analysis.cue, chosen.aimPt);
+        if (gErr && Math.abs(gErr.errDeg) > 0.18 && Math.abs(gErr.errDeg) < 4.5) {
+          const corrRad = (-gErr.errDeg * Math.PI) / 180;
+          const dx = chosen.aimPt.x - analysis.cue.x;
+          const dy = chosen.aimPt.y - analysis.cue.y;
+          const nxPx = analysis.cue.x + dx * Math.cos(corrRad) - dy * Math.sin(corrRad);
+          const nyPx = analysis.cue.y + dx * Math.sin(corrRad) + dy * Math.cos(corrRad);
+          finalHoldStep.x = Number(Math.max(0, Math.min(1000, (nxPx / raw.width) * 1000)).toFixed(3));
+          finalHoldStep.y = Number(Math.max(0, Math.min(1000, (nyPx / raw.height) * 1000)).toFixed(3));
+          trace("guideline_servo_adjust", { cycle, errDeg: gErr.errDeg, dots: gErr.count, corrected: { x: finalHoldStep.x, y: finalHoldStep.y } });
+        }
+      }
+    }
+
     shotsFired++;
     const cName = COLOR_CN[chosen.target.color] || "目标球";
     const fbTag = feedback?.outcome === "potted" ? "🔥连进! " : "";
@@ -424,20 +452,21 @@ async function runBilliardsAutopilot({
       cut: chosen.cutAngleDeg,
       prob: chosen.probability,
       holdMs: actCfg.holdMs,
+      powerPct: actCfg.targetPowerPct,
       cuePx: { x: Number(analysis.cue.x.toFixed(1)), y: Number(analysis.cue.y.toFixed(1)) },
       tgtPx: { x: Number(chosen.target.x.toFixed(1)), y: Number(chosen.target.y.toFixed(1)) },
       pktPx: { x: Number(chosen.pocket.x.toFixed(1)), y: Number(chosen.pocket.y.toFixed(1)) },
       aimPx: chosen.aimPt ? { x: chosen.aimPt.x, y: chosen.aimPt.y } : null,
-      aim: actCfg.shootHold,
+      aim: finalHoldStep,
     });
     onStatus?.(
-      `${fbTag}🎱 自动驾驶 · 第${shotsFired}杆 · ${cName}→${chosen.pocket.name}(${chosen.probability}%) · 蓄力${actCfg.holdMs}ms`,
+      `${fbTag}🎱 自动驾驶 · 第${shotsFired}杆 · ${cName}→${chosen.pocket.name}(${chosen.probability}%) · 力度${Math.round((actCfg.targetPowerPct || 0.46) * 100)}%`,
     );
 
     lastShotCue = { x: analysis.cue.x, y: analysis.cue.y };
     lastShotAimPx = chosen.aimPt ? { x: chosen.aimPt.x, y: chosen.aimPt.y } : null;
-    learner.recordExecutedShot([actCfg.shootHold], chosen);
-    const st = await safeAct([{ ...actCfg.shootHold, effect: "none" }], "shoot");
+    learner.recordExecutedShot([finalHoldStep], chosen);
+    const st = await safeAct([finalHoldStep], "shoot");
     if (st === "cancelled") {
       return { done: true, message: `🎱 已停止自动驾驶（共击球 ${shotsFired} 杆 · 进袋 ${learner.hits}/${learner.hits + learner.misses}）` };
     }

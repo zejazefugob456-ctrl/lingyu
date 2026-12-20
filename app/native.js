@@ -534,6 +534,19 @@ function windows() {
         if (i + 1 < count) await pause(28);
       }
     },
+    mouseDown(p, button = "left") {
+      const flag = button === "right" ? 8 : 2;
+      if (p) move(p.x, p.y);
+      const b = Buffer.alloc(40);
+      b.writeUInt32LE(flag, 20);
+      if (send(1, b, 40) !== 1) throw Error("Windows blocked input to this window.");
+    },
+    mouseUp(button = "left") {
+      const flag = button === "right" ? 16 : 4;
+      const b = Buffer.alloc(40);
+      b.writeUInt32LE(flag, 20);
+      send(1, b, 40);
+    },
     async drag(from, to, steps = 12) {
       const [left, top, width, height] = [76, 77, 78, 79].map((i) => metric(i));
       const toAbs = (pt) => [
