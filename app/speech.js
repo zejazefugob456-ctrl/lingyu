@@ -153,7 +153,7 @@ class Speech {
         pauseLimit = Math.min(pauseLimit, 5);
       }
       const specAt = this.recognize
-        ? Math.min(pauseLimit - 2, (this.voicedBlocks || 0) <= 35 ? 5 : 7)
+        ? Math.min(pauseLimit - 2, (this.voicedBlocks || 0) <= 35 ? 3 : 6)
         : Math.max(4, pauseLimit - 4);
       // Hide the bar while waiting for the end of speech. Pre-transcribe &
       // pre-capture start here so both finish before pauseLimit.
@@ -174,7 +174,10 @@ class Speech {
               pending.resolved = true;
               if (txt) {
                 const cleaned = cleanVoiceTranscript(txt);
-                if (cleaned) this.lastPartial = cleaned;
+                if (cleaned) {
+                  this.lastPartial = cleaned;
+                  pending.text = cleaned;
+                }
               }
               return txt;
             })
@@ -212,7 +215,9 @@ class Speech {
             return;
           }
         }
-        const audio = wave(rawPcm, this.rate);
+        // Zero-reencode fast commit: if speculative ASR already resolved clean text
+        // with no new speech since specAt, skip redundant WAV base64 encoding!
+        const audio = pending?.resolved && pending?.text ? "data:audio/wav;base64," : wave(rawPcm, this.rate);
         this.reset();
         this.submit(audio, pending);
       }

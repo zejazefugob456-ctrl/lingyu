@@ -742,11 +742,6 @@ class Subscription {
         if (this.closed || g !== this.generation) return;
         if (semDone) return this.done(semDone);
       }
-      if (this.fastOcrClick) {
-        const ocrDone = await this.fastOcrClick(text);
-        if (this.closed || g !== this.generation) return;
-        if (ocrDone) return this.done(ocrDone);
-      }
       if (this.recall) {
         const snap = localShotPromise ? await localShotPromise : await this.frame().catch(() => "");
         if (this.closed || g !== this.generation) return;
@@ -830,6 +825,11 @@ class Subscription {
           localShotPromise = null;
           prefetchedUrl = "";
         }
+      }
+      if (this.fastOcrClick) {
+        const ocrDone = await this.fastOcrClick(text);
+        if (this.closed || g !== this.generation) return;
+        if (ocrDone) return this.done(ocrDone);
       }
       if (this.point && (await this.point(text))) {
         if (!this.closed && g === this.generation) this.done("Marked");
@@ -1090,6 +1090,7 @@ class Subscription {
       }
       if (this.current !== active) return;
       this.arm();
+      if (!active.isCombo) this.preScanSemantic?.();
       const semMapPromise = !active.isCombo && this.semanticMap ? this.semanticMap(true, 45).catch(() => "") : Promise.resolve("");
       const imageUrl = await smartPostActionCapture({
         capture: () => this.frame(false, !!active.isCombo),

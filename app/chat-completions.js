@@ -221,14 +221,6 @@ class ChatCompletions {
             return;
           }
         }
-        if (this.fastOcrClick) {
-          const ocrDone = await this.fastOcrClick(text);
-          if (turn.signal.aborted) return;
-          if (ocrDone) {
-            this.done(ocrDone);
-            return;
-          }
-        }
         if (this.recall) {
           const snap = localShotPromise ? await localShotPromise : await this.frame().catch(() => "");
           if (turn.signal.aborted) return;
@@ -238,6 +230,14 @@ class ChatCompletions {
             const result = await this.act(validate([cached]), true);
             if (turn.signal.aborted) return;
             this.done(result || "秒执行 · " + text);
+            return;
+          }
+        }
+        if (this.fastOcrClick) {
+          const ocrDone = await this.fastOcrClick(text);
+          if (turn.signal.aborted) return;
+          if (ocrDone) {
+            this.done(ocrDone);
             return;
           }
         }

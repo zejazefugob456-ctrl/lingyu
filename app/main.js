@@ -1277,7 +1277,7 @@ function finish(message, kind = "done") {
     idleTimer = setTimeout(() => {
       live?.close();
       live = null;
-    }, 90000);
+    }, 600000);
   }
 }
 // Only monitor physical input while a model is deciding what to do.
@@ -1354,7 +1354,7 @@ async function takeMedia(kind, arg) {
   if (driver.gnome && kind === "record") shared();
   if (winGdi && kind !== "record") {
     const isHd = kind === "frame_hd";
-    const raw = driver.capture(kind === "crop" ? 0 : isHd ? 1600 : 1080);
+    const raw = driver.capture(kind === "crop" ? 0 : isHd ? 1600 : 960);
     const { width, height } = raw;
     let bmp = raw.bitmap;
     if (isHd) {
@@ -1370,7 +1370,7 @@ async function takeMedia(kind, arg) {
       const h = Math.max(1, Math.min(height - y, Math.floor((height * arg.h) / 1000)));
       return img.crop({ x, y, width: w, height: h }).toDataURL();
     }
-    const dataUrl = "data:image/jpeg;base64," + img.toJPEG(isHd ? 76 : 64).toString("base64");
+    const dataUrl = "data:image/jpeg;base64," + img.toJPEG(isHd ? 76 : 58).toString("base64");
     // Copy raw.bitmap before caching so subsequent GDI captures reusing the scratch buffer never corrupt ActionCache/SequenceCache!
     actionCache?.setFrame(dataUrl, Buffer.from(raw.bitmap), width, height);
     recordFrameSignature(dataUrl, raw.bitmap, width, height);
@@ -2544,7 +2544,7 @@ ipcMain.on("warm", () => {
         candidate.close();
         live = null;
       }
-    }, 90000);
+    }, 600000);
   } catch {
     // Reported when they send the request.
   }
