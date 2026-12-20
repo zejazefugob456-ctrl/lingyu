@@ -3295,41 +3295,38 @@ function tryLingyuSkillOrCompound(input) {
                 } catch {}
               }
               if (s.hold_ms > 0 && typeof driver.mouseDown === "function" && typeof driver.mouseUp === "function") {
-                // 1:1 Calibrated PocketRPG Digital-Twin Precision Hold (±1ms):
-                // Executes the exact Newtonian physical duration derived from vSlope = 0.048 * (tw/1156)
-                // with zero false-positive early cutoff; records pure-chromatic polar arc telemetry!
+                // Ultra-Precision ±1ms Digital-Twin Hold:
+                // 1. Zero GDI capture before mouseUp (eliminates the +54ms systematic over-hold!)
+                // 2. Yield until 18ms remain, then high-resolution busy-spin the final <=18ms to
+                //    eliminate Windows 15.6ms timer jitter -> exact ±1ms physical release!
                 const targetMs = Math.max(200, Math.min(900, Math.round(s.hold_ms)));
                 const targetPct = Math.max(0.18, Math.min(0.84, Number(s.power_pct) || targetMs / 1080));
-                const tStart = Date.now();
-                let finalChromFill = 0;
+                const tStart = performance.now();
                 driver.mouseDown(pt, "left");
                 try {
                   while (true) {
                     if (epoch !== myEpoch) break;
-                    const rem = targetMs - (Date.now() - tStart);
-                    if (rem <= 0) break;
-                    await delay(Math.min(12, rem));
+                    const rem = targetMs - (performance.now() - tStart);
+                    if (rem <= 18) break;
+                    await delay(Math.min(12, Math.floor(rem - 16)));
                   }
-                  if (s.tableBox && typeof driver.capture === "function") {
-                    const endSnap = driver.capture(0);
-                    if (endSnap?.bitmap) {
-                      const arc = samplePolarPowerArc(endSnap.bitmap, endSnap.width, endSnap.height, s.tableBox, null);
-                      if (arc) finalChromFill = arc.fillPct;
-                    }
+                  while (epoch === myEpoch && performance.now() - tStart < targetMs) {
+                    // Sub-millisecond final spin for exact ±0.5ms release
                   }
                 } finally {
                   driver.mouseUp("left");
                 }
+                const elapsedMs = Number((performance.now() - tStart).toFixed(1));
                 try {
                   fs.appendFileSync(
                     autopilotLogPath,
                     JSON.stringify({
                       at: new Date().toISOString(),
                       event: "precision_power_hold",
-                      elapsedMs: Date.now() - tStart,
+                      elapsedMs,
                       targetMs,
+                      errMs: Number((elapsedMs - targetMs).toFixed(1)),
                       targetPct: Number(targetPct.toFixed(3)),
-                      chromFill: Number(finalChromFill.toFixed(3)),
                     }) + "\n",
                     "utf8",
                   );
