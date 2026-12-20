@@ -308,7 +308,7 @@ class BilliardsLearner {
         if (proj < tlen - R * 0.5) stoppedShort = true;
       }
       if (stoppedShort || (cur.cue && cueMoved < shot.distCG * 0.92)) {
-        this.powerScale = clamp(this.powerScale * 1.15, 0.65, 1.45);
+        this.powerScale = clamp(this.powerScale * 1.08, 0.72, 1.25);
         return {
           outcome: "miss_short",
           color: shot.target.color,
@@ -371,7 +371,7 @@ class BilliardsLearner {
 
     // Subcase B1: Straight line toward pocket (|errDeg| <= 4.5°) but stopped short!
     if (Math.abs(errDeg) <= 4.5 && dot > 0.85 && distToPocket < idealLen * 0.55) {
-      this.powerScale = clamp(this.powerScale * 1.12, 0.65, 1.45);
+      this.powerScale = clamp(this.powerScale * 1.06, 0.72, 1.25);
       return {
         outcome: "miss_underpower",
         color: shot.target.color,
@@ -385,7 +385,7 @@ class BilliardsLearner {
 
     // Subcase B2: Over-power rebound off pocket jaws (ball bounced back after travelling > 85% distance)
     if (dot < -0.25 && distToPocket < idealLen * 0.65) {
-      this.powerScale = clamp(this.powerScale * 0.90, 0.65, 1.45);
+      this.powerScale = clamp(this.powerScale * 0.92, 0.72, 1.25);
       return {
         outcome: "miss_overpower",
         color: shot.target.color,

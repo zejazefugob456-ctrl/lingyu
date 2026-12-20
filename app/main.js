@@ -130,6 +130,7 @@ const {
   parseBilliardsCommand,
   analyzeBilliardsFrame,
   computeShootAction,
+  computeSafetyShot,
   formatShotSummary,
   formatBilliardsTelemetryForLLM,
   solveBestCuePlacement,
@@ -2147,22 +2148,31 @@ function connect() {
       };
       try {
         let raw = null;
-        let capSrc = "gdi";
-        if (typeof frameUrl === "string" && frameUrl.startsWith("data:image/")) {
+        let capSrc = "gdi_4k";
+        // Prefer native 4K 1:1 physical pixels (R=15.7px, 8x sharper aiming!) when on Windows; fall back to frame_url
+        if (process.platform === "win32" && typeof driver.capture === "function") {
+          try {
+            const full = driver.capture(0);
+            if (full?.bitmap && full.width >= 1600) {
+              raw = full;
+            }
+          } catch {}
+        }
+        const learner = getBilliardsLearner();
+        let analysis = raw ? analyzeBilliardsFrame(raw.bitmap, raw.width, raw.height, {}, learner.getCalibration()) : null;
+        if (!analysis && typeof frameUrl === "string" && frameUrl.startsWith("data:image/")) {
           const img = nativeImage.createFromDataURL(frameUrl);
           const sz = img.getSize();
           if (sz.width > 0 && sz.height > 0) {
             raw = { bitmap: img.toBitmap(), width: sz.width, height: sz.height };
             capSrc = "frame_url";
+            analysis = analyzeBilliardsFrame(raw.bitmap, raw.width, raw.height, {}, learner.getCalibration());
           }
         }
-        if (!raw?.bitmap) raw = await captureRawBitmapForVision(2560);
         if (!raw?.bitmap || !raw.width || !raw.height) {
           writeDiag({ status: "NO_RAW_BITMAP", capSrc });
           return "";
         }
-        const learner = getBilliardsLearner();
-        const analysis = analyzeBilliardsFrame(raw.bitmap, raw.width, raw.height, {}, learner.getCalibration());
         const title = driver.activeTitle?.() || "";
         if (!analysis) {
           writeDiag({ status: "NO_TABLE_DETECTED", capSrc, title, rawSize: `${raw.width}x${raw.height}` });
@@ -2230,7 +2240,14 @@ function connect() {
           return sh.target.color === reqColor;
         });
         const verifiedLegal = legalShots.filter((sh) => sh.physicsVerified);
-        const bestPool = verifiedLegal.length ? verifiedLegal : (legalShots.length ? legalShots : analysis.shots || []);
+        let bestShot = verifiedLegal[0] || legalShots[0] || null;
+        // CRITICAL: In Snooker, NEVER fall back to an illegal color ball! Play a legal safety touch instead!
+        if (!bestShot && snooker && analysis.cue) {
+          bestShot = computeSafetyShot(t, analysis.cue, analysis.targets, analysis.radius, reqColor, width, height);
+        }
+        if (!bestShot && !snooker) {
+          bestShot = (analysis.shots || [])[0] || null;
+        }
 
         execSteps = [];
         for (const s of steps) {
@@ -2254,10 +2271,9 @@ function connect() {
               continue;
             }
           }
-          // 2. Strike snap: snap any hold_ms strike inside the table to the exact 1px physics-verified legal shot!
-          if (Number(s.hold_ms || 0) >= 80 && bestPool.length) {
-            const chosen = bestPool[0];
-            const actCfg = computeShootAction(chosen, t, width, height, "auto", cal);
+          // 2. Strike snap: snap any hold_ms strike inside the table to the exact 1px physics-verified LEGAL shot!
+          if (Number(s.hold_ms || 0) >= 80 && bestShot) {
+            const actCfg = computeShootAction(bestShot, t, width, height, "auto", cal);
             execSteps.push({ ...s, x: actCfg.shootHold.x, y: actCfg.shootHold.y, hold_ms: actCfg.holdMs });
             continue;
           }

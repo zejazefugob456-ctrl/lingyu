@@ -1139,27 +1139,27 @@ function analyzeBilliardsFrame(bmp, width, height, filter = {}, calibration = nu
 function computeShootAction(shot, table, width, height, power = "auto", calibration = null) {
   const ax = shot.aimNorm.x;
   const ay = shot.aimNorm.y;
-  const powerScale = Math.max(0.65, Math.min(1.45, Number(calibration?.powerScale) || 1.0));
+  const powerScale = Math.max(0.72, Math.min(1.25, Number(calibration?.powerScale) || 1.0));
   let pullPx;
   let holdMs;
   if (power === "light") {
     pullPx = Math.max(45, table.tw * 0.065);
-    holdMs = Math.round(240 * powerScale);
+    holdMs = Math.round(260 * powerScale);
   } else if (power === "medium") {
     pullPx = Math.max(95, table.tw * 0.14);
     holdMs = Math.round(460 * powerScale);
   } else if (power === "hard") {
     pullPx = Math.max(170, table.tw * 0.25);
-    holdMs = Math.round(760 * powerScale);
+    holdMs = Math.round(700 * powerScale);
   } else {
-    // Real elastic-collision energy formula: target ball receives v_cue * cos(cutAngle),
-    // so required cue energy scales with distCG + distTP / cos(cutAngle)!
+    // QQ 2D Billiards power-bar monotonic linear ramp is strictly 240ms..780ms (past ~900ms it bounces back down!).
+    // Scale smoothly inside [280ms .. 760ms] using elastic-collision energy 1/cos(cutAngle)!
     const cutRad = ((shot.cutAngleDeg || 0) * Math.PI) / 180;
-    const cosCut = Math.max(0.42, Math.cos(cutRad));
+    const cosCut = Math.max(0.45, Math.cos(cutRad));
     const effDistNorm = (shot.distCG + shot.distTP / cosCut) / Math.max(1, table.tw);
-    const spdMul = Number(shot.recommendedSpeedMul) || 1.0;
+    const spdMul = Math.min(1.18, Number(shot.recommendedSpeedMul) || 1.0);
     pullPx = Math.max(55, Math.min(table.tw * 0.28, table.tw * (0.08 + effDistNorm * 0.13) * spdMul));
-    holdMs = Math.round(Math.max(260, Math.min(1250, (370 + effDistNorm * 370) * spdMul * powerScale)));
+    holdMs = Math.round(Math.max(280, Math.min(760, (310 + effDistNorm * 235) * spdMul * powerScale)));
   }
   // Start pull-back co-linearly from aimPt strictly along -cueVec so cue stick NEVER rotates off-angle!
   const endX = Number(
