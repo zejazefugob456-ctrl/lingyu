@@ -275,7 +275,68 @@
   function playDefeat() {
     if (!sfxEnabled || !ensureCtx()) return;
     const t = ctx.currentTime;
-    [NOTE.A4, NOTE.F4, NOTE.D4, NOTE.A3].forEach((f, i) => playTone(masterSfx, "triangle", f, t + i * 0.09, 0.2, 0.12));
+    // Shield shatter noise + descending minor power-down
+    const src = ctx.createBufferSource(); src.buffer = noiseBuf;
+    const f = ctx.createBiquadFilter(); f.type = "highpass"; f.frequency.value = 2400;
+    const g = ctx.createGain(); g.gain.setValueAtTime(0.24, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.18);
+    src.connect(f); f.connect(g); g.connect(masterSfx); src.start(t); src.stop(t + 0.2);
+    [NOTE.A4, NOTE.F4, NOTE.D4, NOTE.A3].forEach((f0, i) => playTone(masterSfx, "triangle", f0, t + 0.06 + i * 0.09, 0.22, 0.13));
+  }
+
+  function playBossExplode() {
+    if (!sfxEnabled || !ensureCtx()) return;
+    const t = ctx.currentTime;
+    // 3 staggered core detonations + heroic victory fanfare
+    [0, 0.22, 0.48].forEach((delay, idx) => {
+      const o = ctx.createOscillator(); const g = ctx.createGain();
+      o.type = "sawtooth";
+      o.frequency.setValueAtTime(160 - idx * 20, t + delay);
+      o.frequency.exponentialRampToValueAtTime(34, t + delay + 0.28);
+      g.gain.setValueAtTime(0.26, t + delay);
+      g.gain.exponentialRampToValueAtTime(0.001, t + delay + 0.30);
+      o.connect(g); g.connect(masterSfx); o.start(t + delay); o.stop(t + delay + 0.32);
+      const src = ctx.createBufferSource(); src.buffer = noiseBuf;
+      const f = ctx.createBiquadFilter(); f.type = "lowpass"; f.frequency.value = 1800;
+      const ng = ctx.createGain(); ng.gain.setValueAtTime(0.18, t + delay); ng.gain.exponentialRampToValueAtTime(0.001, t + delay + 0.22);
+      src.connect(f); f.connect(ng); ng.connect(masterSfx); src.start(t + delay); src.stop(t + delay + 0.24);
+    });
+    [NOTE.C5, NOTE.E5, NOTE.G5, NOTE.C6, NOTE.E6].forEach((freq, i) => {
+      playTone(masterSfx, "triangle", freq, t + 0.56 + i * 0.06, 0.32, 0.14);
+    });
+  }
+
+  function playRevive() {
+    if (!sfxEnabled || !ensureCtx()) return;
+    const t = ctx.currentTime;
+    [NOTE.E4, NOTE.A4, NOTE.C5, NOTE.E5, NOTE.A5].forEach((freq, i) => {
+      playTone(masterSfx, "sine", freq, t + i * 0.05, 0.24, 0.11);
+    });
+  }
+
+  function playLevelUp() {
+    if (!sfxEnabled || !ensureCtx()) return;
+    const t = ctx.currentTime;
+    [NOTE.G4, NOTE.B4, NOTE.D5, NOTE.G5, NOTE.B5].forEach((freq, i) => {
+      playTone(masterSfx, "triangle", freq, t + i * 0.055, 0.26, 0.13);
+    });
+  }
+
+  function playBossWarning() {
+    if (!sfxEnabled || !ensureCtx()) return;
+    const t = ctx.currentTime;
+    // Dramatic twin sci-fi warning siren pulses
+    [0, 0.42].forEach((delay) => {
+      const o = ctx.createOscillator(); const g = ctx.createGain();
+      o.type = "sawtooth";
+      o.frequency.setValueAtTime(320, t + delay);
+      o.frequency.linearRampToValueAtTime(540, t + delay + 0.18);
+      o.frequency.linearRampToValueAtTime(280, t + delay + 0.34);
+      g.gain.setValueAtTime(0.001, t + delay);
+      g.gain.linearRampToValueAtTime(0.14, t + delay + 0.05);
+      g.gain.exponentialRampToValueAtTime(0.001, t + delay + 0.36);
+      o.connect(g); g.connect(masterSfx);
+      o.start(t + delay); o.stop(t + delay + 0.38);
+    });
   }
 
   // Unlock AudioContext on first user gesture anywhere in the window
@@ -299,5 +360,9 @@
     playUlt,
     playChest,
     playDefeat,
+    playBossExplode,
+    playRevive,
+    playLevelUp,
+    playBossWarning,
   };
 })();

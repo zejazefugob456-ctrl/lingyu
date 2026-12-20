@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Cyber-Cat Taskbar Hero v3.2.0 — 60fps Real Studio PNG Sprites (6 Hero Classes + 3 Cyber Monsters/Bosses)
+// Cyber-Cat Taskbar Hero v3.5.0 — AAA Tactical Combat Engine:
+// - Individual Hero HP Bars, Frontline Melee Dash-Strikes vs Backline Ranged Casting
+// - 6 Signature Class Skill Animations (Shield Dome, Arcane Star, Sakura Heal, X-Slash, Thunder Pierce, Flame Pillar)
+// - Boss Approaching Warning Banner + Multi-Stage Monster/Boss Death & Hero Wipe/Revive Sequences
+// - Physical Coin/Chip Magnet Pickups, Micro Screen Shake, Combo Counter & Level-Up Pillars
 (() => {
   const tbMode = document.getElementById("tb-mode");
   const singleMode = document.getElementById("single-mode");
@@ -7,17 +11,11 @@
   const tctx = tbCanvas.getContext("2d");
   const relicBar = document.getElementById("relic-bar");
 
-  // Preload all 9 studio transparent PNG sprites
+  const MELEE_IDS = new Set(["hero_paladin", "hero_blade", "hero_berserker"]);
   const SPRITE_FILES = [
-    "hero_paladin.png",
-    "hero_mage.png",
-    "chibi_mascot.png",
-    "hero_blade.png",
-    "hero_ranger.png",
-    "hero_berserker.png",
-    "mon_hound.png",
-    "mon_drone.png",
-    "mon_boss.png",
+    "hero_paladin.png", "hero_mage.png", "chibi_mascot.png",
+    "hero_blade.png", "hero_ranger.png", "hero_berserker.png",
+    "mon_hound.png", "mon_drone.png", "mon_boss.png",
   ];
   const SPRITES = {};
   for (const fn of SPRITE_FILES) {
@@ -30,27 +28,42 @@
   let mode = "taskbar";
   let packKey = "";
   let mapTheme = { bg1: "#0c1824", bg2: "#13293d", accent: "#38d9b5" };
+
+  // Dynamic Hero actors (individual HP, formation x, dash state, KO & revive!)
+  let heroActors = [];
+  let prevHeroLevels = {};
+
+  // Dynamic Enemy actors (alive -> dying multi-stage animation -> removed)
   let enemies = [];
   let hadGoblinInWave = false;
   let clearing = false;
-  let heroLungeUntil = [0, 0, 0];
+
+  // Dramatic 연출 (VFX & Sequences)
+  let bossWarning = null; // { until, name, isChapterBoss }
+  let wipeState = null;   // { phase: "ko"|"revive", startAt, until }
+  let shakeAmp = 0;
+  let comboCount = 0;
+  let comboUntil = 0;
+  let ultEnergy = 0;
+  let attackCounter = 0;
+  let lastAttackAt = 0;
+  let lastEnemyActAt = 0;
+  let lastHealAt = 0;
+  let lootToast = "";
+  let lootToastUntil = 0;
+
   let projectiles = [];
   let enemyBolts = [];
+  let skillFx = [];      // Class-specific skill animations (slashes, star-rings, flame pillars, shield domes, heal ribbons)
+  let afterimages = [];  // Melee dash ghost trails
   let sparks = [];
+  let rings = [];        // Shockwave rings
+  let pickups = [];      // Physical bouncing coins/chips/chests magnet-flying to UI
   let pillars = [];
   let lightnings = [];
   let orbitalBeams = [];
   let shockwaves = [];
   let floatNums = [];
-  let ultEnergy = 0;
-  let attackCounter = 0;
-  let squadHp = 1350;
-  let squadMaxHp = 1350;
-  let lastHealAt = 0;
-  let lootToast = "";
-  let lootToastUntil = 0;
-  let lastAttackAt = 0;
-  let lastEnemyActAt = 0;
 
   // Single-cat state
   const stage = document.getElementById("stage");
@@ -68,16 +81,98 @@
     bubbleTimer = setTimeout(() => bubble.classList.remove("show"), ms);
   }
 
+  function addShake(amp) {
+    shakeAmp = Math.max(shakeAmp, amp);
+  }
+
   function spawnShatter(x, y, color, count = 14) {
     for (let i = 0; i < count; i++) {
-      const ang = (Math.PI * 2 * i) / count + Math.random() * 0.4;
-      const sp = 2.2 + Math.random() * 4.5;
-      sparks.push({ x, y, vx: Math.cos(ang) * sp, vy: Math.sin(ang) * sp - 1.6, alpha: 1, r: 3 + Math.random() * 4, color });
+      const ang = (Math.PI * 2 * i) / count + Math.random() * 0.45;
+      const sp = 2.4 + Math.random() * 5.2;
+      sparks.push({ x, y, vx: Math.cos(ang) * sp, vy: Math.sin(ang) * sp - 2.0, alpha: 1, r: 2.8 + Math.random() * 4, color });
+    }
+  }
+
+  function spawnRing(x, y, color, maxR = 64) {
+    rings.push({ x, y, r: 10, maxR, alpha: 1, color });
+  }
+
+  function spawnPickups(x, y, isBoss) {
+    const n = isBoss ? 8 : 3;
+    for (let i = 0; i < n; i++) {
+      const isChip = i % 2 === 1;
+      pickups.push({
+        x, y,
+        vx: (Math.random() - 0.5) * 6.5,
+        vy: -4.5 - Math.random() * 3.5,
+        kind: isChip ? "chip" : "fish",
+        bornAt: performance.now(),
+        alpha: 1,
+      });
     }
   }
 
   function spawnLootPillar(x, color) {
-    pillars.push({ x, color: color || "#fbbf24", alpha: 1, w: 26 });
+    pillars.push({ x, color: color || "#fbbf24", alpha: 1, w: 28 });
+  }
+
+  function syncHeroActors(members, fullHeal = false) {
+    const list = members?.length
+      ? members.slice(0, 3)
+      : [
+          { id: "hero_paladin", name: "圣盾重猫·铁壁", roleIcon: "🛡️", sprite: "hero_paladin.png", projColor: "#fbbf24", lv: 1, hp: 520, atk: 34 },
+          { id: "hero_mage", name: "星穹法猫·灵犀", roleIcon: "🔮", sprite: "hero_mage.png", projColor: "#60a5fa", lv: 1, hp: 310, atk: 58 },
+          { id: "hero_priest", name: "樱花牧猫·甜心", roleIcon: "💚", sprite: "chibi_mascot.png", projColor: "#38d9b5", lv: 1, hp: 360, atk: 38 },
+        ];
+
+    // Tactical formation: Ranged in Backline (x: 68..178), Melee in Frontline (x: 240..325)!
+    const ranged = list.filter((m) => !MELEE_IDS.has(m.id));
+    const melee = list.filter((m) => MELEE_IDS.has(m.id));
+    const ordered = [...ranged, ...melee];
+
+    const oldMap = Object.fromEntries(heroActors.map((h) => [h.id, h]));
+    const now = performance.now();
+
+    heroActors = ordered.map((m, idx) => {
+      const isMelee = MELEE_IDS.has(m.id);
+      // Compute crisp non-overlapping tactical homeX
+      let homeX;
+      if (isMelee) {
+        const mIdx = melee.findIndex((x) => x.id === m.id);
+        homeX = 248 + mIdx * 66;
+      } else {
+        const rIdx = ranged.findIndex((x) => x.id === m.id);
+        homeX = 62 + rIdx * 76;
+      }
+      const prev = oldMap[m.id];
+      const maxHp = Math.max(150, m.hp || 360);
+
+      // Detect Hero Level-Up -> trigger celebratory pillar & fanfare!
+      if (prevHeroLevels[m.id] && m.lv > prevHeroLevels[m.id]) {
+        spawnLootPillar(homeX, "#fbbf24");
+        floatNums.push({ x: homeX, y: tbCanvas.height - 115, vy: -1.1, alpha: 1, text: `⬆️ LV.${m.lv}!`, color: "#fde047" });
+        window.petAudio?.playLevelUp();
+      }
+      prevHeroLevels[m.id] = m.lv;
+
+      const curHp = fullHeal || !prev ? maxHp : Math.min(maxHp, prev.hp);
+      return {
+        ...m,
+        isMelee,
+        homeX,
+        x: prev ? prev.x : homeX,
+        yOffset: prev ? prev.yOffset : 0,
+        hp: curHp,
+        maxHp,
+        ko: curHp <= 0,
+        koAt: prev?.koAt || 0,
+        hitUntil: prev?.hitUntil || 0,
+        shieldUntil: prev?.shieldUntil || 0,
+        atkCount: prev?.atkCount || 0,
+        dash: prev?.dash || null, // { targetX, startAt, dur, phase, hitDone, skillMode }
+        reviveUntil: fullHeal && prev?.ko ? now + 700 : (prev?.reviveUntil || 0),
+      };
+    });
   }
 
   function applySnapshot(s) {
@@ -93,21 +188,37 @@
     if (pack) {
       mapTheme = { bg1: pack.bg1, bg2: pack.bg2, accent: pack.accent };
       const key = `${pack.playMode}:${pack.stageCode}:${rl.totalKills || 0}`;
-      if (key !== packKey || !enemies.length) {
+      const isNewWave = key !== packKey || !enemies.length;
+      syncHeroActors(sq.members, isNewWave);
+
+      if (isNewWave) {
         packKey = key;
         hadGoblinInWave = pack.enemies.some((e) => e.isGoblin);
-        squadMaxHp = Math.max(400, sq.totalHp || 1350);
-        squadHp = squadMaxHp;
         enemyBolts = [];
+        wipeState = null;
         enemies = pack.enemies.map((e, i) => ({
           ...e,
-          x: tbCanvas.width + 65 + i * 96,
-          targetX: tbCanvas.width - 118 - i * 116,
+          x: tbCanvas.width + 85 + i * 100,
+          targetX: tbCanvas.width - 115 - i * 116,
           hitUntil: 0,
+          dying: false,
+          deadAt: 0,
+          deathDur: e.isBoss ? 1350 : 620,
+          deathBooms: 0,
+          removed: false,
         }));
-      } else {
-        squadMaxHp = Math.max(400, sq.totalHp || squadMaxHp);
-        squadHp = Math.min(squadMaxHp, squadHp);
+
+        // Boss Approaching Warning Sequence!
+        if (pack.isBoss) {
+          const bossEn = pack.enemies.find((e) => e.isBoss);
+          bossWarning = {
+            until: performance.now() + 1450,
+            name: bossEn?.name || "精英首领",
+            isChapterBoss: !!pack.isChapterBoss,
+          };
+          addShake(4);
+          window.petAudio?.playBossWarning();
+        }
       }
       const badge = pack.playMode === "endless"
         ? `♾️ 无尽 Lv.${rl.endlessWave || 1}${pack.isBoss ? "👑" : ""}`
@@ -129,6 +240,7 @@
       sfx: rl.soundEnabled !== false,
       intense: !!(pack?.isBoss || sq.overclockActive),
     });
+
     const ocEl = document.getElementById("tb-oc");
     const ocOn = !!sq.overclockActive;
     ocEl.hidden = !ocOn;
@@ -157,38 +269,248 @@
     }
   }
 
-  function drawMonsterSprite(ctx, en, now) {
-    const t = now * 0.005;
-    const hit = now < en.hitUntil;
-    const x = en.x + (hit ? 8 : 0);
-    const groundY = tbCanvas.height - 22;
-    const isHover = en.type === "drone";
-    const bob = isHover ? (-16 + Math.sin(t * 2.6) * 7) : (-Math.abs(Math.sin(t * 2.2 + en.targetX)) * 5);
-    const size = en.isBoss ? 122 : en.isGoblin ? 84 : 92;
+  function damageEnemy(en, dmg, isCrit, now) {
+    if (!en || en.dying || en.removed) return;
+    en.hp = Math.max(0, en.hp - dmg);
+    en.hitUntil = now + 110;
+    comboCount++;
+    comboUntil = now + 2600;
+    if (isCrit) addShake(2.2);
+
+    floatNums.push({
+      x: en.x + (Math.random() - 0.5) * 34,
+      y: tbCanvas.height - (en.isBoss ? 106 : 78),
+      vy: -1.65, alpha: 1,
+      text: isCrit ? `-${dmg}💥` : `-${dmg}`,
+      color: isCrit ? "#fde047" : "#eef2ff",
+    });
+
+    // Multi-Stage Death Sequence trigger!
+    if (en.hp <= 0) {
+      en.dying = true;
+      en.deadAt = now;
+      en.deathBooms = 0;
+      spawnPickups(en.x, tbCanvas.height - 54, !!en.isBoss);
+      if (en.isBoss) {
+        addShake(7.5);
+        window.petAudio?.playBossExplode();
+        spawnRing(en.x, tbCanvas.height - 62, "#fbbf24", 110);
+        spawnShatter(en.x, tbCanvas.height - 62, "#fb7185", 26);
+        lootToast = `👑 BOSS【${en.name}】击破！！`;
+        lootToastUntil = now + 2200;
+      } else {
+        addShake(2.8);
+        window.petAudio?.playKill(false);
+        spawnRing(en.x, tbCanvas.height - 50, en.affixColor || "#38d9b5", 52);
+        spawnShatter(en.x, tbCanvas.height - 50, "#38d9b5", 14);
+      }
+    }
+  }
+
+  function triggerHeroSkillVfx(hero, target, dmg, isCrit, now, aliveEnemies) {
+    const H = tbCanvas.height;
+    const tx = target.x;
+    const ty = H - (target.isBoss ? 66 : 52);
+
+    if (hero.id === "hero_paladin") {
+      // 🛡️ 圣光壁垒: Golden Shield Slam + Protective Dome on ALL living heroes!
+      skillFx.push({ kind: "shield_slam", x: tx, y: ty, bornAt: now, dur: 420, color: "#fbbf24" });
+      for (const h of heroActors) {
+        if (!h.ko) h.shieldUntil = now + 2200;
+      }
+      damageEnemy(target, Math.round(dmg * 1.35), isCrit, now);
+      addShake(3.5);
+    } else if (hero.id === "hero_blade") {
+      // ⚔️ 瞬影双刀斩: Glowing Cyan X-Cross Slash right across enemy!
+      skillFx.push({ kind: "x_slash", x: tx, y: ty, bornAt: now, dur: 360, color: "#22d3ee" });
+      damageEnemy(target, Math.round(dmg * 1.45), true, now);
+      addShake(3.8);
+    } else if (hero.id === "hero_berserker") {
+      // 🔥 熔核烈焰斩: Erupting Crimson Magma Flame Pillar!
+      skillFx.push({ kind: "flame_pillar", x: tx, y: H - 20, bornAt: now, dur: 520, color: "#fb7185" });
+      for (const en of aliveEnemies.slice(0, 2)) {
+        damageEnemy(en, Math.round(dmg * 1.25), isCrit, now);
+      }
+      addShake(4.8);
+    } else if (hero.id === "hero_mage") {
+      // 🔮 星穹奥术爆: Expanding Runic Starburst hitting front 2 enemies!
+      skillFx.push({ kind: "arcane_star", x: tx, y: ty, bornAt: now, dur: 460, color: "#60a5fa" });
+      for (const en of aliveEnemies.slice(0, 2)) {
+        damageEnemy(en, Math.round(dmg * 1.2), isCrit, now);
+      }
+    } else if (hero.id === "hero_ranger") {
+      // 🏹 雷霆穿甲箭: Piercing Violet Thunder Beam across ALL enemies!
+      skillFx.push({ kind: "thunder_pierce", x1: hero.x + 28, y1: H - 64, x2: tbCanvas.width - 30, y2: ty, bornAt: now, dur: 340, color: "#c084fc" });
+      for (const en of aliveEnemies.slice(0, 3)) {
+        damageEnemy(en, Math.round(dmg * 1.1), isCrit, now);
+      }
+    } else if (hero.id === "hero_priest") {
+      // 💚 樱舞祝福: Sakura Petal Burst + Heal lowest-HP living hero!
+      skillFx.push({ kind: "sakura_burst", x: tx, y: ty, bornAt: now, dur: 480, color: "#f472b6" });
+      damageEnemy(target, dmg, isCrit, now);
+      const injured = heroActors.filter((h) => !h.ko && h.hp < h.maxHp).sort((a, b) => (a.hp / a.maxHp) - (b.hp / b.maxHp))[0];
+      if (injured) {
+        const healAmt = Math.round(injured.maxHp * 0.14);
+        injured.hp = Math.min(injured.maxHp, injured.hp + healAmt);
+        skillFx.push({ kind: "heal_ring", x: injured.x, y: H - 56, bornAt: now, dur: 520, color: "#4ade80" });
+        floatNums.push({ x: injured.x, y: H - 102, vy: -1.2, alpha: 1, text: `+${healAmt}💚`, color: "#4ade80" });
+      }
+    }
+  }
+
+  function drawHeroActor(ctx, h, now, ocActive) {
+    const H = tbCanvas.height;
+    const t = now * 0.004;
+    const hit = now < h.hitUntil;
+    const hop = h.ko ? 0 : Math.abs(Math.sin(t * 2.5 + h.homeX * 0.03)) * 6;
+    const x = h.x + (hit ? -6 : 0);
+    const y = H - 20;
 
     // Ground shadow
+    ctx.fillStyle = "rgba(0,0,0,0.4)";
+    ctx.beginPath(); ctx.ellipse(x, y + 2, 26, 6, 0, 0, Math.PI * 2); ctx.fill();
+
+    const img = SPRITES[h.sprite] || SPRITES["chibi_mascot.png"];
+    if (img && img.complete && img.naturalWidth > 0) {
+      ctx.save();
+      ctx.translate(x, y - 42 - hop + (h.yOffset || 0));
+      if (h.ko) {
+        // Knocked-out hero: tilted flat on the ground, dimmed with dizzy stars!
+        ctx.translate(0, 22);
+        ctx.rotate(-Math.PI * 0.44);
+        ctx.globalAlpha = 0.65;
+        ctx.filter = "grayscale(0.65) brightness(0.75)";
+      } else {
+        if (ocActive) { ctx.shadowColor = "#fbbf24"; ctx.shadowBlur = 18; }
+        else if (h.dash) { ctx.shadowColor = h.projColor || "#38d9b5"; ctx.shadowBlur = 14; }
+        if (hit) ctx.filter = "brightness(2.0)";
+      }
+      ctx.drawImage(img, -45, -45, 90, 90);
+      ctx.restore();
+    }
+
+    // Paladin Golden Shield Dome around protected allies
+    if (!h.ko && now < h.shieldUntil) {
+      ctx.save();
+      ctx.strokeStyle = "rgba(251,191,36,0.72)";
+      ctx.fillStyle = "rgba(251,191,36,0.10)";
+      ctx.lineWidth = 2.5;
+      ctx.beginPath(); ctx.arc(x, y - 46 - hop, 46, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.restore();
+    }
+
+    // Quantum Revive Pillar on hero
+    if (now < h.reviveUntil) {
+      const p = (h.reviveUntil - now) / 700;
+      ctx.save();
+      ctx.globalAlpha = p * 0.75;
+      const rg = ctx.createLinearGradient(x, 0, x, H);
+      rg.addColorStop(0, "transparent"); rg.addColorStop(1, "#5ef5d3");
+      ctx.fillStyle = rg;
+      ctx.fillRect(x - 24, 0, 48, H - 16);
+      ctx.restore();
+    }
+
+    // Dizzy stars when KO
+    if (h.ko) {
+      const ang = now * 0.008;
+      ctx.fillStyle = "#fde047";
+      ctx.font = "bold 16px sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText("💫", x - 18 + Math.cos(ang) * 14, y - 34 + Math.sin(ang) * 5);
+      ctx.fillText("⭐", x - 18 - Math.cos(ang) * 14, y - 34 - Math.sin(ang) * 5);
+    }
+
+    // Individual Hero HP Bar above head!
+    const barW = 66;
+    const barY = h.ko ? (y - 54) : (y - 98 - hop);
+    const ratio = Math.max(0, Math.min(1, h.hp / Math.max(1, h.maxHp)));
+    ctx.fillStyle = "rgba(0,0,0,0.72)";
+    ctx.beginPath(); ctx.roundRect(x - barW / 2, barY, barW, 8, 4); ctx.fill();
+    ctx.fillStyle = h.ko ? "#64748b" : ratio > 0.45 ? "#38d9b5" : ratio > 0.2 ? "#fbbf24" : "#fb7185";
+    ctx.beginPath(); ctx.roundRect(x - barW / 2, barY, Math.max(0, barW * ratio), 8, 4); ctx.fill();
+    ctx.strokeStyle = "rgba(255,255,255,0.22)";
+    ctx.lineWidth = 1;
+    ctx.strokeRect(x - barW / 2, barY, barW, 8);
+
+    // Name + Role tag below feet
+    const shortName = (h.name || "").split("·")[1] || (h.name || "").slice(0, 3);
+    ctx.fillStyle = h.ko ? "#94a3b8" : "rgba(240,246,255,0.9)";
+    ctx.font = "bold 13px sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText(`${h.roleIcon || ""}${shortName}${h.ko ? "(倒地)" : ""}`, x, H - 4);
+  }
+
+  function drawMonsterSprite(ctx, en, now) {
+    if (en.removed) return;
+    const t = now * 0.005;
+    const groundY = tbCanvas.height - 20;
+    const size = en.isBoss ? 122 : en.isGoblin ? 84 : 92;
+    const img = SPRITES[en.sprite] || SPRITES["mon_hound.png"];
+
+    // === MULTI-STAGE DYING ANIMATION ===
+    if (en.dying) {
+      const elapsed = now - en.deadAt;
+      const prog = Math.min(1, elapsed / en.deathDur);
+      if (prog >= 1) { en.removed = true; return; }
+
+      // Boss staggered core explosions at 25%, 55%, 82%
+      if (en.isBoss) {
+        if (en.deathBooms === 0 && prog > 0.22) {
+          en.deathBooms = 1; addShake(6);
+          spawnRing(en.x - 24, groundY - 70, "#fb7185", 85);
+          spawnShatter(en.x - 24, groundY - 70, "#fbbf24", 18);
+        } else if (en.deathBooms === 1 && prog > 0.52) {
+          en.deathBooms = 2; addShake(7);
+          spawnRing(en.x + 20, groundY - 50, "#fbbf24", 105);
+          spawnShatter(en.x + 20, groundY - 50, "#38d9b5", 22);
+        } else if (en.deathBooms === 2 && prog > 0.80) {
+          en.deathBooms = 3; addShake(8);
+          spawnLootPillar(en.x, "#fbbf24");
+          spawnRing(en.x, groundY - 60, "#5ef5d3", 130);
+        }
+      }
+
+      ctx.save();
+      const knockX = en.x + (en.isBoss ? Math.sin(now * 0.08) * 10 : prog * 48);
+      const liftY = en.isBoss ? (groundY - size / 2 - prog * 18) : (groundY - size / 2 - Math.sin(prog * Math.PI) * 34);
+      ctx.translate(knockX, liftY);
+      if (!en.isBoss) ctx.rotate(prog * 1.65);
+      const sc = en.isBoss ? (1 + prog * 0.14) : (1 - prog * 0.45);
+      ctx.scale(sc, sc);
+      ctx.globalAlpha = Math.max(0, 1 - prog);
+      ctx.filter = prog < 0.18 ? "brightness(3.2)" : "brightness(1.7) hue-rotate(140deg)";
+      if (img && img.complete && img.naturalWidth > 0) {
+        // Cyber hologram glitch slice effect during disintegration
+        const slices = 5;
+        const sh = img.naturalHeight / slices;
+        const dh = size / slices;
+        for (let s = 0; s < slices; s++) {
+          const jitter = (Math.sin(now * 0.09 + s * 2.1) * prog * 26);
+          ctx.drawImage(img, 0, s * sh, img.naturalWidth, sh, -size / 2 + jitter, -size / 2 + s * dh, size, dh);
+        }
+      }
+      ctx.restore();
+      return;
+    }
+
+    // === LIVING MONSTER RENDER ===
+    const hit = now < en.hitUntil;
+    const x = en.x + (hit ? 8 : 0);
+    const isHover = en.type === "drone";
+    const bob = isHover ? (-16 + Math.sin(t * 2.6) * 7) : (-Math.abs(Math.sin(t * 2.2 + en.targetX)) * 5);
+
     ctx.save();
     ctx.fillStyle = "rgba(0,0,0,0.42)";
-    ctx.beginPath();
-    ctx.ellipse(x, groundY + 2, en.isBoss ? 44 : 28, 7, 0, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Boss or Goblin glowing aura
-    if (en.isBoss || en.isGoblin) {
-      ctx.shadowColor = en.isBoss ? "#fb7185" : "#fbbf24";
-      ctx.shadowBlur = 18;
-    }
+    ctx.beginPath(); ctx.ellipse(x, groundY + 2, en.isBoss ? 44 : 28, 7, 0, 0, Math.PI * 2); ctx.fill();
+    if (en.isBoss || en.isGoblin) { ctx.shadowColor = en.isBoss ? "#fb7185" : "#fbbf24"; ctx.shadowBlur = 18; }
     if (hit) ctx.filter = "brightness(2.3) saturate(1.4)";
-
-    const img = SPRITES[en.sprite] || SPRITES["mon_hound.png"];
     if (img && img.complete && img.naturalWidth > 0) {
-      // Flip horizontally if needed so monsters face left toward heroes
       ctx.drawImage(img, x - size / 2, groundY - size + bob + 8, size, size);
     }
     ctx.restore();
 
-    // Affix / Name tag + HP bar
-    const barW = en.isBoss ? 126 : 74;
+    const barW = en.isBoss ? 128 : 74;
     const topY = groundY - size + bob + (en.isBoss ? 2 : 6);
     if (en.affix) {
       ctx.fillStyle = en.affixColor || "#fbbf24";
@@ -197,43 +519,80 @@
       ctx.fillText(en.affix, x, Math.max(14, topY - 4));
     }
     const barY = Math.max(18, topY + 2);
-    ctx.fillStyle = "rgba(0,0,0,0.65)";
+    ctx.fillStyle = "rgba(0,0,0,0.68)";
     ctx.fillRect(x - barW / 2, barY, barW, 8);
     ctx.fillStyle = en.isBoss ? "#fbbf24" : (en.isGoblin ? "#fde047" : "#fb7185");
     ctx.fillRect(x - barW / 2, barY, barW * Math.max(0, en.hp / Math.max(1, en.maxHp)), 8);
   }
 
-  function damageEnemy(en, dmg, isCrit, now) {
-    en.hp = Math.max(0, en.hp - dmg);
-    en.hitUntil = now + 100;
-    floatNums.push({
-      x: en.x + (Math.random() - 0.5) * 36,
-      y: tbCanvas.height - (en.isBoss ? 104 : 78),
-      vy: -1.6, alpha: 1,
-      text: isCrit ? `-${dmg}💥` : `-${dmg}`,
-      color: isCrit ? "#fde047" : "#eef2ff",
-    });
-    if (en.hp <= 0) {
-      spawnShatter(en.x, tbCanvas.height - 52, en.color, en.isBoss ? 24 : 13);
-      window.petAudio?.playKill(!!en.isBoss);
-      if (en.isGoblin || en.isBoss) spawnLootPillar(en.x, en.isBoss ? "#fbbf24" : "#c084fc");
+  function renderSkillVfx(ctx, now) {
+    const H = tbCanvas.height;
+    skillFx = skillFx.filter((fx) => now - fx.bornAt < fx.dur);
+    for (const fx of skillFx) {
+      const p = (now - fx.bornAt) / fx.dur;
+      const a = 1 - p;
+      ctx.save();
+      ctx.globalAlpha = a;
+      if (fx.kind === "x_slash") {
+        // Twin glowing Cyan X-Slash
+        ctx.strokeStyle = fx.color; ctx.lineWidth = 7 * a; ctx.shadowColor = fx.color; ctx.shadowBlur = 18;
+        const len = 34 + p * 26;
+        ctx.beginPath(); ctx.moveTo(fx.x - len, fx.y - len); ctx.lineTo(fx.x + len, fx.y + len); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(fx.x + len, fx.y - len); ctx.lineTo(fx.x - len, fx.y + len); ctx.stroke();
+      } else if (fx.kind === "flame_pillar") {
+        // Erupting Magma Flame Pillar
+        const w = 44 * (1 - p * 0.4);
+        const g = ctx.createLinearGradient(fx.x, H, fx.x, 0);
+        g.addColorStop(0, "#fbbf24"); g.addColorStop(0.5, "#fb7185"); g.addColorStop(1, "transparent");
+        ctx.fillStyle = g;
+        ctx.fillRect(fx.x - w / 2, 0, w, H - 16);
+      } else if (fx.kind === "arcane_star") {
+        // Rotating Runic Starburst
+        ctx.translate(fx.x, fx.y); ctx.rotate(p * 2.5);
+        ctx.strokeStyle = fx.color; ctx.lineWidth = 4; ctx.shadowColor = fx.color; ctx.shadowBlur = 16;
+        const r = 18 + p * 54;
+        ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(-r, 0); ctx.lineTo(r, 0); ctx.moveTo(0, -r); ctx.lineTo(0, r); ctx.stroke();
+      } else if (fx.kind === "thunder_pierce") {
+        // Piercing Violet Thunder Arrow Beam
+        ctx.strokeStyle = fx.color; ctx.lineWidth = 6 * a; ctx.shadowColor = "#e879f9"; ctx.shadowBlur = 18;
+        ctx.beginPath(); ctx.moveTo(fx.x1, fx.y1);
+        for (let i = 1; i <= 6; i++) {
+          const lx = fx.x1 + ((fx.x2 - fx.x1) * i) / 6;
+          const ly = fx.y1 + ((fx.y2 - fx.y1) * i) / 6 + (i < 6 ? (i % 2 === 0 ? -9 : 9) : 0);
+          ctx.lineTo(lx, ly);
+        }
+        ctx.stroke();
+      } else if (fx.kind === "shield_slam") {
+        ctx.strokeStyle = "#fde047"; ctx.lineWidth = 6 * a;
+        ctx.beginPath(); ctx.arc(fx.x, fx.y, 16 + p * 48, -Math.PI * 0.4, Math.PI * 0.4); ctx.stroke();
+      } else if (fx.kind === "sakura_burst" || fx.kind === "heal_ring") {
+        ctx.strokeStyle = fx.color; ctx.lineWidth = 4 * a;
+        ctx.beginPath(); ctx.arc(fx.x, fx.y, 14 + p * 42, 0, Math.PI * 2); ctx.stroke();
+      }
+      ctx.restore();
     }
   }
 
   function renderTaskbar(now) {
     const W = tbCanvas.width, H = tbCanvas.height;
-    const t = now * 0.004;
     const rl = snap?.roguelike || {};
     const sq = rl.squad || { members: [], dps: 120, critChance: 15, spdMult: 1, overclockActive: false };
 
-    // Chapter-themed cyberpunk gradient
-    const bg = tctx.createLinearGradient(0, 0, W, H);
-    bg.addColorStop(0, mapTheme.bg1);
-    bg.addColorStop(1, mapTheme.bg2);
-    tctx.fillStyle = bg;
-    tctx.fillRect(0, 0, W, H);
+    tctx.save();
+    // Apply damped micro screen-shake
+    if (shakeAmp > 0.25) {
+      tctx.translate((Math.random() - 0.5) * shakeAmp * 2, (Math.random() - 0.5) * shakeAmp * 2);
+      shakeAmp *= 0.84;
+    } else {
+      shakeAmp = 0;
+    }
 
-    // Parallax neon skyline
+    // Chapter cyberpunk gradient + skyline + scrolling neon road
+    const bg = tctx.createLinearGradient(0, 0, W, H);
+    bg.addColorStop(0, mapTheme.bg1); bg.addColorStop(1, mapTheme.bg2);
+    tctx.fillStyle = bg; tctx.fillRect(0, 0, W, H);
+
     tctx.fillStyle = "rgba(255,255,255,0.045)";
     const bScroll = (now * 0.025) % 120;
     for (let x = -bScroll; x < W + 120; x += 60) {
@@ -241,103 +600,112 @@
       tctx.fillRect(x, H - 22 - bh, 42, bh);
     }
 
-    // Scrolling neon road
     tctx.strokeStyle = sq.overclockActive ? "rgba(251,191,36,0.38)" : (mapTheme.accent + "48");
     tctx.lineWidth = 2;
     const scroll = (now * 0.09) % 44;
-    tctx.beginPath();
-    tctx.moveTo(0, H - 22); tctx.lineTo(W, H - 22);
-    for (let x = -scroll; x < W + 44; x += 44) {
-      tctx.moveTo(x, H - 22); tctx.lineTo(x - 16, H);
-    }
+    tctx.beginPath(); tctx.moveTo(0, H - 22); tctx.lineTo(W, H - 22);
+    for (let x = -scroll; x < W + 44; x += 44) { tctx.moveTo(x, H - 22); tctx.lineTo(x - 16, H); }
     tctx.stroke();
 
     // Loot light pillars
     pillars = pillars.filter((p) => p.alpha > 0.03);
     for (const p of pillars) {
-      p.alpha -= 0.014;
-      tctx.save();
-      tctx.globalAlpha = p.alpha * 0.72;
+      p.alpha -= 0.013;
+      tctx.save(); tctx.globalAlpha = p.alpha * 0.72;
       const pg = tctx.createLinearGradient(p.x, 0, p.x, H);
-      pg.addColorStop(0, "transparent");
-      pg.addColorStop(1, p.color);
-      tctx.fillStyle = pg;
-      tctx.fillRect(p.x - p.w / 2, 0, p.w, H - 18);
-      tctx.restore();
+      pg.addColorStop(0, "transparent"); pg.addColorStop(1, p.color);
+      tctx.fillStyle = pg; tctx.fillRect(p.x - p.w / 2, 0, p.w, H - 18); tctx.restore();
     }
 
-    // Draw 3-Hero Cyber-Cat Squad using their REAL unique studio PNG sprites!
-    const members = sq.members?.length
-      ? sq.members
-      : [
-          { name: "圣盾重猫·铁壁", roleIcon: "🛡️", sprite: "hero_paladin.png", projColor: "#fbbf24", lv: 1 },
-          { name: "星穹法猫·灵犀", roleIcon: "🔮", sprite: "hero_mage.png", projColor: "#60a5fa", lv: 1 },
-          { name: "樱花牧猫·甜心", roleIcon: "💚", sprite: "chibi_mascot.png", projColor: "#38d9b5", lv: 1 },
-        ];
-    const count = Math.min(3, members.length);
-    for (let i = 0; i < count; i++) {
-      const m = members[i];
-      const lunging = now < (heroLungeUntil[i] || 0);
-      const cx = 64 + i * 90 + (lunging ? 12 : 0);
-      const hop = Math.abs(Math.sin(t * 2.4 + i * 1.15)) * 7;
-
-      // Ground shadow
-      tctx.fillStyle = "rgba(0,0,0,0.38)";
-      tctx.beginPath();
-      tctx.ellipse(cx, H - 18, 28, 6, 0, 0, Math.PI * 2);
-      tctx.fill();
-
-      const img = SPRITES[m.sprite] || SPRITES["chibi_mascot.png"];
+    // Melee dash afterimage ghosts
+    afterimages = afterimages.filter((g) => g.alpha > 0.05);
+    for (const g of afterimages) {
+      g.alpha -= 0.09;
+      const img = SPRITES[g.sprite];
       if (img && img.complete && img.naturalWidth > 0) {
-        tctx.save();
-        if (sq.overclockActive) {
-          tctx.shadowColor = "#fbbf24";
-          tctx.shadowBlur = 18;
-        } else if (lunging) {
-          tctx.shadowColor = m.projColor || "#38d9b5";
-          tctx.shadowBlur = 12;
-        }
-        tctx.drawImage(img, cx - 48, H - 114 - hop, 96, 96);
+        tctx.save(); tctx.globalAlpha = g.alpha * 0.55;
+        tctx.filter = "hue-rotate(150deg) brightness(1.6)";
+        tctx.drawImage(img, g.x - 45, H - 108 + (g.yOffset || 0), 90, 90);
         tctx.restore();
       }
-      const shortName = (m.name || "").split("·")[1] || (m.name || "").slice(0, 3);
-      tctx.fillStyle = "rgba(240,246,255,0.88)";
-      tctx.font = "bold 14px sans-serif";
-      tctx.textAlign = "center";
-      tctx.fillText(`${m.roleIcon || ""}${shortName} Lv.${m.lv || 1}`, cx, H - 4);
     }
 
-    const alive = enemies.filter((e) => e.hp > 0);
+    const alive = enemies.filter((e) => !e.dying && !e.removed);
+    const livingHeroes = heroActors.filter((h) => !h.ko);
 
-    // Squad HP Bar above heroes (real survivability & gear check!)
-    const hpRatio = Math.max(0, Math.min(1, squadHp / Math.max(1, squadMaxHp)));
-    tctx.fillStyle = "rgba(0,0,0,0.62)";
-    tctx.beginPath(); tctx.roundRect(18, 6, 250, 12, 6); tctx.fill();
-    tctx.fillStyle = hpRatio > 0.45 ? "#38d9b5" : hpRatio > 0.2 ? "#fbbf24" : "#fb7185";
-    tctx.beginPath(); tctx.roundRect(18, 6, Math.max(0, 250 * hpRatio), 12, 6); tctx.fill();
-    tctx.fillStyle = "#ffffff";
-    tctx.font = "bold 11px sans-serif";
-    tctx.textAlign = "left";
-    tctx.fillText(`❤️ ${Math.ceil(squadHp)} / ${Math.ceil(squadMaxHp)} (减伤${Math.round((sq.dmgReduction || 0) * 100)}%)`, 26, 16);
-
-    // Passive / Priest Healing per second
-    if (alive.length && now - lastHealAt > 1000) {
-      lastHealAt = now;
-      const heal = sq.healPerSec || 25;
-      if (squadHp > 0 && squadHp < squadMaxHp) {
-        squadHp = Math.min(squadMaxHp, squadHp + heal);
-        floatNums.push({ x: 150, y: H - 108, vy: -1.1, alpha: 0.9, text: `+${heal}💚`, color: "#4ade80" });
+    // Handle Squad Wipe & Quantum Revival sequence
+    if (wipeState) {
+      if (wipeState.phase === "ko" && now >= wipeState.until) {
+        wipeState = { phase: "revive", startAt: now, until: now + 650 };
+        window.petAudio?.playRevive();
+        for (const h of heroActors) {
+          h.hp = h.maxHp; h.ko = false; h.x = h.homeX; h.dash = null; h.reviveUntil = now + 700;
+        }
+        for (const en of enemies) {
+          en.hp = en.maxHp; en.dying = false; en.removed = false; en.x = en.targetX + 80;
+        }
+      } else if (wipeState.phase === "revive" && now >= wipeState.until) {
+        wipeState = null;
       }
     }
 
-    // Move & render living enemies
-    for (const en of alive) {
-      if (en.x > en.targetX) en.x = Math.max(en.targetX, en.x - 4.8);
+    // Update Melee Hero Dash-Strike physics!
+    for (const h of heroActors) {
+      if (h.dash && !h.ko) {
+        const elapsed = now - h.dash.startAt;
+        const half = h.dash.dur * 0.45;
+        if (elapsed < half) {
+          // Dash forward to melee target!
+          const p = elapsed / half;
+          h.x = h.homeX + (h.dash.targetX - h.homeX) * p;
+          h.yOffset = -Math.sin(p * Math.PI) * 18;
+          if (Math.random() < 0.55) afterimages.push({ x: h.x, yOffset: h.yOffset, sprite: h.sprite, alpha: 0.9 });
+        } else {
+          if (!h.dash.hitDone) {
+            h.dash.hitDone = true;
+            const tgt = alive.find((e) => e.id === h.dash.targetId) || alive[0];
+            if (tgt) {
+              window.petAudio?.playAttack(h.id, h.dash.isCrit);
+              if (h.dash.skillMode) triggerHeroSkillVfx(h, tgt, h.dash.dmg, h.dash.isCrit, now, alive);
+              else {
+                spawnRing(tgt.x - 16, H - 54, h.projColor || "#fbbf24", 34);
+                damageEnemy(tgt, h.dash.dmg, h.dash.isCrit, now);
+              }
+            }
+          }
+          const backP = Math.min(1, (elapsed - half) / (h.dash.dur - half));
+          h.x = h.dash.targetX + (h.homeX - h.dash.targetX) * backP;
+          h.yOffset = -Math.sin(backP * Math.PI) * 10;
+          if (backP >= 1) { h.x = h.homeX; h.yOffset = 0; h.dash = null; }
+        }
+      } else if (!h.dash) {
+        h.x += (h.homeX - h.x) * 0.2;
+        h.yOffset = 0;
+      }
+      drawHeroActor(tctx, h, now, !!sq.overclockActive);
+    }
+
+    // Passive / Priest Healing per second on lowest-HP living hero
+    if (alive.length && livingHeroes.length && !wipeState && now - lastHealAt > 1000) {
+      lastHealAt = now;
+      const heal = sq.healPerSec || 25;
+      const lowest = livingHeroes.filter((h) => h.hp < h.maxHp).sort((a, b) => (a.hp / a.maxHp) - (b.hp / b.maxHp))[0];
+      if (lowest) {
+        lowest.hp = Math.min(lowest.maxHp, lowest.hp + heal);
+        floatNums.push({ x: lowest.x, y: H - 104, vy: -1.1, alpha: 0.9, text: `+${heal}💚`, color: "#4ade80" });
+      }
+    }
+
+    // Move & draw ALL enemies (both living and multi-stage dying!)
+    for (const en of enemies) {
+      if (!en.dying && !en.removed && en.x > en.targetX) en.x = Math.max(en.targetX, en.x - 5.0);
       drawMonsterSprite(tctx, en, now);
     }
 
-    // Real Enemy Counter-Fire dealing real damage to Squad HP!
-    if (alive.length && !clearing && now - lastEnemyActAt > 1350) {
+    const warningActive = bossWarning && now < bossWarning.until;
+
+    // Real Enemy Counter-Fire prioritizing Frontline Tank/Melee first!
+    if (alive.length && livingHeroes.length && !clearing && !wipeState && !warningActive && now - lastEnemyActAt > 1350) {
       lastEnemyActAt = now;
       for (const en of alive.slice(0, 2)) {
         enemyBolts.push({
@@ -352,20 +720,32 @@
     const nextEnemyBolts = [];
     for (const b of enemyBolts) {
       b.x += b.vx;
-      if (b.x <= 245) {
-        const taken = Math.max(3, Math.round((b.atk || 25) * (1 - (sq.dmgReduction || 0))));
-        squadHp = Math.max(0, squadHp - taken);
-        floatNums.push({ x: 110 + Math.random() * 120, y: H - 94, vy: -1.3, alpha: 1, text: `-${taken}`, color: "#fb7185" });
-        if (squadHp <= 0 && !clearing) {
-          // Defeated! Gear-check wall: reset current wave & prompt player to upgrade gear/runes
-          window.petAudio?.playDefeat();
-          lootToast = "⚠️ 战力不足！请开箱换装 / 强化装备 / 点亮星穹符文！";
-          lootToastUntil = now + 3600;
-          squadHp = squadMaxHp;
-          ultEnergy = 0;
-          enemyBolts = [];
-          for (const en of enemies) { en.hp = en.maxHp; en.x = en.targetX + 90; }
-          break;
+      // Pick frontline living hero (rightmost x first = Tank/Melee absorbs hits!)
+      const frontTarget = [...livingHeroes].sort((a, b2) => b2.homeX - a.homeX)[0];
+      if (!frontTarget) continue;
+      if (b.x <= frontTarget.homeX + 26) {
+        const shieldBonus = now < frontTarget.shieldUntil ? 0.20 : 0;
+        const dr = Math.min(0.85, (sq.dmgReduction || 0) + shieldBonus);
+        const taken = Math.max(3, Math.round((b.atk || 25) * (1 - dr)));
+        frontTarget.hp = Math.max(0, frontTarget.hp - taken);
+        frontTarget.hitUntil = now + 110;
+        floatNums.push({ x: frontTarget.x, y: H - 96, vy: -1.3, alpha: 1, text: `-${taken}`, color: "#fb7185" });
+        if (frontTarget.hp <= 0 && !frontTarget.ko) {
+          frontTarget.ko = true;
+          frontTarget.koAt = now;
+          frontTarget.dash = null;
+          spawnShatter(frontTarget.x, H - 50, "#fb7185", 16);
+          addShake(4);
+          // Check if ALL heroes are KO -> Full Wipe & Revival Sequence!
+          if (!heroActors.some((h) => !h.ko)) {
+            wipeState = { phase: "ko", startAt: now, until: now + 1100 };
+            enemyBolts = [];
+            ultEnergy = 0;
+            window.petAudio?.playDefeat();
+            lootToast = "💀 战阵瓦解！请开箱换装 / 强化装备 / 点亮星穹符文！";
+            lootToastUntil = now + 3400;
+            break;
+          }
         }
         continue;
       }
@@ -375,36 +755,55 @@
     }
     enemyBolts = nextEnemyBolts;
 
-    // Squad auto-fire with true balanced per-hit damage, 6-class SFX, Ultimate Energy Bar & Orbital Laser Capstone
+    // Squad Auto-Combat: Melee dashes in close, Ranged fires from backline! Every 3rd attack = Signature Class Skill!
     const interval = Math.max(220, Math.round(700 / (sq.spdMult || 1) / (sq.overclockActive ? 1.55 : 1)));
-    if (alive.length && !clearing && !(rl.pendingRelicObjs?.length) && now - lastAttackAt > interval) {
+    if (alive.length && livingHeroes.length && !clearing && !wipeState && !warningActive && !(rl.pendingRelicObjs?.length) && now - lastAttackAt > interval) {
       lastAttackAt = now;
       attackCounter++;
-      const shooterIdx = Math.floor(Math.random() * count);
-      const shooter = members[shooterIdx];
-      heroLungeUntil[shooterIdx] = now + 130;
+      const ready = livingHeroes.filter((h) => !h.dash);
+      const shooter = ready.length ? ready[attackCounter % ready.length] : livingHeroes[0];
+      shooter.atkCount = (shooter.atkCount || 0) + 1;
+      const skillMode = shooter.atkCount % 3 === 0;
       const target = alive[0];
       const isCrit = Math.random() * 100 < (sq.critChance || 15);
       const critM = isCrit ? (sq.critMult || 1.65) : 1.0;
       const bossM = target.isBoss ? (sq.bossDmgMult || 1.0) : 1.0;
       const dmg = Math.max(12, Math.round((sq.dps || 120) * 0.52 * critM * bossM * (0.92 + Math.random() * 0.16)));
-      window.petAudio?.playAttack(shooter?.id, isCrit);
-      projectiles.push({
-        x: 96 + shooterIdx * 90, y: H - 66, vx: 20,
-        targetId: target.id, dmg, isCrit,
-        color: sq.overclockActive ? "#fbbf24" : (shooter?.projColor || mapTheme.accent),
-      });
+
+      if (shooter.isMelee) {
+        // MELEE HERO: Physically dash right up to the enemy!
+        shooter.dash = {
+          targetId: target.id,
+          targetX: Math.max(shooter.homeX + 70, target.x - 62),
+          startAt: now,
+          dur: 380,
+          hitDone: false,
+          dmg,
+          isCrit,
+          skillMode,
+        };
+      } else {
+        // RANGED HERO: Cast/shoot from Backline!
+        window.petAudio?.playAttack(shooter.id, isCrit);
+        projectiles.push({
+          x: shooter.x + 28, y: H - 64, vx: 21,
+          hero: shooter, targetId: target.id, dmg, isCrit, skillMode,
+          color: sq.overclockActive ? "#fbbf24" : (shooter.projColor || mapTheme.accent),
+        });
+      }
 
       // Capstone: 星穹轨道炮 (every 5th attack)
       if (sq.orbitalLaser && attackCounter % 5 === 0) {
         orbitalBeams.push({ x: target.x, alpha: 1 });
+        addShake(4.5);
         damageEnemy(target, Math.round((sq.dps || 120) * 1.9), true, now);
       }
 
-      // Charge Squad Ultimate Energy Bar (0 -> 100%)
+      // Charge Squad Ultimate Energy Bar
       ultEnergy = Math.min(100, ultEnergy + 8 * (sq.ultChargeMult || 1));
       if (ultEnergy >= 100) {
         ultEnergy = 0;
+        addShake(6.5);
         window.petAudio?.playUlt();
         shockwaves.push({ x: 180, alpha: 1 });
         const ultDmg = Math.round((sq.dps || 120) * 2.1);
@@ -414,26 +813,34 @@
       }
     }
 
+    // Update Ranged Projectiles with distinct class visuals
     const nextProj = [];
     for (const pr of projectiles) {
       pr.x += pr.vx;
       const tgt = alive.find((e) => e.id === pr.targetId) || alive[0];
-      if (!tgt || pr.x >= tgt.x - 26) {
-        if (tgt) damageEnemy(tgt, pr.dmg, pr.isCrit, now);
+      if (!tgt || pr.x >= tgt.x - 24) {
+        if (tgt) {
+          if (pr.skillMode) triggerHeroSkillVfx(pr.hero, tgt, pr.dmg, pr.isCrit, now, alive);
+          else damageEnemy(tgt, pr.dmg, pr.isCrit, now);
+        }
         continue;
       }
       tctx.save();
-      tctx.fillStyle = pr.color;
-      tctx.shadowColor = pr.color;
-      tctx.shadowBlur = 14;
-      tctx.beginPath(); tctx.roundRect(pr.x - 16, pr.y - 4, 32, 8, 4); tctx.fill();
+      tctx.fillStyle = pr.color; tctx.shadowColor = pr.color; tctx.shadowBlur = 14;
+      if (pr.hero?.id === "hero_mage") {
+        tctx.beginPath(); tctx.arc(pr.x, pr.y, pr.skillMode ? 11 : 7, 0, Math.PI * 2); tctx.fill();
+      } else if (pr.hero?.id === "hero_priest") {
+        tctx.beginPath(); tctx.ellipse(pr.x, pr.y, 11, 6, 0.3, 0, Math.PI * 2); tctx.fill();
+      } else {
+        tctx.beginPath(); tctx.roundRect(pr.x - 16, pr.y - 3.5, 32, 7, 3.5); tctx.fill();
+      }
       tctx.restore();
       nextProj.push(pr);
     }
     projectiles = nextProj;
 
-    // Stage clear -> settle rewards, chest drop & next stage!
-    if (enemies.length && !enemies.some((e) => e.hp > 0) && !clearing) {
+    // Wait until ALL enemies finish their multi-stage death animations before clearing wave!
+    if (enemies.length && enemies.every((e) => e.removed) && !clearing) {
       clearing = true;
       window.pet.invoke("pet:rlWaveClear", { hadGoblin: hadGoblinInWave }).then((res) => {
         if (res?.droppedChest) { spawnLootPillar(W - 220, res.droppedChest.color); window.petAudio?.playChest(); }
@@ -443,67 +850,62 @@
       }).catch(() => { clearing = false; });
     }
 
-    // Orbital Laser Beams (Capstone VFX)
+    // Class Skill VFX, Rings, Orbital Beams, Shockwaves, Lightnings, Sparks & Physical Pickups
+    renderSkillVfx(tctx, now);
+
+    rings = rings.filter((r) => r.alpha > 0.04);
+    for (const r of rings) {
+      r.r += (r.maxR - r.r) * 0.18; r.alpha -= 0.06;
+      tctx.save(); tctx.globalAlpha = r.alpha; tctx.strokeStyle = r.color; tctx.lineWidth = 4;
+      tctx.beginPath(); tctx.arc(r.x, r.y, r.r, 0, Math.PI * 2); tctx.stroke(); tctx.restore();
+    }
+
+    pickups = pickups.filter((p) => p.alpha > 0.05);
+    for (const p of pickups) {
+      const age = now - p.bornAt;
+      if (age < 420) {
+        p.x += p.vx; p.y += p.vy; p.vy += 0.35;
+        if (p.y > H - 22) { p.y = H - 22; p.vy *= -0.45; p.vx *= 0.7; }
+      } else {
+        // Magnet-fly toward top bar!
+        p.x += (180 - p.x) * 0.16; p.y += (12 - p.y) * 0.16;
+        if (p.y < 24) p.alpha = 0;
+      }
+      tctx.save();
+      tctx.fillStyle = p.kind === "chip" ? "#c084fc" : "#fde047";
+      tctx.shadowColor = tctx.fillStyle; tctx.shadowBlur = 10;
+      tctx.beginPath(); tctx.arc(p.x, p.y, 5, 0, Math.PI * 2); tctx.fill();
+      tctx.restore();
+    }
+
     orbitalBeams = orbitalBeams.filter((b) => b.alpha > 0.04);
     for (const b of orbitalBeams) {
       b.alpha -= 0.055;
-      tctx.save();
-      tctx.globalAlpha = b.alpha;
+      tctx.save(); tctx.globalAlpha = b.alpha;
       const og = tctx.createLinearGradient(b.x - 18, 0, b.x + 18, 0);
-      og.addColorStop(0, "transparent");
-      og.addColorStop(0.5, "#fb7185");
-      og.addColorStop(1, "transparent");
-      tctx.fillStyle = og;
-      tctx.fillRect(b.x - 18, 0, 36, H - 18);
-      tctx.fillStyle = "#fef08a";
-      tctx.fillRect(b.x - 4, 0, 8, H - 18);
-      tctx.restore();
+      og.addColorStop(0, "transparent"); og.addColorStop(0.5, "#fb7185"); og.addColorStop(1, "transparent");
+      tctx.fillStyle = og; tctx.fillRect(b.x - 18, 0, 36, H - 18);
+      tctx.fillStyle = "#fef08a"; tctx.fillRect(b.x - 4, 0, 8, H - 18); tctx.restore();
     }
 
-    // Team Ultimate Shockwave Sweep
     shockwaves = shockwaves.filter((w) => w.alpha > 0.04);
     for (const w of shockwaves) {
       w.x += 34; w.alpha -= 0.045;
-      tctx.save();
-      tctx.globalAlpha = w.alpha;
+      tctx.save(); tctx.globalAlpha = w.alpha;
       const sg = tctx.createLinearGradient(w.x - 60, 0, w.x + 16, 0);
-      sg.addColorStop(0, "transparent");
-      sg.addColorStop(0.7, "#38d9b5");
-      sg.addColorStop(1, "#fef08a");
-      tctx.fillStyle = sg;
-      tctx.fillRect(w.x - 60, 0, 76, H);
-      tctx.restore();
+      sg.addColorStop(0, "transparent"); sg.addColorStop(0.7, "#38d9b5"); sg.addColorStop(1, "#fef08a");
+      tctx.fillStyle = sg; tctx.fillRect(w.x - 60, 0, 76, H); tctx.restore();
     }
 
-    // Ultimate Energy Progress Bar along bottom edge
-    tctx.fillStyle = "rgba(0,0,0,0.5)";
-    tctx.fillRect(0, H - 4, W, 4);
-    const ug = tctx.createLinearGradient(0, 0, W, 0);
-    ug.addColorStop(0, "#38d9b5");
-    ug.addColorStop(1, "#fbbf24");
-    tctx.fillStyle = ug;
-    tctx.fillRect(0, H - 4, W * (ultEnergy / 100), 4);
-
-    // Click lightning VFX
     lightnings = lightnings.filter((l) => l.alpha > 0.05);
     for (const l of lightnings) {
       l.alpha -= 0.08;
-      tctx.save();
-      tctx.globalAlpha = l.alpha;
-      tctx.strokeStyle = "#5ef5d3";
-      tctx.lineWidth = 5;
-      tctx.shadowColor = "#38d9b5";
-      tctx.shadowBlur = 18;
-      tctx.beginPath();
-      tctx.moveTo(l.x, 0);
-      tctx.lineTo(l.x - 12, H * 0.35);
-      tctx.lineTo(l.x + 10, H * 0.65);
-      tctx.lineTo(l.x, H - 24);
-      tctx.stroke();
-      tctx.restore();
+      tctx.save(); tctx.globalAlpha = l.alpha; tctx.strokeStyle = "#5ef5d3"; tctx.lineWidth = 5;
+      tctx.shadowColor = "#38d9b5"; tctx.shadowBlur = 18;
+      tctx.beginPath(); tctx.moveTo(l.x, 0); tctx.lineTo(l.x - 12, H * 0.35); tctx.lineTo(l.x + 10, H * 0.65); tctx.lineTo(l.x, H - 24);
+      tctx.stroke(); tctx.restore();
     }
 
-    // Shatter sparks
     sparks = sparks.filter((p) => p.alpha > 0.04);
     for (const p of sparks) {
       p.x += p.vx; p.y += p.vy; p.vy += 0.16; p.alpha -= 0.03;
@@ -511,42 +913,85 @@
       tctx.beginPath(); tctx.arc(p.x, p.y, p.r, 0, Math.PI * 2); tctx.fill(); tctx.restore();
     }
 
-    // Floating damage numbers
     floatNums = floatNums.filter((f) => f.alpha > 0.04);
     for (const f of floatNums) {
-      f.y += f.vy; f.alpha -= 0.026;
+      f.y += f.vy; f.alpha -= 0.025;
       tctx.save(); tctx.globalAlpha = f.alpha; tctx.fillStyle = f.color;
-      tctx.font = "bold 20px sans-serif"; tctx.textAlign = "center";
+      tctx.font = "bold 19px sans-serif"; tctx.textAlign = "center";
       tctx.fillText(f.text, f.x, f.y); tctx.restore();
     }
 
-    // Loot toast
-    if (lootToast && now < lootToastUntil) {
+    // Live Combo Counter on top-right
+    if (comboCount >= 3 && now < comboUntil) {
       tctx.save();
-      tctx.fillStyle = "rgba(8,14,26,0.92)";
-      tctx.strokeStyle = mapTheme.accent;
-      tctx.lineWidth = 2;
+      tctx.fillStyle = "#fde047"; tctx.shadowColor = "#f59e0b"; tctx.shadowBlur = 12;
+      tctx.font = "900 20px sans-serif"; tctx.textAlign = "right";
+      tctx.fillText(`🔥 ${comboCount} COMBO!`, W - 16, 26);
+      tctx.restore();
+    } else if (now >= comboUntil) {
+      comboCount = 0;
+    }
+
+    // === EPIC BOSS WARNING OVERLAY ===
+    if (warningActive) {
+      const pulse = 0.55 + 0.45 * Math.sin(now * 0.022);
+      tctx.save();
+      tctx.fillStyle = `rgba(180, 20, 45, ${(0.24 * pulse).toFixed(2)})`;
+      tctx.fillRect(0, 0, W, H);
+      // Hazard stripes top & bottom
+      tctx.fillStyle = "#fbbf24";
+      const stScroll = (now * 0.18) % 48;
+      for (let x = -stScroll; x < W + 48; x += 48) {
+        tctx.fillRect(x, 0, 24, 9);
+        tctx.fillRect(W - x, H - 13, 24, 9);
+      }
+      tctx.fillStyle = "rgba(10, 8, 18, 0.88)";
+      tctx.fillRect(W / 2 - 280, H / 2 - 26, 560, 52);
+      tctx.strokeStyle = "#fb7185"; tctx.lineWidth = 2.5;
+      tctx.strokeRect(W / 2 - 280, H / 2 - 26, 560, 52);
+      tctx.fillStyle = "#fde047"; tctx.font = "900 24px sans-serif"; tctx.textAlign = "center";
+      tctx.fillText(`⚠️ WARNING · ${bossWarning.isChapterBoss ? "👑章节BOSS" : "⚡精英首领"}【${bossWarning.name}】来袭！`, W / 2, H / 2 + 8);
+      tctx.restore();
+    }
+
+    // Wipe Red Vignette
+    if (wipeState?.phase === "ko") {
+      tctx.fillStyle = "rgba(220, 38, 38, 0.22)";
+      tctx.fillRect(0, 0, W, H);
+    }
+
+    // Ultimate Energy Bar along bottom edge
+    tctx.fillStyle = "rgba(0,0,0,0.55)"; tctx.fillRect(0, H - 4, W, 4);
+    const ug = tctx.createLinearGradient(0, 0, W, 0);
+    ug.addColorStop(0, "#38d9b5"); ug.addColorStop(1, "#fbbf24");
+    tctx.fillStyle = ug; tctx.fillRect(0, H - 4, W * (ultEnergy / 100), 4);
+
+    // Loot Toast
+    if (lootToast && now < lootToastUntil && !warningActive) {
+      tctx.save();
+      tctx.fillStyle = "rgba(8,14,26,0.92)"; tctx.strokeStyle = mapTheme.accent; tctx.lineWidth = 2;
       tctx.beginPath(); tctx.roundRect(W / 2 - 240, 4, 480, 30, 9); tctx.fill(); tctx.stroke();
       tctx.fillStyle = "#8efbe2"; tctx.font = "bold 17px sans-serif"; tctx.textAlign = "center";
       tctx.fillText(lootToast, W / 2, 25); tctx.restore();
     }
+
+    tctx.restore();
   }
 
-  // Click anywhere on battlefield to drop Cyber-Lightning AoE Strike (Capstone: all enemies + 3s mini-overclock!)
+  // Click battlefield -> Cyber-Lightning Strike!
   tbCanvas.addEventListener("click", () => {
-    const alive = enemies.filter((e) => e.hp > 0);
-    if (!alive.length || clearing) return;
+    const alive = enemies.filter((e) => !e.dying && !e.removed);
+    if (!alive.length || clearing || wipeState) return;
     const sq = snap?.roguelike?.squad || { dps: 120 };
     window.petAudio?.playLightning();
+    addShake(3.2);
     const now = performance.now();
     const targets = sq.aoeLightning ? alive : alive.slice(0, 2);
     for (const en of targets) {
       lightnings.push({ x: en.x, alpha: 1 });
       damageEnemy(en, Math.round((sq.dps || 120) * (sq.aoeLightning ? 0.9 : 0.55)), true, now);
     }
-    if (sq.aoeLightning) {
-      window.pet.invoke("pet:rlMiniOverclock").catch(() => {});
-    }
+    if (sq.aoeLightning) window.pet.invoke("pet:rlMiniOverclock").catch(() => {});
   });
 
   function renderSingle(now) {
@@ -591,11 +1036,8 @@
   bindDrag(document.getElementById("tb-drag"));
   bindDrag(stage);
 
-  // Clicking 🗺️选图 opens the 7x12 Chapter & Stage Selector Modal in Sanctuary!
   document.getElementById("tb-map").onclick = () => window.pet.invoke("pet:openSanctuary", "roguelike:map");
-  // Clicking ✨符文 opens the standalone Constellation Rune Tree Window!
   document.getElementById("tb-runes").onclick = () => window.pet.invoke("pet:openRunes");
-  // Clicking 🎁箱 opens the Chest Opener in Sanctuary!
   document.getElementById("tb-chests").onclick = () => window.pet.invoke("pet:openSanctuary", "roguelike:chests");
   document.getElementById("tb-bgm").onclick = () => window.pet.invoke("pet:rlToggleBgm");
   document.getElementById("tb-sound").onclick = () => window.pet.invoke("pet:rlToggleSound");
