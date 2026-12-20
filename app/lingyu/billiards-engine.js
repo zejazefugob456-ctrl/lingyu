@@ -411,7 +411,96 @@ function refineBall1px(bmp, width, height, approxX, approxY, approxR, feltHsv) {
 }
 
 /**
+ * Cue-Stick & Aim-Line Immune Solid White Cue Ball Detector:
+ * Even when a 300px wooden cue stick and 1-2px white aiming guidelines directly touch
+ * the white cue ball during the player's turn, morphological core erosion eliminates
+ * thin lines, hollow aiming rings, and brown cue sticks—leaving ONLY the solid white cue ball!
+ */
+function findCueBallDirect(bmp, width, height, table, expectedR) {
+  const { x0, y0, x1, y1, tw } = table;
+  const R = Math.max(4, expectedR || tw * 0.015);
+  const coreOff = Math.max(2, Math.round(R * 0.42));
+  const pad = Math.max(6, Math.round(R * 0.9));
+  const sx0 = Math.max(coreOff, (x0 + pad) | 0);
+  const sy0 = Math.max(coreOff, (y0 + pad) | 0);
+  const sx1 = Math.min(width - 1 - coreOff, (x1 - pad) | 0);
+  const sy1 = Math.min(height - 1 - coreOff, (y1 - pad) | 0);
+
+  const isBrightWhite = (px, py) => {
+    const o = (py * width + px) * 4;
+    const b = bmp[o], g = bmp[o + 1], r = bmp[o + 2];
+    const mx = r > g ? (r > b ? r : b) : (g > b ? g : b);
+    const mn = r < g ? (r < b ? r : b) : (g < b ? g : b);
+    return mn >= 150 && mx - mn <= 46;
+  };
+
+  // Eroded solid-white core pixels (2px stride for <2ms speed)
+  const pts = [];
+  for (let y = sy0; y <= sy1; y += 2) {
+    for (let x = sx0; x <= sx1; x += 2) {
+      if (
+        isBrightWhite(x, y) &&
+        isBrightWhite(x - coreOff, y) &&
+        isBrightWhite(x + coreOff, y) &&
+        isBrightWhite(x, y - coreOff) &&
+        isBrightWhite(x, y + coreOff)
+      ) {
+        pts.push([x, y]);
+      }
+    }
+  }
+  if (!pts.length) return null;
+
+  // Cluster surviving core pixels (within 2.2*R) and pick the densest solid circular cluster
+  const clusters = [];
+  const mergeDist = Math.max(8, R * 2.2);
+  for (const [px, py] of pts) {
+    let joined = false;
+    for (const c of clusters) {
+      if (Math.hypot(px - c.sx / c.n, py - c.sy / c.n) <= mergeDist) {
+        c.sx += px;
+        c.sy += py;
+        c.n++;
+        joined = true;
+        break;
+      }
+    }
+    if (!joined) clusters.push({ sx: px, sy: py, n: 1 });
+  }
+  clusters.sort((a, b) => b.n - a.n);
+  const best = clusters[0];
+  if (!best || best.n < 2) return null;
+
+  // Sub-pixel 1px refinement over bright white pixels within 1.15*R of cluster centroid
+  const approxX = best.sx / best.n;
+  const approxY = best.sy / best.n;
+  const refR = Math.ceil(R * 1.15);
+  let rx = 0, ry = 0, rn = 0;
+  for (let y = Math.max(0, Math.floor(approxY - refR)); y <= Math.min(height - 1, Math.ceil(approxY + refR)); y++) {
+    for (let x = Math.max(0, Math.floor(approxX - refR)); x <= Math.min(width - 1, Math.ceil(approxX + refR)); x++) {
+      if ((x - approxX) ** 2 + (y - approxY) ** 2 > refR * refR) continue;
+      if (isBrightWhite(x, y)) {
+        rx += x;
+        ry += y;
+        rn++;
+      }
+    }
+  }
+  if (rn < 10) return null;
+  return {
+    x: Number((rx / rn).toFixed(1)),
+    y: Number((ry / rn).toFixed(1)),
+    r: Number(Math.max(R * 0.85, Math.min(R * 1.15, Math.sqrt(rn / Math.PI) * 1.08)).toFixed(1)),
+    color: "white",
+    group: "cue",
+    whiteFrac: 1.0,
+  };
+}
+
+/**
  * Detect cue ball and all colored target balls inside the felt with shadow-immune 1px centroids.
+ * Strips 1-2px white aiming guidelines so target balls never merge with aim lines,
+ * and falls back to cue-stick-immune solid-white core detection for the cue ball!
  */
 function detectBalls(bmp, width, height, table) {
   const { x0, y0, x1, y1, tw, felt } = table;
@@ -432,7 +521,18 @@ function detectBalls(bmp, width, height, table) {
     for (let gx = 0; gx < gw; gx++) {
       const px = sx0 + (gx << 1);
       const o = row + px * 4;
-      if (!matchesFelt(bmp[o + 2], bmp[o + 1], bmp[o], feltHsv)) {
+      const b = bmp[o], g = bmp[o + 1], r = bmp[o + 2];
+      if (!matchesFelt(r, g, b, feltHsv)) {
+        // Strip thin 1-2px bright white aiming guidelines (felt on opposite sides within ±3px)
+        const mx = r > g ? (r > b ? r : b) : (g > b ? g : b);
+        const mn = r < g ? (r < b ? r : b) : (g < b ? g : b);
+        if (mn >= 165 && mx - mn <= 45 && px >= 3 && px + 3 < width && py >= 3 && py + 3 < height) {
+          const oL = row + (px - 3) * 4, oR = row + (px + 3) * 4;
+          const oU = ((py - 3) * width + px) * 4, oD = ((py + 3) * width + px) * 4;
+          const thinH = matchesFelt(bmp[oL + 2], bmp[oL + 1], bmp[oL], feltHsv) && matchesFelt(bmp[oR + 2], bmp[oR + 1], bmp[oR], feltHsv);
+          const thinV = matchesFelt(bmp[oU + 2], bmp[oU + 1], bmp[oU], feltHsv) && matchesFelt(bmp[oD + 2], bmp[oD + 1], bmp[oD], feltHsv);
+          if (thinH || thinV) continue;
+        }
         mask[gy * gw + gx] = 1;
       }
     }
@@ -519,8 +619,14 @@ function detectBalls(bmp, width, height, table) {
       cueIdx = i;
     }
   }
-  const cue = cueIdx >= 0 ? activeBalls[cueIdx] : null;
-  const targets = activeBalls.filter((_, i) => i !== cueIdx);
+  let cue = cueIdx >= 0 ? activeBalls[cueIdx] : null;
+  // Cue-stick-immune fallback: if the cue stick merged with the white cue ball in BFS,
+  // find the solid white cue ball directly via morphological core erosion!
+  if (!cue) {
+    cue = findCueBallDirect(bmp, width, height, table, medianR);
+  }
+  // NEVER include white balls / white aiming rings in targets (prevents shooting at white!)
+  const targets = activeBalls.filter((b, i) => i !== cueIdx && b.color !== "white");
   return { cue, targets, radius: medianR };
 }
 
