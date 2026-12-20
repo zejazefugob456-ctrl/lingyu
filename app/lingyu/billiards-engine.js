@@ -1105,13 +1105,13 @@ function optimizeShotsWithPhysicsRollout(table, cue, targets, radius, shots) {
         const center = rolloutShotPhysics(table, cue, targets, s.target, radius, ang, spd);
         if (!center.ok) continue;
 
-        // Hard anti-scratch & anti-foul envelope: 0.75x / 1.30x speed + ±1.2° drift must NEVER scratch or foul!
+        // Hard anti-scratch & anti-foul envelope: 0.75x / 1.30x speed + ±0.85° drift must NEVER scratch or foul!
         const fastCheck = rolloutShotPhysics(table, cue, targets, s.target, radius, ang, Math.min(36, spd * 1.30));
         if (fastCheck.cueScratched || fastCheck.illegalPotted) continue;
         const slowCheck = rolloutShotPhysics(table, cue, targets, s.target, radius, ang, Math.max(9, spd * 0.75));
         if (slowCheck.cueScratched || slowCheck.illegalPotted) continue;
-        const driftL = rolloutShotPhysics(table, cue, targets, s.target, radius, ang - (1.2 * Math.PI) / 180, spd);
-        const driftR = rolloutShotPhysics(table, cue, targets, s.target, radius, ang + (1.2 * Math.PI) / 180, spd);
+        const driftL = rolloutShotPhysics(table, cue, targets, s.target, radius, ang - (0.85 * Math.PI) / 180, spd);
+        const driftR = rolloutShotPhysics(table, cue, targets, s.target, radius, ang + (0.85 * Math.PI) / 180, spd);
         if (driftL.cueScratched || driftR.cueScratched || driftL.illegalPotted || driftR.illegalPotted) continue;
 
         // Symmetric pocket-acceptance window verification (±0.50°, ±1.00°, ±1.35°)
@@ -1267,13 +1267,23 @@ function computeShootAction(shot, table, width, height, power = "auto", calibrat
     const effDistNorm = (shot.distCG + shot.distTP / cosCut) / Math.max(1, table.tw);
     const spdMul = Math.min(1.18, Number(shot.recommendedSpeedMul) || 1.0);
     pullPx = Math.max(55, Math.min(table.tw * 0.28, table.tw * (0.08 + effDistNorm * 0.13) * spdMul));
-    let rawHold = (420 + effDistNorm * 245) * spdMul * powerScale;
-    if ((shot.cutAngleDeg || 0) < 12 && shot.bankWall !== "开球" && effDistNorm < 0.70) {
-      rawHold = Math.min(rawHold, 530);
+    const isSoftSafety =
+      shot.bankWall === "防守" &&
+      !/解球/.test(String(shot.pocket?.name || ""));
+    if (isSoftSafety) {
+      // Gentle controlled defensive touch (260ms..460ms) so safety shots NEVER smash balls open!
+      const safetyDistNorm = Math.min(1.0, (shot.distCG || 200) / Math.max(1, table.tw));
+      const rawSoft = (250 + safetyDistNorm * 210) * Math.max(0.65, spdMul) * powerScale;
+      holdMs = Math.round(Math.max(260, Math.min(460, rawSoft)));
+    } else {
+      let rawHold = (420 + effDistNorm * 245) * spdMul * powerScale;
+      if ((shot.cutAngleDeg || 0) < 12 && shot.bankWall !== "开球" && effDistNorm < 0.70) {
+        rawHold = Math.min(rawHold, 530);
+      }
+      // Live PocketRPG sweet-spot cap: 680ms max on pot shots prevents high-speed jaw rattle-outs!
+      const maxHold = shot.bankWall === "防守" || shot.bankWall === "开球" ? 720 : 680;
+      holdMs = Math.round(Math.max(420, Math.min(maxHold, rawHold)));
     }
-    // Live PocketRPG sweet-spot cap: 680ms max on pot shots prevents high-speed jaw rattle-outs!
-    const maxHold = shot.bankWall === "防守" || shot.bankWall === "开球" ? 720 : 680;
-    holdMs = Math.round(Math.max(420, Math.min(maxHold, rawHold)));
   }
   // Start pull-back co-linearly from aimPt strictly along -cueVec so cue stick NEVER rotates off-angle!
   const endX = Number(
