@@ -364,6 +364,11 @@ function refineBall1px(bmp, width, height, approxX, approxY, approxR, feltHsv) {
 
   let sumX = 0, sumY = 0, count = 0;
 
+  // First pass: check if this is a dark/black ball by sampling inner center luma
+  const centerO = (Math.round(approxY) * width + Math.round(approxX)) * 4;
+  const centerLuma = (bmp[centerO] * 29 + bmp[centerO + 1] * 150 + bmp[centerO + 2] * 77) >> 8;
+  const isDarkBall = centerLuma < 44;
+
   for (let y = y0; y <= y1; y++) {
     const row = y * width * 4;
     for (let x = x0; x <= x1; x++) {
@@ -372,6 +377,11 @@ function refineBall1px(bmp, width, height, approxX, approxY, approxR, feltHsv) {
       // Exclude both bright felt AND darker green drop-shadow pixels on the felt!
       if (matchesFelt(r, g, b, feltHsv)) continue;
       if (g > r * 1.15 && g > b * 1.15 && g < 92) continue;
+      // For non-black balls, exclude dark outer 3D drop-shadow rim (luma < 38) so centroid & radius aren't shifted!
+      if (!isDarkBall) {
+        const luma = (b * 29 + g * 150 + r * 77) >> 8;
+        if (luma < 38) continue;
+      }
       sumX += x;
       sumY += y;
       count++;
@@ -1097,7 +1107,15 @@ function optimizeShotsWithPhysicsRollout(table, cue, targets, radius, shots) {
 function analyzeBilliardsFrame(bmp, width, height, filter = {}, calibration = null) {
   const table = detectTableFelt(bmp, width, height);
   if (!table) return null;
-  const { cue, targets, radius, redPack } = detectBalls(bmp, width, height, table);
+  const { cue, targets, radius: detectedR, redPack } = detectBalls(bmp, width, height, table);
+  // Exact physical collision radius calibration:
+  // On QQ 2D Snooker (aspect ~ 1.89), 5 touching reds measure exactly 149px on a 1156px table -> R_true = 0.01289 * tw!
+  // Eliminates +2.1px outer shadow inflation that previously caused 8.1 deg cut-angle errors on 30 deg cuts!
+  const isQQSnooker =
+    isSnookerFrame(targets, "", redPack) &&
+    table.tw / Math.max(1, table.th) >= 1.80 &&
+    table.tw / Math.max(1, table.th) <= 1.98;
+  const radius = isQQSnooker ? Number((table.tw * 0.01289).toFixed(2)) : detectedR;
   if (!cue || (!targets.length && !redPack)) return { table, cue, targets, radius, redPack, shots: [] };
   const rawShots = solveBestShots(table, cue, targets, radius, filter, calibration, { bmp, width, height });
   const verifiedShots = optimizeShotsWithPhysicsRollout(table, cue, targets, radius, rawShots);
