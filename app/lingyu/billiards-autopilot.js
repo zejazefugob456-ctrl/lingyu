@@ -213,6 +213,8 @@ async function runBilliardsAutopilot({
     const is1v1Snooker = snooker && /pocketrpg|2d桌球|斯诺克/i.test(title);
     if (turnSide === "right" || ((seenTurnArrow || is1v1Snooker) && turnSide !== "left")) {
       unknownTurnStreak++;
+      // If we waited for opponent's turn/break-off, opening placement belongs to opponent — never misclick D-zone!
+      if (unknownTurnStreak >= 3 && placements === 0) placements = 1;
       if (unknownTurnStreak === 1 || unknownTurnStreak % 8 === 0) {
         trace("wait_opponent", { cycle, turnSide, unknownTurnStreak });
       }
@@ -281,6 +283,33 @@ async function runBilliardsAutopilot({
         };
       }
       if (place) {
+        // ZERO-CLICK BALL-IN-HAND PROBE:
+        // Move cursor to D-zone WITHOUT clicking first! Only if the white ball ACTUALLY follows the cursor
+        // (or no cue ball existed) do we left-click to place it. Prevents EVER misfiring during normal play!
+        if (analysis.cue && placementReason !== "no_cue") {
+          const probeSt = await safeAct([
+            { action: "move", x: place.placeNorm.x, y: place.placeNorm.y, effect: "none" },
+            { action: "wait", ms: 160, effect: "none" },
+          ], "probe_ball_in_hand");
+          if (probeSt === "cancelled") {
+            return { done: true, message: `🎱 已停止自动驾驶（共击球 ${shotsFired} 杆 · 进袋 ${learner.hits}/${learner.hits + learner.misses}）` };
+          }
+          const probeRaw = await captureFrame();
+          const probeA = probeRaw?.bitmap
+            ? analyzeBilliardsFrame(probeRaw.bitmap, probeRaw.width, probeRaw.height, {}, cal)
+            : null;
+          const cueFollowed =
+            !probeA?.cue ||
+            Math.hypot(probeA.cue.x - place.placePx.x, probeA.cue.y - place.placePx.y) < analysis.radius * 2.8;
+          if (!cueFollowed) {
+            placements = Math.max(1, placements);
+            trace("probe_not_ball_in_hand", { cycle, placementReason, cuePos: probeA.cue });
+            // Cue ball is already locked on table — proceed directly to real shot calculation!
+            needsBallPlacement = false;
+          }
+        }
+      }
+      if (needsBallPlacement && place) {
         placements++;
         trace("place_cue", { cycle, placeNorm: place.placeNorm, placementReason });
         onStatus?.(`🎱 ${snooker ? "斯诺克D区" : "自由球"}精准落位确认中…`);
@@ -307,8 +336,10 @@ async function runBilliardsAutopilot({
         settledStreak = 0;
         continue;
       }
-      await delay(500);
-      continue;
+      if (needsBallPlacement) {
+        await delay(500);
+        continue;
+      }
     }
 
     // 3. Determine legally required target ball (auto-switch to clearance if no reds remain!)
