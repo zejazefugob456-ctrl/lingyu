@@ -1840,8 +1840,8 @@ function computeSafetyShot(table, cue, targets, radius, reqColor, width, height)
     }
   }
 
-  // Pass 3: 2-Cushion Grandmaster Full-360° Escape (when 1-cushion is blocked by middle pockets or balls!)
-  if (!best || best.score < 350) {
+  // Pass 3: 2-Cushion Grandmaster Full-360° Escape ONLY when BOTH Pass 1 (direct) and Pass 2 (1-cushion) found NO solution!
+  if (!best) {
     const t0 = sortedLegal[0];
     if (t0) {
       for (const envDeg of [0.75, 0.40]) {
@@ -1851,7 +1851,7 @@ function computeSafetyShot(table, cue, targets, radius, reqColor, width, height)
             evalCandidateAngle(t0, ang, spd, spdMul, "两库大师解球", envDeg, 0.86, 1.15);
           }
         }
-        if (best && best.score >= 350) break;
+        if (best) break;
       }
     }
   }

@@ -200,27 +200,27 @@ async function runBilliardsAutopilot({
       continue;
     }
 
-    // 1b. STRICT 1v1 TURN GATE:
-    // On QQ 2D Snooker (1v1), the left yellow arrow ("left") is 100% reliably lit ONLY during OUR turn.
-    // Once we have seen a turn arrow in this match, ANY non-"left" frame ("right" or "unknown") is opponent's turn
-    // or transition animation — wait patiently and NEVER fire phantom shots or increment shotsFired!
+    // 1b. STRICT 1v1 TURN GATE (from cycle 0!):
+    // In QQ 2D Snooker 1v1, the left yellow arrow ("left") is ALWAYS lit ONLY during our turn.
+    // Never place ball or shoot during opening countdown, opponent break-off, or opponent's turn!
+    const title = getTitle?.() || "2D桌球";
+    const snooker = isSnookerFrame(analysis.targets, title, analysis.redPack);
     const turnSide = detectTurnSide(raw.bitmap, raw.width, raw.height, analysis.table);
     if (turnSide === "left" || turnSide === "right") {
       seenTurnArrow = true;
       unknownTurnStreak = 0;
     }
-    if (turnSide === "right" || (seenTurnArrow && turnSide !== "left")) {
+    const is1v1Snooker = snooker && /pocketrpg|2d桌球|斯诺克/i.test(title);
+    if (turnSide === "right" || ((seenTurnArrow || is1v1Snooker) && turnSide !== "left")) {
       unknownTurnStreak++;
       if (unknownTurnStreak === 1 || unknownTurnStreak % 8 === 0) {
         trace("wait_opponent", { cycle, turnSide, unknownTurnStreak });
       }
-      onStatus?.(`🎱 对手回合 · 静候对手出杆…（已进 ${learner.hits} 球）`);
-      await delay(600);
+      onStatus?.(`🎱 对手回合 / 等待轮到我方出杆…（已进 ${learner.hits} 球）`);
+      await delay(550);
       continue;
     }
 
-    const title = getTitle?.() || "2D桌球";
-    const snooker = isSnookerFrame(analysis.targets, title, analysis.redPack);
     const feedback = learner.observeFrame(analysis, raw.width, raw.height, title, snooker);
 
     // 2. D-Zone / Ball-in-Hand placement & Ball-Following-Mouse Detection:
@@ -333,18 +333,27 @@ async function runBilliardsAutopilot({
       return s.target.color === reqColor;
     });
 
-    // Must-Win 100%-pot / 0%-foul / 0%-scratch shot selection:
-    // Only attack full-envelope physics-verified shots (<=34° cut, short-range <90px capped <=24°, robustMargin >= 5);
-    // otherwise play exhaustive Grandmaster Active Snookering / 1-Cushion Escape!
-    const bulletproof = legalShots.filter(
+    // Tiered Must-Win Attack Selection (all candidates already passed 0.75x/1.30x + ±1.2° zero-scratch & zero-foul physics guard!):
+    // Tier 1: Ultra-high margin (<=34°, margin>=5) with 2-Ply positional play priority
+    // Tier 2: High-confidence verified pot (<=38°, margin>=3, prob>=82%) so we NEVER pass up clean pots to play pointless safeties!
+    const tier1 = legalShots.filter(
       (s) =>
         s.physicsVerified &&
         (s.bankWall === "开球" ||
           (s.cutAngleDeg <= 34 &&
-            (s.distCG >= 90 || s.cutAngleDeg <= 24) &&
-            (s.robustMargin || 0) >= 6)),
+            (s.distCG >= 85 || s.cutAngleDeg <= 24) &&
+            (s.robustMargin || 0) >= 5)),
     );
-    let chosen = bulletproof[0] || null;
+    const tier2 = tier1.length
+      ? []
+      : legalShots.filter(
+          (s) =>
+            s.physicsVerified &&
+            s.cutAngleDeg <= 38 &&
+            (s.robustMargin || 0) >= 3 &&
+            (s.probability || 0) >= 82,
+        );
+    let chosen = tier1[0] || tier2[0] || null;
     if (!chosen) {
       chosen = computeSafetyShot(analysis.table, analysis.cue, analysis.targets, analysis.radius, reqColor, raw.width, raw.height);
     }
