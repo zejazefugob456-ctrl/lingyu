@@ -1,4 +1,9 @@
 const { isSpeechFrame, analyzeUtterance } = require("./lingyu/voiceprint");
+const {
+  cleanVoiceTranscript,
+  computeAdaptivePauseBlocks,
+  isEmergencyStop,
+} = require("./lingyu/voice-optimizer");
 let speechGuard = null;
 function setSpeechGuard(fn) {
   speechGuard = typeof fn === "function" ? fn : null;
@@ -40,10 +45,11 @@ class Speech {
     this.submit = submit;
     this.reset();
   }
-  useLocalTranscription(recognize, onPartial) {
-    this.pauseBlocks = 10;
+  useLocalTranscription(recognize, onPartial, onEmergencyStop) {
+    this.pauseBlocks = 12;
     this.recognize = recognize;
     this.onPartial = onPartial;
+    if (typeof onEmergencyStop === "function") this.onEmergencyStop = onEmergencyStop;
   }
   discardTranscript() {
     this.pending?.controller.abort();
@@ -54,7 +60,7 @@ class Speech {
     this.partialRequest = null;
   }
   startPartial() {
-    if (!this.onPartial || this.parts.length < 12 || this.parts.length > 150)
+    if ((!this.onPartial && !this.onEmergencyStop) || this.parts.length < 10 || this.parts.length > 450)
       return;
     const controller = new AbortController();
     const request = { controller };
@@ -64,8 +70,18 @@ class Speech {
       controller.signal,
     )
       .then((text) => {
-        if (this.partialRequest === request && text && text.trim())
-          this.onPartial(text.trim());
+        if (this.partialRequest !== request || !text) return;
+        const cleaned = cleanVoiceTranscript(text);
+        if (!cleaned) return;
+        this.lastPartial = cleaned;
+        // Zero-latency streaming emergency stop: abort running task mid-speech without waiting for tail silence!
+        if (this.onEmergencyStop && isEmergencyStop(cleaned)) {
+          const cb = this.onEmergencyStop;
+          this.reset();
+          cb();
+          return;
+        }
+        this.onPartial?.(cleaned);
       })
       .catch(() => {})
       .finally(() => {
@@ -77,9 +93,10 @@ class Speech {
       const text = await pending.result;
       signal.throwIfAborted();
       if (pending.timeout) throw pending.timeout;
-      if (text) return text;
+      if (text) return cleanVoiceTranscript(text);
     }
-    return this.recognize(audio, signal);
+    const raw = await this.recognize(audio, signal);
+    return cleanVoiceTranscript(raw);
   }
   reset() {
     this.discardTranscript();
@@ -90,6 +107,7 @@ class Speech {
     this.loud = 0;
     this.quiet = 0;
     this.voicedBlocks = 0;
+    this.lastPartial = "";
     this.active = false;
   }
   push(bytes) {
@@ -103,7 +121,7 @@ class Speech {
     const loud = isLoud(data, this.rate);
     this.parts.push(data);
     if (!this.active) {
-      if (this.parts.length > 14) this.parts.shift();
+      if (this.parts.length > 16) this.parts.shift();
       this.loud = loud ? this.loud + 1 : 0;
       if (this.loud >= 4) {
         const prefix = this.parts;
@@ -118,7 +136,7 @@ class Speech {
       if (!loud) this.discardPartial();
       if (loud && !this.partialRequest) {
         this.partialBlocks++;
-        if (this.partialBlocks >= 25) {
+        if (this.partialBlocks >= 18) {
           this.partialBlocks = 0;
           this.startPartial();
         }
@@ -126,10 +144,10 @@ class Speech {
       if (loud) this.voicedBlocks++;
       this.quiet = loud ? 0 : this.quiet + 1;
       const pauseLimit = this.recognize
-        ? ((this.voicedBlocks || 0) <= 35 ? 9 : 12)
+        ? computeAdaptivePauseBlocks(this.voicedBlocks, this.lastPartial, this.pauseBlocks)
         : this.pauseBlocks;
       const specAt = this.recognize
-        ? ((this.voicedBlocks || 0) <= 35 ? 6 : 8)
+        ? Math.min(pauseLimit - 2, (this.voicedBlocks || 0) <= 35 ? 5 : 7)
         : Math.max(4, pauseLimit - 4);
       // Hide the bar while waiting for the end of speech. Pre-transcribe &
       // pre-capture start here so both finish before pauseLimit.
@@ -137,20 +155,26 @@ class Speech {
         this.prepare?.();
         // Only Whisper can start early. Keep every action, screenshot and
         // remote request behind the normal end-of-speech boundary.
-        // Limit repeat work on the local server during longer dictation.
-        if (this.recognize && this.parts.length <= 150 && this.attempts < 2) {
+        // Support up to 9s (450 blocks) long workflow dictations with speculative pre-transcription.
+        if (this.recognize && this.parts.length <= 450 && this.attempts < 3) {
           this.attempts++;
           const controller = new AbortController();
           const clip = wave(Buffer.concat(this.parts), this.rate);
           // A timed-out clip already used the full Whisper budget. Report it
           // only if this pause ends the sentence. Other failures can retry.
           const pending = { controller };
-          pending.result = this.recognize(clip, controller.signal).catch(
-            (error) => {
+          pending.result = this.recognize(clip, controller.signal)
+            .then((txt) => {
+              if (txt) {
+                const cleaned = cleanVoiceTranscript(txt);
+                if (cleaned) this.lastPartial = cleaned;
+              }
+              return txt;
+            })
+            .catch((error) => {
               if (error?.cause?.name === "TimeoutError")
                 pending.timeout = error;
-            },
-          );
+            });
           this.pending = pending;
         }
       }
@@ -163,7 +187,7 @@ class Speech {
           this.reset();
           return;
         }
-        const trim = this.quiet > 8 ? Math.min(this.quiet - 8, 12) : 0;
+        const trim = this.quiet > 6 ? Math.min(this.quiet - 6, 16) : 0;
         const slice = trim ? this.parts.slice(0, this.parts.length - trim) : this.parts;
         const rawPcm = Buffer.concat(slice);
         if (speechGuard) {

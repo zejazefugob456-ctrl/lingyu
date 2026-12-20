@@ -9,6 +9,7 @@ const {
   createStuckGuard,
   summarizeSteps,
 } = require("./lingyu/workflow-engine");
+const { isEmergencyStop } = require("./lingyu/voice-optimizer");
 
 // This check only adds a hint to the displayed answer. Some gateways leave
 // a closing tool tag and an extra brace after the JSON. Never dispatch it.
@@ -70,13 +71,44 @@ class ChatCompletions {
     this.key = key;
     this.request = request;
     this.history = [];
+    this.queue = [];
+    this.busyTurn = false;
     this.rate = this.constructor.rate;
     this.speech = new Speech(
       () => {
-        if (!this.turn) this.status("Listening…");
+        if (!this.turn) {
+          this.status("Listening…");
+          this.preScanSemantic?.();
+        }
       },
       (audio, pending) => {
-        this.interrupt();
+        if (this.closed) return;
+        if (this.busyTurn) {
+          if (this.speech.recognize) {
+            const ctrl = pending?.controller ?? new AbortController();
+            this.speech
+              .transcript(audio, ctrl.signal, pending)
+              .then((heard) => {
+                if (this.closed || ctrl.signal.aborted || !heard) return;
+                if (isEmergencyStop(heard)) {
+                  this.interrupt();
+                  this.done("已急停");
+                  return;
+                }
+                if (this.busyTurn) {
+                  if (this.queue.length < 10) this.queue.push({ text: heard, audio: null, pending: null });
+                  this.status("已记录后续指令，当前任务完成后自动执行…");
+                } else {
+                  this.ask(heard, null, null);
+                }
+              })
+              .catch(() => {});
+            return;
+          }
+          if (this.queue.length < 10) this.queue.push({ text: null, audio, pending });
+          this.status("已记录后续指令，当前任务完成后自动执行…");
+          return;
+        }
         return this.ask(null, audio, pending);
       },
       () => {
@@ -85,6 +117,12 @@ class ChatCompletions {
       },
       this.rate,
     );
+    this.speech.onEmergencyStop = () => {
+      if (this.busyTurn) {
+        this.interrupt();
+        this.done("已急停");
+      }
+    };
   }
   audio(data) {
     if (this.closed) return;
@@ -97,6 +135,7 @@ class ChatCompletions {
     const endpoint = this.constructor.endpoint ?? this.endpoint;
     const turn = pending?.controller ?? new AbortController();
     this.turn = turn;
+    this.busyTurn = true;
     try {
       if (audio && this.speech.recognize) {
         this.arm();
@@ -308,6 +347,15 @@ class ChatCompletions {
           ? this.failure(e)
           : e.message,
       );
+    } finally {
+      if (this.turn === turn) {
+        this.turn = null;
+        this.busyTurn = false;
+        if (!this.closed && this.queue.length) {
+          const next = this.queue.shift();
+          this.ask(next.text, next.audio, next.pending);
+        }
+      }
     }
   }
   // Services with another request format replace these two.
@@ -334,13 +382,19 @@ class ChatCompletions {
     );
   }
   interrupt() {
+    this.queue = [];
+    this.busyTurn = false;
     this.turn?.abort();
+    this.turn = null;
     this.speech.reset();
     this.cancel();
   }
   close() {
     this.closed = true;
+    this.queue = [];
+    this.busyTurn = false;
     this.turn?.abort();
+    this.turn = null;
     this.speech.reset();
     this.history = [];
   }
