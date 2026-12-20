@@ -287,6 +287,7 @@ const actions = [
   "click",
   "double_click",
   "right_click",
+  "drag",
   "scroll",
   "press",
   "type",
@@ -319,6 +320,8 @@ const tool = {
             action: { type: "string", enum: actions },
             x: number,
             y: number,
+            to_x: number,
+            to_y: number,
             w: number,
             h: number,
             text: {
@@ -392,12 +395,16 @@ function validate(steps) {
     )
       throw Error("Record 1–15 seconds");
     if (
-      ["move", "label", "line", "box", "copy_region"].includes(a) ||
+      ["move", "drag", "label", "line", "box", "copy_region"].includes(a) ||
       x != null ||
       y != null
     ) {
       if (![x, y].every((n) => Number.isFinite(n) && n >= 0 && n <= 1000))
         throw Error("Invalid position");
+    }
+    if (a === "drag") {
+      if (![s.to_x, s.to_y].every((n) => Number.isFinite(n) && n >= 0 && n <= 1000))
+        throw Error("Invalid drag destination");
     }
     if (
       ["box", "line", "copy_region"].includes(a) &&
