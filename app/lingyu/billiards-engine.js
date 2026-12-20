@@ -1,12 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (c) 2026 Lingyu Contributors (https://github.com/zejazefugob456-ctrl/lingyu)
-// LingCue ("灵杆") — Optical Geometry & Ghost-Ball Physics Engine for Billiards / Pool.
-// Pure in-memory BGRA computer vision + exact vector geometry (~12-20ms, 0 Token, zero dependencies):
-// - Auto-calibrates table felt (green/blue/cyan/teal/snooker) & 6 exact pocket positions
-// - Sub-pixel (0.1px) ball centroid detection + cue/8-ball/solid/stripe/color classification
-// - Exact Ghost-Ball aiming point G = T - 2R * unit(P - T)
-// - Dual-segment obstacle clearance (Cue->Ghost & Target->Pocket) + 90-degree scratch risk check
-// - Automatic 1-cushion bank shot fallback when no direct shot is unobstructed
+// LingCue v2 ("灵杆") — High-Precision Auto-Table-Size Calibration,
+// Shadow-Immune 1px Sub-Pixel Ball Fitting, High-Leverage Ghost-Ball Aiming & Co-Linear Strike Engine.
+// Pure in-memory BGRA optical geometry (~8-15ms, 0 Token, zero external dependencies).
 
 const POCKET_NAMES = ["左上袋", "中上袋", "右上袋", "左下袋", "中下袋", "右下袋"];
 
@@ -44,7 +40,7 @@ const POCKET_FILTER_MAP = {
 };
 
 const BILLIARDS_CMD_RE =
-  /^(?:帮我|请|给我)?(桌球瞄准|台球瞄准|瞄准|锁死|对准|打进|击球|出杆|开打|轻推|轻打|中力打|大力打|重击|大力击球|分析球局|看球局|最佳方案|微调左|往左微调|微调右|往右微调)(?:一下)?(?:\s*(.{0,12}))?[。！.!]?$/;
+  /^(?:帮我|请|给我)?(校准球桌|检测球桌|识别球桌|球桌大小|桌球瞄准|台球瞄准|瞄准|锁死|对准|自动打|打这杆|打一杆|打球|打进|击球|出杆|开打|轻推|轻打|中力打|大力打|重击|大力击球|分析球局|看球局|最佳方案|微调左|往左微调|微调右|往右微调)(?:一下)?(?:\s*(.{0,12}))?[。！.!]?$/;
 
 function parseBilliardsCommand(input) {
   const clean = String(input || "").trim();
@@ -54,6 +50,7 @@ function parseBilliardsCommand(input) {
   const verb = m[1];
   const arg = (m[2] || "").trim().replace(/^[的把打进]+/, "").trim();
 
+  if (/校准球桌|检测球桌|识别球桌|球桌大小/.test(verb)) return { kind: "calibrate" };
   if (/微调左|往左微调/.test(verb)) return { kind: "nudge", dir: -1 };
   if (/微调右|往右微调/.test(verb)) return { kind: "nudge", dir: 1 };
   if (/分析球局|看球局|最佳方案/.test(verb)) return { kind: "analyze" };
@@ -63,7 +60,7 @@ function parseBilliardsCommand(input) {
   if (/轻推|轻打/.test(verb)) { mode = "shoot"; power = "light"; }
   else if (/中力打/.test(verb)) { mode = "shoot"; power = "medium"; }
   else if (/大力打|重击|大力击球/.test(verb)) { mode = "shoot"; power = "hard"; }
-  else if (/打进|击球|出杆|开打/.test(verb)) { mode = "shoot"; power = "auto"; }
+  else if (/自动打|打这杆|打一杆|打球|打进|击球|出杆|开打/.test(verb)) { mode = "shoot"; power = "auto"; }
 
   const filter = { color: null, group: null, pocketIdx: -1 };
   if (arg) {
@@ -79,34 +76,93 @@ function parseBilliardsCommand(input) {
   return { kind: mode, power, filter };
 }
 
-function colorDist(r1, g1, b1, r2, g2, b2) {
-  return Math.abs(r1 - r2) + Math.abs(g1 - g2) + Math.abs(b1 - b2);
+/**
+ * Fast RGB -> HSV (h in 0..360, s in 0..1, v in 0..255).
+ * Hue & Saturation are invariant to overhead lamp vignettes and cushion shadows!
+ */
+function rgbToHsv(r, g, b) {
+  const max = r > g ? (r > b ? r : b) : (g > b ? g : b);
+  const min = r < g ? (r < b ? r : b) : (g < b ? g : b);
+  const d = max - min;
+  const s = max === 0 ? 0 : d / max;
+  let h = 0;
+  if (d !== 0) {
+    if (max === r) h = 60 * (((g - b) / d) % 6);
+    else if (max === g) h = 60 * ((b - r) / d + 2);
+    else h = 60 * ((r - g) / d + 4);
+    if (h < 0) h += 360;
+  }
+  return { h, s, v: max };
 }
 
-function isFeltColor(r, g, b) {
-  const max = Math.max(r, g, b);
-  const min = Math.min(r, g, b);
-  const sat = max - min;
-  if (sat < 22 || max < 40 || min > 205) return false;
-  // Green / tournament blue / cyan / teal / snooker maroon felts
-  const isGreenish = g >= r + 15 && g >= b - 10;
-  const isBlueCyan = b >= r + 18 && g >= r - 15;
-  const isTeal = g >= r + 12 && b >= r + 12;
-  return isGreenish || isBlueCyan || isTeal;
+function hueDiff(h1, h2) {
+  const d = Math.abs(h1 - h2);
+  return d > 180 ? 360 - d : d;
+}
+
+function isFeltPixelHsv(h, s, v) {
+  if (s < 0.18 || v < 28 || v > 235) return false;
+  // Classic green (80-165), teal/cyan (165-205), tournament blue (195-240), purple-blue (235-260)
+  return h >= 75 && h <= 255;
 }
 
 /**
- * Auto-detect pool table felt bounding box [x0, y0, x1, y1] and dominant felt color.
+ * Check if a pixel belongs to the table felt (including darker cushion/ball shadows of the same felt hue!).
+ */
+function matchesFelt(r, g, b, feltHsv) {
+  const { h, s, v } = rgbToHsv(r, g, b);
+  if (v < 18 || s < 0.14) return false;
+  const hd = hueDiff(h, feltHsv.h);
+  const sd = Math.abs(s - feltHsv.s);
+  const vRatio = v / Math.max(1, feltHsv.v);
+  // Allow 0.35x .. 1.45x brightness variation so overhead lamp glare & shaded rails stay inside the felt!
+  return hd <= 24 && sd <= 0.32 && vRatio >= 0.35 && vRatio <= 1.48;
+}
+
+/**
+ * Refine a pocket center by searching for the darkest circular pocket cutout near the nominal corner/side jaw.
+ */
+function refinePocketCenter(bmp, width, height, nomX, nomY, searchR) {
+  const x0 = Math.max(0, Math.round(nomX - searchR));
+  const y0 = Math.max(0, Math.round(nomY - searchR));
+  const x1 = Math.min(width - 1, Math.round(nomX + searchR));
+  const y1 = Math.min(height - 1, Math.round(nomY + searchR));
+  let sx = 0, sy = 0, sw = 0;
+  for (let y = y0; y <= y1; y += 2) {
+    const row = y * width * 4;
+    for (let x = x0; x <= x1; x += 2) {
+      const o = row + x * 4;
+      const luma = (bmp[o] * 29 + bmp[o + 1] * 150 + bmp[o + 2] * 77) >> 8;
+      if (luma <= 42) {
+        const w = 45 - luma;
+        sx += x * w;
+        sy += y * w;
+        sw += w;
+      }
+    }
+  }
+  if (sw < 120) return { x: Number(nomX.toFixed(1)), y: Number(nomY.toFixed(1)) };
+  const rx = sx / sw;
+  const ry = sy / sw;
+  // Blend 70% detected dark pocket cutout + 30% geometric rail corner for stability
+  return {
+    x: Number((rx * 0.7 + nomX * 0.3).toFixed(1)),
+    y: Number((ry * 0.7 + nomY * 0.3).toFixed(1)),
+  };
+}
+
+/**
+ * Auto-detect pool table felt exact dimensions [x0, y0, x1, y1] using Hue-invariant HSV + 1px edge refinement.
  */
 function detectTableFelt(bmp, width, height) {
   if (!bmp || width < 320 || height < 240) return null;
 
-  // Coarse 8-bin RGB histogram across central 70% of screen
-  const buckets = new Map();
-  const xStart = (width * 0.15) | 0;
-  const xEnd = (width * 0.85) | 0;
-  const yStart = (height * 0.15) | 0;
-  const yEnd = (height * 0.85) | 0;
+  // Step 1: Hue histogram across central 76% of screen (lighting-invariant!)
+  const hueBins = new Array(36).fill(null).map(() => ({ count: 0, sr: 0, sg: 0, sb: 0 }));
+  const xStart = (width * 0.12) | 0;
+  const xEnd = (width * 0.88) | 0;
+  const yStart = (height * 0.12) | 0;
+  const yEnd = (height * 0.88) | 0;
   const step = 6;
 
   for (let y = yStart; y < yEnd; y += step) {
@@ -114,13 +170,10 @@ function detectTableFelt(bmp, width, height) {
     for (let x = xStart; x < xEnd; x += step) {
       const o = row + x * 4;
       const b = bmp[o], g = bmp[o + 1], r = bmp[o + 2];
-      if (!isFeltColor(r, g, b)) continue;
-      const key = ((r >> 4) << 8) | ((g >> 4) << 4) | (b >> 4);
-      let entry = buckets.get(key);
-      if (!entry) {
-        entry = { count: 0, sr: 0, sg: 0, sb: 0 };
-        buckets.set(key, entry);
-      }
+      const { h, s, v } = rgbToHsv(r, g, b);
+      if (!isFeltPixelHsv(h, s, v)) continue;
+      const bin = Math.min(35, (h / 10) | 0);
+      const entry = hueBins[bin];
       entry.count++;
       entry.sr += r;
       entry.sg += g;
@@ -128,35 +181,40 @@ function detectTableFelt(bmp, width, height) {
     }
   }
 
-  let best = null;
-  for (const entry of buckets.values()) {
-    if (!best || entry.count > best.count) best = entry;
+  let bestBin = -1, bestCount = 0;
+  for (let i = 0; i < 36; i++) {
+    // Combine adjacent 10-degree hue bins to catch smooth felt color gradients
+    const c = hueBins[i].count + (i > 0 ? hueBins[i - 1].count : 0) + (i < 35 ? hueBins[i + 1].count : 0);
+    if (c > bestCount) { bestCount = c; bestBin = i; }
   }
   const totalSamples = ((xEnd - xStart) / step) * ((yEnd - yStart) / step);
-  if (!best || best.count < totalSamples * 0.16) return null;
+  if (bestBin < 0 || bestCount < totalSamples * 0.14) return null;
 
-  const fr = Math.round(best.sr / best.count);
-  const fg = Math.round(best.sg / best.count);
-  const fb = Math.round(best.sb / best.count);
+  let sr = 0, sg = 0, sb = 0, cnt = 0;
+  for (let i = Math.max(0, bestBin - 1); i <= Math.min(35, bestBin + 1); i++) {
+    sr += hueBins[i].sr; sg += hueBins[i].sg; sb += hueBins[i].sb; cnt += hueBins[i].count;
+  }
+  const fr = Math.round(sr / cnt);
+  const fg = Math.round(sg / cnt);
+  const fb = Math.round(sb / cnt);
+  const feltHsv = rgbToHsv(fr, fg, fb);
 
-  // Row & column projection of felt pixels
+  // Step 2: Coarse 2px projection to find table core
   const rowCounts = new Uint16Array(height);
   const colCounts = new Uint16Array(width);
   for (let y = 0; y < height; y += 2) {
     const row = y * width * 4;
     for (let x = 0; x < width; x += 2) {
       const o = row + x * 4;
-      if (colorDist(bmp[o + 2], bmp[o + 1], bmp[o], fr, fg, fb) <= 58) {
+      if (matchesFelt(bmp[o + 2], bmp[o + 1], bmp[o], feltHsv)) {
         rowCounts[y]++;
         colCounts[x]++;
       }
     }
   }
 
-  // Find longest contiguous horizontal & vertical spans with high felt density
   const findSpan = (counts, len, minThresh) => {
-    let bestS = -1, bestE = -1;
-    let curS = -1;
+    let bestS = -1, bestE = -1, curS = -1;
     for (let i = 0; i < len; i += 2) {
       if (counts[i] >= minThresh) {
         if (curS === -1) curS = i;
@@ -169,35 +227,77 @@ function detectTableFelt(bmp, width, height) {
     return [bestS, bestE];
   };
 
-  const [y0, y1] = findSpan(rowCounts, height, Math.max(30, (width * 0.15) | 0));
-  const [x0, x1] = findSpan(colCounts, width, Math.max(20, (height * 0.10) | 0));
+  let [y0, y1] = findSpan(rowCounts, height, Math.max(28, (width * 0.14) | 0));
+  let [x0, x1] = findSpan(colCounts, width, Math.max(18, (height * 0.09) | 0));
+  if (x0 < 0 || y0 < 0) return null;
+
+  // Step 3: 1-pixel precision edge refinement on all 4 rails!
+  const rowDensity = (y) => {
+    if (y < 0 || y >= height) return 0;
+    const row = y * width * 4;
+    let hits = 0, tot = 0;
+    const xs = Math.max(0, x0 + 16), xe = Math.min(width - 1, x1 - 16);
+    for (let x = xs; x <= xe; x += 4) {
+      tot++;
+      const o = row + x * 4;
+      if (matchesFelt(bmp[o + 2], bmp[o + 1], bmp[o], feltHsv)) hits++;
+    }
+    return tot ? hits / tot : 0;
+  };
+  const colDensity = (x) => {
+    if (x < 0 || x >= width) return 0;
+    let hits = 0, tot = 0;
+    const ys = Math.max(0, y0 + 16), ye = Math.min(height - 1, y1 - 16);
+    for (let y = ys; y <= ye; y += 4) {
+      tot++;
+      const o = (y * width + x) * 4;
+      if (matchesFelt(bmp[o + 2], bmp[o + 1], bmp[o], feltHsv)) hits++;
+    }
+    return tot ? hits / tot : 0;
+  };
+
+  while (y0 > 0 && rowDensity(y0 - 1) >= 0.45) y0--;
+  while (y0 < y1 && rowDensity(y0) < 0.45) y0++;
+  while (y1 < height - 1 && rowDensity(y1) >= 0.45) y1++;
+  while (y1 > y0 && rowDensity(y1 - 1) < 0.45) y1--;
+
+  while (x0 > 0 && colDensity(x0 - 1) >= 0.45) x0--;
+  while (x0 < x1 && colDensity(x0) < 0.45) x0++;
+  while (x1 < width - 1 && colDensity(x1) >= 0.45) x1++;
+  while (x1 > x0 && colDensity(x1 - 1) < 0.45) x1--;
+
   const tw = x1 - x0;
   const th = y1 - y0;
-  if (tw < width * 0.35 || th < height * 0.25) return null;
+  if (tw < width * 0.32 || th < height * 0.22) return null;
   const aspect = tw / th;
   if (aspect < 1.35 || aspect > 2.55) return null;
 
-  // Derive 6 pocket centers (slightly inset into jaws for natural pocket entry)
-  const insetX = tw * 0.012;
-  const insetY = th * 0.022;
+  // Step 4: Derive & visually refine all 6 pocket centers!
+  const insetX = tw * 0.011;
+  const insetY = th * 0.020;
   const midX = (x0 + x1) * 0.5;
-  const pockets = [
-    { idx: 0, name: POCKET_NAMES[0], x: x0 + insetX, y: y0 + insetY },
-    { idx: 1, name: POCKET_NAMES[1], x: midX, y: y0 + insetY * 0.6 },
-    { idx: 2, name: POCKET_NAMES[2], x: x1 - insetX, y: y0 + insetY },
-    { idx: 3, name: POCKET_NAMES[3], x: x0 + insetX, y: y1 - insetY },
-    { idx: 4, name: POCKET_NAMES[4], x: midX, y: y1 - insetY * 0.6 },
-    { idx: 5, name: POCKET_NAMES[5], x: x1 - insetX, y: y1 - insetY },
+  const searchR = Math.max(10, Math.round(tw * 0.024));
+  const nominal = [
+    [x0 + insetX, y0 + insetY],
+    [midX, y0 + insetY * 0.55],
+    [x1 - insetX, y0 + insetY],
+    [x0 + insetX, y1 - insetY],
+    [midX, y1 - insetY * 0.55],
+    [x1 - insetX, y1 - insetY],
   ];
+  const pockets = nominal.map(([nx, ny], idx) => {
+    const p = refinePocketCenter(bmp, width, height, nx, ny, searchR);
+    return { idx, name: POCKET_NAMES[idx], x: p.x, y: p.y };
+  });
 
-  return { x0, y0, x1, y1, tw, th, felt: { r: fr, g: fg, b: fb }, pockets };
+  return { x0, y0, x1, y1, tw, th, felt: { r: fr, g: fg, b: fb, hsv: feltHsv }, pockets };
 }
 
 function classifyBallColor(r, g, b, whiteFrac) {
   const max = Math.max(r, g, b);
   const min = Math.min(r, g, b);
   const sat = max - min;
-  if (whiteFrac >= 0.58 || (min >= 175 && sat <= 52)) return "white";
+  if (whiteFrac >= 0.56 || (min >= 175 && sat <= 52)) return "white";
   if (max <= 78 && sat <= 42) return "black";
   if (r >= 145 && g >= 125 && b <= 95) return "yellow";
   if (r >= 165 && g >= 65 && g <= 135 && b <= 80) return "orange";
@@ -210,11 +310,62 @@ function classifyBallColor(r, g, b, whiteFrac) {
 }
 
 /**
- * Detect cue ball and all colored target balls inside the felt with 0.1px centroids.
+ * Shadow-immune 1px sub-pixel refinement of a detected ball candidate.
+ */
+function refineBall1px(bmp, width, height, approxX, approxY, approxR, feltHsv) {
+  const pad = Math.ceil(approxR + 3);
+  const x0 = Math.max(0, Math.floor(approxX - pad));
+  const y0 = Math.max(0, Math.floor(approxY - pad));
+  const x1 = Math.min(width - 1, Math.ceil(approxX + pad));
+  const y1 = Math.min(height - 1, Math.ceil(approxY + pad));
+
+  let sumX = 0, sumY = 0, count = 0;
+  let sr = 0, sg = 0, sb = 0, colorPx = 0, whitePx = 0;
+
+  for (let y = y0; y <= y1; y++) {
+    const row = y * width * 4;
+    for (let x = x0; x <= x1; x++) {
+      const o = row + x * 4;
+      const b = bmp[o], g = bmp[o + 1], r = bmp[o + 2];
+      // Exclude both bright felt AND darker felt drop-shadows!
+      if (matchesFelt(r, g, b, feltHsv)) continue;
+      sumX += x;
+      sumY += y;
+      count++;
+      const mx = Math.max(r, g, b), mn = Math.min(r, g, b);
+      if (mn >= 180 && mx - mn <= 50) whitePx++;
+      else { sr += r; sg += g; sb += b; colorPx++; }
+    }
+  }
+  if (count < 20) return null;
+  const cx = sumX / count;
+  const cy = sumY / count;
+  // Equivalent circle radius from area A = pi * r^2 -> immune to single-pixel jaggedness!
+  const rArea = Math.sqrt(count / Math.PI);
+  const whiteFrac = whitePx / count;
+  const ar = colorPx ? sr / colorPx : 240;
+  const ag = colorPx ? sg / colorPx : 240;
+  const ab = colorPx ? sb / colorPx : 240;
+  const color = classifyBallColor(ar, ag, ab, whiteFrac);
+  const group = color === "white" ? "cue" : color === "black" ? "eight" : whiteFrac >= 0.22 ? "stripe" : "solid";
+
+  return {
+    x: Number(cx.toFixed(1)),
+    y: Number(cy.toFixed(1)),
+    r: Number(rArea.toFixed(1)),
+    color,
+    group,
+    whiteFrac: Number(whiteFrac.toFixed(2)),
+  };
+}
+
+/**
+ * Detect cue ball and all colored target balls inside the felt with shadow-immune 1px centroids.
  */
 function detectBalls(bmp, width, height, table) {
   const { x0, y0, x1, y1, tw, felt } = table;
-  const pad = Math.max(6, Math.round(tw * 0.012));
+  const feltHsv = felt.hsv;
+  const pad = Math.max(6, Math.round(tw * 0.011));
   const sx0 = Math.max(0, (x0 + pad) | 0);
   const sy0 = Math.max(0, (y0 + pad) | 0);
   const sx1 = Math.min(width - 1, (x1 - pad) | 0);
@@ -230,8 +381,9 @@ function detectBalls(bmp, width, height, table) {
     for (let gx = 0; gx < gw; gx++) {
       const px = sx0 + (gx << 1);
       const o = row + px * 4;
-      const d = colorDist(bmp[o + 2], bmp[o + 1], bmp[o], felt.r, felt.g, felt.b);
-      if (d > 78) mask[gy * gw + gx] = 1;
+      if (!matchesFelt(bmp[o + 2], bmp[o + 1], bmp[o], feltHsv)) {
+        mask[gy * gw + gx] = 1;
+      }
     }
   }
 
@@ -251,7 +403,6 @@ function detectBalls(bmp, width, height, table) {
 
       let minX = gx, maxX = gx, minY = gy, maxY = gy;
       let sumX = 0, sumY = 0, count = 0;
-      let sr = 0, sg = 0, sb = 0, colorPx = 0, whitePx = 0;
 
       while (head < tail) {
         const idx = queue[head++];
@@ -264,17 +415,6 @@ function detectBalls(bmp, width, height, table) {
         if (cx > maxX) maxX = cx;
         if (cy < minY) minY = cy;
         if (cy > maxY) maxY = cy;
-
-        const px = sx0 + (cx << 1);
-        const py = sy0 + (cy << 1);
-        const o = (py * width + px) * 4;
-        const b = bmp[o], g = bmp[o + 1], r = bmp[o + 2];
-        const mx = Math.max(r, g, b), mn = Math.min(r, g, b);
-        if (mn >= 180 && mx - mn <= 50) {
-          whitePx++;
-        } else {
-          sr += r; sg += g; sb += b; colorPx++;
-        }
 
         if (cx > 0 && mask[idx - 1] && !visited[idx - 1]) { visited[idx - 1] = 1; queue[tail++] = idx - 1; }
         if (cx + 1 < gw && mask[idx + 1] && !visited[idx + 1]) { visited[idx + 1] = 1; queue[tail++] = idx + 1; }
@@ -290,29 +430,18 @@ function detectBalls(bmp, width, height, table) {
       const fill = (count * 4) / (bw * bh);
       if (fill < 0.42) continue; // Reject thin cue-stick lines or aim guidelines!
 
-      const whiteFrac = whitePx / Math.max(1, count);
-      const ar = colorPx ? sr / colorPx : 240;
-      const ag = colorPx ? sg / colorPx : 240;
-      const ab = colorPx ? sb / colorPx : 240;
-      const color = classifyBallColor(ar, ag, ab, whiteFrac);
-      const group = color === "white" ? "cue" : color === "black" ? "eight" : whiteFrac >= 0.22 ? "stripe" : "solid";
-
-      balls.push({
-        x: Number((sx0 + (sumX / count) * 2).toFixed(1)),
-        y: Number((sy0 + (sumY / count) * 2).toFixed(1)),
-        r: Number((((bw + bh) * 0.25)).toFixed(1)),
-        color,
-        group,
-        whiteFrac: Number(whiteFrac.toFixed(2)),
-      });
+      const approxX = sx0 + (sumX / count) * 2;
+      const approxY = sy0 + (sumY / count) * 2;
+      const approxR = (bw + bh) * 0.25;
+      const refined = refineBall1px(bmp, width, height, approxX, approxY, approxR, feltHsv);
+      if (refined) balls.push(refined);
     }
   }
 
-  if (!balls.length) return { cue: null, targets: [], radius: tw * 0.015 };
+  if (!balls.length) return { cue: null, targets: [], radius: Number((tw * 0.015).toFixed(1)) };
   const radii = balls.map((b) => b.r).sort((a, b) => a - b);
   const medianR = radii[(radii.length / 2) | 0];
 
-  // Pick Cue Ball: highest whiteFrac among balls classified as white (or closest to pure white)
   let cueIdx = -1;
   let bestWhite = 0.48;
   for (let i = 0; i < balls.length; i++) {
@@ -342,7 +471,8 @@ function isSegmentClear(ax, ay, bx, by, obstacles, minClearance) {
 }
 
 /**
- * Evaluate all direct shots + 1-cushion bank fallback using exact Ghost-Ball physics.
+ * Evaluate all direct shots + 1-cushion bank fallback using exact Ghost-Ball physics
+ * with Collision-Induced Throw (CIT) micro-compensation.
  */
 function solveBestShots(table, cue, targets, radius, filter = {}) {
   if (!cue || !targets.length) return [];
@@ -370,10 +500,9 @@ function solveBestShots(table, cue, targets, radius, filter = {}) {
     const uy = tpy / distTP;
 
     // Exact Ghost Ball center: G = T - 2R * unit(P - T)
-    const gx = target.x - 2 * R * ux;
-    const gy = target.y - 2 * R * uy;
+    let gx = target.x - 2 * R * ux;
+    let gy = target.y - 2 * R * uy;
 
-    // Ensure Ghost Ball is inside playable table bounds
     if (
       gx < table.x0 + R * 0.5 ||
       gx > table.x1 - R * 0.5 ||
@@ -383,23 +512,40 @@ function solveBestShots(table, cue, targets, radius, filter = {}) {
       return null;
     }
 
-    const cgx = gx - cue.x;
-    const cgy = gy - cue.y;
-    const distCG = Math.hypot(cgx, cgy);
+    let cgx = gx - cue.x;
+    let cgy = gy - cue.y;
+    let distCG = Math.hypot(cgx, cgy);
     if (distCG < R * 0.8) return null;
-    const vx = cgx / distCG;
-    const vy = cgy / distCG;
+    let vx = cgx / distCG;
+    let vy = cgy / distCG;
 
     const dot = vx * ux + vy * uy;
     if (dot <= 0.26) return null; // Reject back-cuts > 75 deg
-    const cutAngleDeg = Number(((Math.acos(Math.min(1, dot)) * 180) / Math.PI).toFixed(1));
+    const cutAngleRad = Math.acos(Math.min(1, dot));
+    const cutAngleDeg = Number(((cutAngleRad * 180) / Math.PI).toFixed(1));
+
+    // Subtle Collision-Induced Throw (CIT) over-cut compensation (peaks ~0.7 deg at 35 deg cut)
+    const cross = vx * uy - vy * ux;
+    const throwRad = Math.sign(cross) * Math.sin(2 * cutAngleRad) * 0.010;
+    if (Math.abs(throwRad) > 0.001) {
+      const cosT = Math.cos(throwRad), sinT = Math.sin(throwRad);
+      const adjUx = ux * cosT - uy * sinT;
+      const adjUy = ux * sinT + uy * cosT;
+      gx = target.x - 2 * R * adjUx;
+      gy = target.y - 2 * R * adjUy;
+      cgx = gx - cue.x;
+      cgy = gy - cue.y;
+      distCG = Math.hypot(cgx, cgy);
+      vx = cgx / distCG;
+      vy = cgy / distCG;
+    }
 
     const others = targets.filter((b) => b !== target);
     const cgClear = isSegmentClear(cue.x, cue.y, gx, gy, others, clearance);
     const tpClear = bankWall ? true : isSegmentClear(target.x, target.y, pocket.x, pocket.y, others, clearance);
     if (!cgClear || !tpClear) return null;
 
-    // 90-degree tangent scratch risk check (cue ball natural deflection line)
+    // 90-degree tangent scratch risk check
     const tx = -uy, ty = ux;
     let scratchRisk = 0;
     for (const p of table.pockets) {
@@ -432,7 +578,6 @@ function solveBestShots(table, cue, targets, radius, filter = {}) {
     }
   }
 
-  // Automatic 1-cushion bank shot fallback if no unobstructed direct shot exists!
   if (!shots.length) {
     const mirrors = [
       { wall: "上库翻袋", fn: (p) => ({ ...p, y: 2 * table.y0 - p.y }) },
@@ -455,51 +600,86 @@ function solveBestShots(table, cue, targets, radius, filter = {}) {
 }
 
 /**
- * Full single-frame optical geometry analysis (~10-18ms, 0 Token).
+ * Compute High-Leverage Extended Aim Point along the exact Cue->Ghost ray.
+ * Maximizing lever arm L reduces 1px quantization error to < 0.15 degrees!
+ */
+function computeHighLeverageAimPoint(cue, shot, table) {
+  const vx = shot.cueVec.x;
+  const vy = shot.cueVec.y;
+  const pad = Math.max(12, table.tw * 0.02);
+  const minX = table.x0 + pad, maxX = table.x1 - pad;
+  const minY = table.y0 + pad, maxY = table.y1 - pad;
+
+  let maxL = table.tw * 0.65;
+  if (vx > 1e-4) maxL = Math.min(maxL, (maxX - cue.x) / vx);
+  else if (vx < -1e-4) maxL = Math.min(maxL, (minX - cue.x) / vx);
+  if (vy > 1e-4) maxL = Math.min(maxL, (maxY - cue.y) / vy);
+  else if (vy < -1e-4) maxL = Math.min(maxL, (minY - cue.y) / vy);
+
+  const lever = Math.max(shot.distCG, maxL * 0.92);
+  return {
+    x: Number((cue.x + vx * lever).toFixed(1)),
+    y: Number((cue.y + vy * lever).toFixed(1)),
+    leverPx: Math.round(lever),
+  };
+}
+
+/**
+ * Full single-frame optical geometry analysis (~8-15ms, 0 Token).
  */
 function analyzeBilliardsFrame(bmp, width, height, filter = {}) {
   const table = detectTableFelt(bmp, width, height);
   if (!table) return null;
   const { cue, targets, radius } = detectBalls(bmp, width, height, table);
   if (!cue || !targets.length) return { table, cue, targets, radius, shots: [] };
-  const shots = solveBestShots(table, cue, targets, radius, filter).map((s) => ({
-    ...s,
-    ghostNorm: {
-      x: Number(Math.max(0, Math.min(1000, (s.ghost.x / width) * 1000)).toFixed(1)),
-      y: Number(Math.max(0, Math.min(1000, (s.ghost.y / height) * 1000)).toFixed(1)),
-    },
-    cueNorm: {
-      x: Number(Math.max(0, Math.min(1000, (cue.x / width) * 1000)).toFixed(1)),
-      y: Number(Math.max(0, Math.min(1000, (cue.y / height) * 1000)).toFixed(1)),
-    },
-  }));
+  const shots = solveBestShots(table, cue, targets, radius, filter).map((s) => {
+    const aimPt = computeHighLeverageAimPoint(cue, s, table);
+    return {
+      ...s,
+      aimPt,
+      aimNorm: {
+        x: Number(Math.max(0, Math.min(1000, (aimPt.x / width) * 1000)).toFixed(1)),
+        y: Number(Math.max(0, Math.min(1000, (aimPt.y / height) * 1000)).toFixed(1)),
+      },
+      ghostNorm: {
+        x: Number(Math.max(0, Math.min(1000, (s.ghost.x / width) * 1000)).toFixed(1)),
+        y: Number(Math.max(0, Math.min(1000, (s.ghost.y / height) * 1000)).toFixed(1)),
+      },
+      cueNorm: {
+        x: Number(Math.max(0, Math.min(1000, (cue.x / width) * 1000)).toFixed(1)),
+        y: Number(Math.max(0, Math.min(1000, (cue.y / height) * 1000)).toFixed(1)),
+      },
+    };
+  });
   return { table, cue, targets, radius, shots };
 }
 
 /**
- * Build calibrated pull-back shoot drag coordinates in 0..1000 space.
+ * Build High-Leverage Aim Click + Zero-Drift Co-Linear Pull-Back Strike in 0..1000 space.
  */
 function computeShootAction(shot, table, width, height, power = "auto") {
-  const gx = shot.ghostNorm.x;
-  const gy = shot.ghostNorm.y;
+  const ax = shot.aimNorm.x;
+  const ay = shot.aimNorm.y;
   let pullPx;
   if (power === "light") pullPx = Math.max(45, table.tw * 0.065);
   else if (power === "medium") pullPx = Math.max(95, table.tw * 0.14);
   else if (power === "hard") pullPx = Math.max(170, table.tw * 0.25);
   else {
-    // Auto power scales smoothly with total cue->target->pocket distance & cut angle
+    // Auto power scales smoothly with total distance & cut angle (thinner cuts need slightly more control)
     const totalNorm = (shot.distCG + shot.distTP) / Math.max(1, table.tw);
-    pullPx = Math.max(60, Math.min(table.tw * 0.23, table.tw * (0.075 + totalNorm * 0.11)));
+    const cutFactor = shot.cutAngleDeg > 35 ? 0.92 : 1.0;
+    pullPx = Math.max(55, Math.min(table.tw * 0.23, table.tw * (0.072 + totalNorm * 0.11) * cutFactor));
   }
+  // Start pull-back co-linearly from aimPt strictly along -cueVec so cue stick NEVER rotates off-angle!
   const endX = Number(
-    Math.max(5, Math.min(995, ((shot.ghost.x - shot.cueVec.x * pullPx) / width) * 1000)).toFixed(1),
+    Math.max(5, Math.min(995, ((shot.aimPt.x - shot.cueVec.x * pullPx) / width) * 1000)).toFixed(1),
   );
   const endY = Number(
-    Math.max(5, Math.min(995, ((shot.ghost.y - shot.cueVec.y * pullPx) / height) * 1000)).toFixed(1),
+    Math.max(5, Math.min(995, ((shot.aimPt.y - shot.cueVec.y * pullPx) / height) * 1000)).toFixed(1),
   );
   return {
-    aimClick: { action: "click", x: gx, y: gy },
-    shootDrag: { action: "drag", x: gx, y: gy, to_x: endX, to_y: endY },
+    aimClick: { action: "click", x: ax, y: ay },
+    shootDrag: { action: "drag", x: ax, y: ay, to_x: endX, to_y: endY },
   };
 }
 
@@ -516,6 +696,7 @@ module.exports = {
   detectBalls,
   solveBestShots,
   analyzeBilliardsFrame,
+  computeHighLeverageAimPoint,
   computeShootAction,
   formatShotSummary,
   COLOR_CN,

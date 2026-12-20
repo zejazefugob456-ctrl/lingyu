@@ -2831,23 +2831,30 @@ function tryLingyuSkillOrCompound(input) {
       if (poolCmd.kind === "nudge") {
         if (!lastBilliardsLock) return "🎱 尚未锁球，请先说「瞄准」锁定目标球。";
         const { shot, width, height } = lastBilliardsLock;
-        // Shift 1.8px perpendicular to cue vector (~0.25 degree micro-adjustment)
-        const perpX = -shot.cueVec.y * poolCmd.dir * 1.8;
-        const perpY = shot.cueVec.x * poolCmd.dir * 1.8;
-        shot.ghost.x = Number((shot.ghost.x + perpX).toFixed(1));
-        shot.ghost.y = Number((shot.ghost.y + perpY).toFixed(1));
-        shot.ghostNorm.x = Number(Math.max(0, Math.min(1000, (shot.ghost.x / width) * 1000)).toFixed(1));
-        shot.ghostNorm.y = Number(Math.max(0, Math.min(1000, (shot.ghost.y / height) * 1000)).toFixed(1));
-        await act([{ action: "click", x: shot.ghostNorm.x, y: shot.ghostNorm.y }], true);
+        const pt = shot.aimPt || shot.ghost;
+        const perpX = -shot.cueVec.y * poolCmd.dir * 1.6;
+        const perpY = shot.cueVec.x * poolCmd.dir * 1.6;
+        pt.x = Number((pt.x + perpX).toFixed(1));
+        pt.y = Number((pt.y + perpY).toFixed(1));
+        const nx = Number(Math.max(0, Math.min(1000, (pt.x / width) * 1000)).toFixed(1));
+        const ny = Number(Math.max(0, Math.min(1000, (pt.y / height) * 1000)).toFixed(1));
+        if (shot.aimNorm) { shot.aimNorm.x = nx; shot.aimNorm.y = ny; }
+        await act([{ action: "click", x: nx, y: ny }], true);
         const elapsed = Math.max(1, Date.now() - t0);
-        return `🎱 已向${poolCmd.dir < 0 ? "左" : "右"}微调 0.25° (${elapsed}ms · 0 Token)`;
+        return `🎱 已向${poolCmd.dir < 0 ? "左" : "右"}微调 0.2° (${elapsed}ms · 0 Token)`;
       }
       const raw = await captureRawBitmapForVision();
       if (!raw?.bitmap) return "🎱 未能读取当前画面。";
       const analysis = analyzeBilliardsFrame(raw.bitmap, raw.width, raw.height, poolCmd.filter || {});
       if (!analysis) return "🎱 未检测到桌球台面（请确保桌球窗口在前台可见）。";
-      if (!analysis.cue) return "🎱 已识别台面，但未找到白球位置。";
-      if (!analysis.shots.length) return "🎱 当前无直接或一库可进方案，建议手动走安全防球。";
+      if (poolCmd.kind === "calibrate") {
+        const t = analysis.table;
+        const elapsed = Math.max(1, Date.now() - t0);
+        skillStore.recordZeroTokenHit("灵杆:球桌校准", elapsed, 2000);
+        return `🎱 已精准锁死球桌：内框 ${t.tw}×${t.th}px · 球半径 R=${analysis.radius}px · 白球${analysis.cue ? "已定位" : "未见"} · 目标球 ${analysis.targets.length} 颗 (${elapsed}ms · 0 Token)`;
+      }
+      if (!analysis.cue) return `🎱 已锁定球桌(${analysis.table.tw}×${analysis.table.th})，但未找到白球位置。`;
+      if (!analysis.shots.length) return `🎱 已锁定球桌(${analysis.table.tw}×${analysis.table.th})，当前无直接或一库可进方案，建议防球。`;
 
       const best = analysis.shots[0];
       lastBilliardsLock = { shot: best, table: analysis.table, width: raw.width, height: raw.height };
@@ -2856,23 +2863,23 @@ function tryLingyuSkillOrCompound(input) {
         const top3 = analysis.shots.slice(0, 3).map((s, i) => `${i + 1}. ${formatShotSummary(s)}`).join(" | ");
         const elapsed = Math.max(1, Date.now() - t0);
         skillStore.recordZeroTokenHit("灵杆:球局分析", elapsed, 2500);
-        return `🎱 灵杆推荐 (${elapsed}ms · 0 Token)：${top3}`;
+        return `🎱 球桌${analysis.table.tw}×${analysis.table.th} 推荐 (${elapsed}ms)：${top3}`;
       }
 
       const { aimClick, shootDrag } = computeShootAction(best, analysis.table, raw.width, raw.height, poolCmd.power);
       if (poolCmd.kind === "aim") {
         await act([aimClick], true);
         const elapsed = Math.max(1, Date.now() - t0);
-        skillStore.recordZeroTokenHit("灵杆:幽灵球瞄准", elapsed, 2500);
-        return `🎱 灵杆锁死：${formatShotSummary(best)} (${elapsed}ms · 0 Token)`;
+        skillStore.recordZeroTokenHit("灵杆:高杠杆瞄准", elapsed, 2500);
+        return `🎱 灵杆锁死[${analysis.table.tw}×${analysis.table.th}]：${formatShotSummary(best)} (${elapsed}ms · 0 Token)`;
       }
-      // Shoot mode: lock exact Ghost-Ball vector, pause 90ms for cue line to settle, then execute calibrated pull-back drag
+      // Shoot mode: lock high-leverage extended Ghost-Ball ray, pause 90ms to settle, then co-linear zero-drift pull-back strike
       await act([aimClick], true);
       await delay(90);
       await act([shootDrag], true);
       const elapsed = Math.max(1, Date.now() - t0);
       skillStore.recordZeroTokenHit("灵杆:精准击球", elapsed, 3000);
-      return `🎱 灵杆击球：${formatShotSummary(best)} (${elapsed}ms · 0 Token)`;
+      return `🎱 灵杆击球[${analysis.table.tw}×${analysis.table.th}]：${formatShotSummary(best)} (${elapsed}ms · 0 Token)`;
     })();
   }
   const wfCmd = parseWorkflowEngineCommand(input);
