@@ -1496,10 +1496,12 @@ function computeShootAction(shot, table, width, height, power = "auto", calibrat
       shot.bankWall === "防守" &&
       !/解球/.test(String(shot.pocket?.name || ""));
     if (isSoftSafety) {
-      const safetyDistNorm = Math.min(1.0, (shot.distCG || 200) / Math.max(1, table.tw));
-      const rawSoft = (250 + safetyDistNorm * 190) * Math.max(0.65, spdMul) * powerScale;
-      holdMs = Math.round(Math.max(250, Math.min(420, rawSoft)));
-      targetPowerPct = Number(Math.max(0.18, Math.min(0.34, 0.18 + safetyDistNorm * 0.16)).toFixed(2));
+      // Scale soft safety holdMs monotonically with cue->target distance so 800px+ long safeties
+      // ALWAYS reach the target ball cleanly instead of stopping short or glazing off!
+      const safetyDistNorm = Math.min(1.15, (shot.distCG || 200) / Math.max(1, table.tw));
+      const rawSoft = (290 + safetyDistNorm * 280) * Math.max(0.75, spdMul) * powerScale;
+      holdMs = Math.round(Math.max(290, Math.min(580, rawSoft)));
+      targetPowerPct = Number(Math.max(0.24, Math.min(0.54, holdMs / 1080)).toFixed(3));
     } else {
       // Exact 1:1 digital-twin hold_ms + calibrated targetPowerPct for Polar Arc Optical Power Servo:
       // PocketRPG's full power-bar sweep takes ~1080ms -> targetPowerPct = holdMs / 1080!
@@ -2044,9 +2046,12 @@ function computeSafetyShot(table, cue, targets, radius, reqColor, width, height)
     const dist = Math.max(1, Math.hypot(dx, dy));
     const baseAng = Math.atan2(dy, dx);
     const maxEdgeAngle = Math.atan2(R * 1.48, dist);
-    for (const edgeFrac of [0, -0.35, 0.35, -0.60, 0.60, -0.82, 0.82]) {
+    // On long-distance safeties (>420px), forbid razor-thin ±0.82 edge glances that risk whiffing!
+    const edgeFracs = dist > 420 ? [0, -0.28, 0.28, -0.48, 0.48] : [0, -0.35, 0.35, -0.60, 0.60, -0.78, 0.78];
+    for (const edgeFrac of edgeFracs) {
       const ang = baseAng + maxEdgeAngle * edgeFrac;
-      for (const [spd, spdMul] of [[11, 0.68], [15, 0.84], [19, 0.98], [23, 1.10]]) {
+      const minSpd = dist > 500 ? 18 : 13;
+      for (const [spd, spdMul] of [[minSpd, 0.85], [minSpd + 4, 0.96], [minSpd + 8, 1.06], [minSpd + 12, 1.15]]) {
         evalCandidateAngle(t, ang, spd, spdMul, "防守退回D区", 0.95, 0.68, 1.35);
       }
     }

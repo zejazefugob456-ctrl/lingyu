@@ -430,7 +430,7 @@ async function runBilliardsAutopilot({
     const tier1 = legalShots.filter(
       (s) =>
         s.physicsVerified &&
-        (s.bankWall === "开球" || s.cutAngleDeg <= 38),
+        (s.bankWall === "开球" || s.cutAngleDeg <= 38 || (s.cutAngleDeg <= 45 && (s.robustMargin || 0) >= 4)),
     );
     let chosen = tier1[0] || null;
     if (!chosen) {
