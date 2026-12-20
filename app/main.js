@@ -133,6 +133,10 @@ const {
   formatShotSummary,
 } = require("./lingyu/billiards-engine");
 const {
+  detectActiveGame,
+  formatGameDirective,
+} = require("./lingyu/game-master");
+const {
   sampleFrameSignature,
   compareFrameSignatures,
   snapStepsToSemantic,
@@ -2043,6 +2047,8 @@ function connect() {
     isUnverified: () => !!(guard.unverified || guard.unverifiedClick),
     focusWindow: (q) => driver.focusWindow?.(q) || null,
     listMinimized: () => driver.listMinimizedWindows?.() || [],
+    detectGame: (text) => detectActiveGame(driver.activeTitle?.() || "", text),
+    formatGameDirective,
     numbers: (text) => {
       const command = numberCommand(text, numbers.active, config.language);
       if (command !== undefined) return navigate(command);

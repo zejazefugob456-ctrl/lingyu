@@ -275,6 +275,16 @@ function windows() {
   }
   return {
     active,
+    activeTitle() {
+      try {
+        const hwnd = active();
+        if (!hwnd) return "";
+        const n = getWinText(hwnd, _txtBuf, 256);
+        return n > 0 ? _txtBuf.toString("utf16le", 0, n * 2).trim() : "";
+      } catch {
+        return "";
+      }
+    },
     focus,
     focusWindow(query) {
       if (typeof query !== "string") return null;

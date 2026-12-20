@@ -981,22 +981,26 @@ class Subscription {
     }
     this.status("Looking…");
     const isCardCmd = isCardCommand(text);
+    const gameProfile = typeof text === "string" ? this.detectGame?.(text) || null : null;
+    const useHdFrame = Boolean(isCardCmd || gameProfile?.hd);
     const semMapPromise = !isCardCmd && this.semanticMap ? this.semanticMap(false, 45).catch(() => "") : Promise.resolve("");
-    const url = (isCardCmd ? await this.frame(false, true).catch(() => "") : "") || prefetchedUrl || (localShotPromise ? await localShotPromise : "") || (await this.frame());
+    const url = (useHdFrame ? await this.frame(false, true).catch(() => "") : "") || prefetchedUrl || (localShotPromise ? await localShotPromise : "") || (await this.frame());
     if (this.closed || g !== this.generation) return;
-    this.status("Thinking…");
+    this.status(gameProfile ? `🎮 王者适配·${gameProfile.label}…` : "Thinking…");
     const [hint, semMap] = await Promise.all([
       this.observe ? this.observe(url) : Promise.resolve(""),
       semMapPromise,
     ]);
     if (this.closed || g !== this.generation) return;
     const playHint = isCardCmd ? this.hintCoords?.("出牌") : null;
-    const longTask = typeof text === "string" && isLongTask(text);
+    const longTask = Boolean((typeof text === "string" && isLongTask(text)) || gameProfile?.continuous);
     if (longTask) this.longTask?.startTask(text);
+    const gameDirective = gameProfile ? this.formatGameDirective?.(gameProfile) || "" : "";
     const input = [
       { type: "image", url },
       ...(hint ? [{ type: "text", text: hint, text_elements: [] }] : []),
       ...(semMap ? [{ type: "text", text: semMap, text_elements: [] }] : []),
+      ...(gameDirective ? [{ type: "text", text: gameDirective, text_elements: [] }] : []),
       audio
         ? { type: "audio", url: audio }
         : {
@@ -1035,9 +1039,10 @@ class Subscription {
       rounds: 0,
       maxRounds: longTask ? 200 : 60,
       longTask,
+      gameProfile,
       milestones: typeof text === "string" ? extractMilestones(text) : [],
       autoContinueCount: 0,
-      wantHdNext: false,
+      wantHdNext: Boolean(gameProfile?.hd),
       stuckGuard: createStuckGuard(longTask ? 20 : 12),
       lastFrame: frameHash(url),
       lastFrameUrl: url,
@@ -1212,7 +1217,7 @@ class Subscription {
       const delta = this.frameDelta?.(active.lastFrameUrl, imageUrl);
       const unchanged = Boolean((hash && hash === active.lastFrame) || delta?.unchanged);
       const stuck = active.stuckGuard?.observe(Boolean(unchanged));
-      active.wantHdNext = Boolean(stuck?.needHd);
+      active.wantHdNext = Boolean(active.gameProfile?.hd || stuck?.needHd);
       if (stuck?.abort) {
         if (active.longTask) this.longTask?.pauseTask(stuck.directive);
         active.pending = false;
@@ -1272,7 +1277,11 @@ class Subscription {
       // Verified Final-Step Short-Circuit: if the model explicitly marked final:true,
       // the action succeeded cleanly, AND visual change was verified (when expected),
       // finish immediately without wasting a 2-second trailing confirmation round!
-      const wantsFinal = p.arguments?.final === true && !active.isCombo && !redundantWait;
+      const wantsFinal =
+        p.arguments?.final === true &&
+        !active.isCombo &&
+        !active.gameProfile?.continuous &&
+        !redundantWait;
       const milestonesDone =
         !active.milestones ||
         active.milestones.length < 2 ||

@@ -257,7 +257,9 @@ class ChatCompletions {
             input_audio: { format: "wav", data: audio.split(",")[1] },
           }
         : { type: "text", text };
-      const longTask = typeof text === "string" && isLongTask(text);
+      const gameProfile = typeof text === "string" ? this.detectGame?.(text) || null : null;
+      const gameDirective = gameProfile ? this.formatGameDirective?.(gameProfile) || "" : "";
+      const longTask = Boolean((typeof text === "string" && isLongTask(text)) || gameProfile?.continuous);
       const maxRounds = longTask ? 120 : 40;
       const stuckGuard = createStuckGuard(longTask ? 20 : 12);
       let lastFrameHash = "";
@@ -320,6 +322,7 @@ class ChatCompletions {
               : prompt,
             ...(hint ? [{ type: "text", text: hint }] : []),
             ...(semMap ? [{ type: "text", text: semMap }] : []),
+            ...(i === 0 && gameDirective ? [{ type: "text", text: gameDirective }] : []),
             // Always attach fresh screenshot so the model never asks the user for screenshots
             ...(url ? [{ type: "image_url", image_url: { url } }] : []),
           ];
@@ -450,7 +453,14 @@ class ChatCompletions {
         }
         if (turn.signal.aborted) return;
         // Verified Final-Step Short-Circuit for official APIs too
-        if (parsed?.final === true && toolOk && !redundantWait && validSteps && !this.isUnverified?.()) {
+        if (
+          parsed?.final === true &&
+          toolOk &&
+          !redundantWait &&
+          !gameProfile?.continuous &&
+          validSteps &&
+          !this.isUnverified?.()
+        ) {
           let visualOk = !expectsVisualTransition(validSteps);
           if (!visualOk && this.frame) {
             const verifyUrl = await smartPostActionCapture({
