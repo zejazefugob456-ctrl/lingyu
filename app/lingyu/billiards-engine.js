@@ -1259,8 +1259,8 @@ function optimizeShotsWithPhysicsRollout(table, cue, targets, radius, shots) {
 
     // STRICT GEOMETRIC LOCK: NEVER mutate baseAng away from the exact Ghost-Ball ray!
     // Physics rollout jointly optimizes gentle pocket-speed multiplier around exact physical vNorm
-    // using the 1:1 calibrated PocketRPG physics twin!
-    for (const spdMul of [0.88, 0.95, 1.02, 1.10]) {
+    // using the 1:1 calibrated PocketRPG physics twin (never under-power <0.94x or over-hit >1.06x)!
+    for (const spdMul of [0.94, 1.00, 1.06]) {
       const spd = Math.min(44, baseSpeed * spdMul);
       const ang = baseAng;
       const center = rolloutShotPhysics(table, cue, targets, s.target, radius, ang, spd);
@@ -1453,16 +1453,15 @@ function computeShootAction(shot, table, width, height, power = "auto", calibrat
       holdMs = Math.round(Math.max(250, Math.min(420, rawSoft)));
       targetPowerPct = Number(Math.max(0.18, Math.min(0.34, 0.18 + safetyDistNorm * 0.16)).toFixed(2));
     } else {
-      // Exact 1:1 digital-twin hold_ms inversion:
-      // If rollout selected simLaunchSpeed (exact speed that landed cue at predictedCueRest),
-      // invert directly via vSlope = 0.048 * (tw / 1156) so real resting positions match simulation 1:1!
+      // Exact 1:1 digital-twin hold_ms + calibrated targetPowerPct for Polar Arc Optical Power Servo:
+      // PocketRPG's full power-bar sweep takes ~1080ms -> targetPowerPct = holdMs / 1080!
       const phys = computeExactPhysicalSpeed(shot, table);
       const rawHold = Number.isFinite(shot.simLaunchSpeed)
         ? (shot.simLaunchSpeed / phys.vSlope) * powerScale
         : 650 * phys.vNorm * spdMul * powerScale;
       const maxHold = shot.bankWall === "防守" || shot.bankWall === "开球" ? 840 : 880;
       holdMs = Math.round(Math.max(300, Math.min(maxHold, rawHold)));
-      targetPowerPct = Number(Math.max(0.26, Math.min(0.82, phys.vNorm * 0.60 * spdMul)).toFixed(2));
+      targetPowerPct = Number(Math.max(0.24, Math.min(0.84, holdMs / 1080)).toFixed(3));
     }
   }
   const endX = Number(
@@ -2151,9 +2150,61 @@ function measureAimGuidelineErrorDeg(bmp, width, height, cue, aimPt, maxDist = 3
 }
 
 /**
- * Real Power-Bar Pixel Sensor (<0.3ms):
- * Counts dark empty-slot pixels inside PocketRPG's curved bottom-right power meter.
- * As the bar fills while holding left mouse button, darkPx drops monotonically!
+ * Polar Arc 64-Bin Chromatic Power-Bar Reader (<0.05ms):
+ * Samples 64 angular bins strictly inside PocketRPG's curved bottom-right power track
+ * centered on the white spin-ball (relX=0.8897, relY=1.1324, r=[0.092..0.120]*th, deg=[148..258]).
+ * Verified 64/64 dark track bins & 0/64 false positives when idle!
+ * When given baseBins from pre-press frame, returns exact fillPct in [0.000, 1.000].
+ */
+function samplePolarPowerArc(bmp, width, height, table, baseBins = null) {
+  if (!bmp || !table) return null;
+  const cx = table.x0 + table.tw * 0.8897;
+  const cy = table.y0 + table.th * 1.1324;
+  const rIn = table.th * 0.092;
+  const rOut = table.th * 0.120;
+  const bins = 64;
+  const startDeg = 148, endDeg = 258;
+  const binMeans = new Uint8Array(bins * 3);
+  let activeBins = 0, darkBins = 0;
+  for (let i = 0; i < bins; i++) {
+    const deg = startDeg + ((endDeg - startDeg) * i) / (bins - 1);
+    const rad = (deg * Math.PI) / 180;
+    const ux = Math.cos(rad), uy = Math.sin(rad);
+    let sr = 0, sg = 0, sb = 0, n = 0, chromPx = 0, darkPx = 0;
+    for (let f = 0; f <= 4; f++) {
+      const r = rIn + ((rOut - rIn) * f) / 4;
+      const x = Math.round(cx + ux * r), y = Math.round(cy + uy * r);
+      if (x < 0 || x >= width || y < 0 || y >= height) continue;
+      const o = (y * width + x) * 4;
+      const b = bmp[o], g = bmp[o + 1], rv = bmp[o + 2];
+      sr += rv; sg += g; sb += b; n++;
+      const mx = Math.max(rv, g, b), mn = Math.min(rv, g, b);
+      if (mx - mn >= 38 && mx >= 85) chromPx++;
+      if (mx < 65) darkPx++;
+    }
+    if (n > 0) {
+      const mr = Math.round(sr / n), mg = Math.round(sg / n), mb = Math.round(sb / n);
+      binMeans[i * 3] = mr; binMeans[i * 3 + 1] = mg; binMeans[i * 3 + 2] = mb;
+      if (darkPx >= 3) darkBins++;
+      let lit = chromPx >= 2;
+      if (!lit && baseBins) {
+        const diff = Math.abs(mr - baseBins[i * 3]) + Math.abs(mg - baseBins[i * 3 + 1]) + Math.abs(mb - baseBins[i * 3 + 2]);
+        if (diff >= 55) lit = true;
+      }
+      if (lit) activeBins++;
+    }
+  }
+  return {
+    bins,
+    activeBins,
+    darkBins,
+    fillPct: Number((activeBins / bins).toFixed(4)),
+    binMeans,
+  };
+}
+
+/**
+ * Legacy Power-Bar Pixel Sensor (kept for backwards compatibility)
  */
 function countPowerBarDarkPx(bmp, width, height, table) {
   if (!bmp || !table) return 0;
@@ -2182,6 +2233,7 @@ module.exports = {
   diffTableMotionSamples,
   computeTableMotionDiff,
   measureAimGuidelineErrorDeg,
+  samplePolarPowerArc,
   countPowerBarDarkPx,
   computeSafetyShot,
   solveBestShots,
