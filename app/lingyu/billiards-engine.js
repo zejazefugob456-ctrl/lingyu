@@ -200,118 +200,138 @@ function detectTableFelt(bmp, width, height) {
     }
   }
 
-  let bestBin = -1, bestCount = 0;
-  for (let i = 0; i < 36; i++) {
-    // Combine adjacent 10-degree hue bins to catch smooth felt color gradients
-    const c = hueBins[i].count + (i > 0 ? hueBins[i - 1].count : 0) + (i < 35 ? hueBins[i + 1].count : 0);
-    if (c > bestCount) { bestCount = c; bestBin = i; }
-  }
+  // Step 1b: Collect top distinct hue peaks (prioritizing classic pool-table green 85..155 deg!)
+  // so a large blue/teal desktop wallpaper NEVER drowns out a windowed green Snooker/8-ball table!
   const totalSamples = ((xEnd - xStart) / step) * ((yEnd - yStart) / step);
-  // Support small 800x600 / 1024x768 QQ 2D Billiards windows on 4K (3840x2160) displays (~2.5% of screen area!)
-  if (bestBin < 0 || bestCount < totalSamples * 0.012) return null;
-
-  let sr = 0, sg = 0, sb = 0, cnt = 0;
-  for (let i = Math.max(0, bestBin - 1); i <= Math.min(35, bestBin + 1); i++) {
-    sr += hueBins[i].sr; sg += hueBins[i].sg; sb += hueBins[i].sb; cnt += hueBins[i].count;
+  const minPeakSamples = totalSamples * 0.012;
+  const peaks = [];
+  for (let i = 0; i < 36; i++) {
+    const c = hueBins[i].count + (i > 0 ? hueBins[i - 1].count : 0) + (i < 35 ? hueBins[i + 1].count : 0);
+    if (c < minPeakSamples) continue;
+    const isGreen = i >= 8 && i <= 15; // 80..159 deg classic snooker/pool felt
+    peaks.push({ bin: i, count: c, priority: (isGreen ? 1e9 : 0) + c });
   }
-  const fr = Math.round(sr / cnt);
-  const fg = Math.round(sg / cnt);
-  const fb = Math.round(sb / cnt);
-  const feltHsv = rgbToHsv(fr, fg, fb);
-
-  // Step 2: Coarse 2px projection to find table core
-  const rowCounts = new Uint16Array(height);
-  const colCounts = new Uint16Array(width);
-  for (let y = 0; y < height; y += 2) {
-    const row = y * width * 4;
-    for (let x = 0; x < width; x += 2) {
-      const o = row + x * 4;
-      if (matchesFelt(bmp[o + 2], bmp[o + 1], bmp[o], feltHsv)) {
-        rowCounts[y]++;
-        colCounts[x]++;
-      }
+  peaks.sort((a, b) => b.priority - a.priority);
+  const candidateBins = [];
+  for (const p of peaks) {
+    if (candidateBins.every((cb) => Math.abs(cb - p.bin) >= 3)) {
+      candidateBins.push(p.bin);
+      if (candidateBins.length >= 4) break;
     }
   }
+  if (!candidateBins.length) return null;
 
-  const findSpan = (counts, len, minThresh) => {
-    let bestS = -1, bestE = -1, curS = -1;
-    for (let i = 0; i < len; i += 2) {
-      if (counts[i] >= minThresh) {
-        if (curS === -1) curS = i;
-      } else if (curS !== -1) {
-        if (i - curS > bestE - bestS) { bestS = curS; bestE = i; }
-        curS = -1;
+  const tryDetectWithBin = (bestBin) => {
+    let sr = 0, sg = 0, sb = 0, cnt = 0;
+    for (let i = Math.max(0, bestBin - 1); i <= Math.min(35, bestBin + 1); i++) {
+      sr += hueBins[i].sr; sg += hueBins[i].sg; sb += hueBins[i].sb; cnt += hueBins[i].count;
+    }
+    if (!cnt) return null;
+    const fr = Math.round(sr / cnt);
+    const fg = Math.round(sg / cnt);
+    const fb = Math.round(sb / cnt);
+    const feltHsv = rgbToHsv(fr, fg, fb);
+
+    // Step 2: Coarse 2px projection to find table core
+    const rowCounts = new Uint16Array(height);
+    const colCounts = new Uint16Array(width);
+    for (let y = 0; y < height; y += 2) {
+      const row = y * width * 4;
+      for (let x = 0; x < width; x += 2) {
+        const o = row + x * 4;
+        if (matchesFelt(bmp[o + 2], bmp[o + 1], bmp[o], feltHsv)) {
+          rowCounts[y]++;
+          colCounts[x]++;
+        }
       }
     }
-    if (curS !== -1 && len - curS > bestE - bestS) { bestS = curS; bestE = len; }
-    return [bestS, bestE];
+
+    const findSpan = (counts, len, minThresh) => {
+      let bestS = -1, bestE = -1, curS = -1;
+      for (let i = 0; i < len; i += 2) {
+        if (counts[i] >= minThresh) {
+          if (curS === -1) curS = i;
+        } else if (curS !== -1) {
+          if (i - curS > bestE - bestS) { bestS = curS; bestE = i; }
+          curS = -1;
+        }
+      }
+      if (curS !== -1 && len - curS > bestE - bestS) { bestS = curS; bestE = len; }
+      return [bestS, bestE];
+    };
+
+    let [y0, y1] = findSpan(rowCounts, height, Math.max(20, (width * 0.045) | 0));
+    let [x0, x1] = findSpan(colCounts, width, Math.max(14, (height * 0.03) | 0));
+    if (x0 < 0 || y0 < 0) return null;
+
+    // Step 3: 1-pixel precision edge refinement on all 4 rails!
+    const rowDensity = (y) => {
+      if (y < 0 || y >= height) return 0;
+      const row = y * width * 4;
+      let hits = 0, tot = 0;
+      const xs = Math.max(0, x0 + 16), xe = Math.min(width - 1, x1 - 16);
+      for (let x = xs; x <= xe; x += 4) {
+        tot++;
+        const o = row + x * 4;
+        if (matchesFelt(bmp[o + 2], bmp[o + 1], bmp[o], feltHsv)) hits++;
+      }
+      return tot ? hits / tot : 0;
+    };
+    const colDensity = (x) => {
+      if (x < 0 || x >= width) return 0;
+      let hits = 0, tot = 0;
+      const ys = Math.max(0, y0 + 16), ye = Math.min(height - 1, y1 - 16);
+      for (let y = ys; y <= ye; y += 4) {
+        tot++;
+        const o = (y * width + x) * 4;
+        if (matchesFelt(bmp[o + 2], bmp[o + 1], bmp[o], feltHsv)) hits++;
+      }
+      return tot ? hits / tot : 0;
+    };
+
+    // Strict 0.62 density lock snaps strictly to the inner green felt edge (zero rail/UI bleed!)
+    while (y0 > 0 && rowDensity(y0 - 1) >= 0.62) y0--;
+    while (y0 < y1 && rowDensity(y0) < 0.62) y0++;
+    while (y1 < height - 1 && rowDensity(y1) >= 0.62) y1++;
+    while (y1 > y0 && rowDensity(y1 - 1) < 0.62) y1--;
+
+    while (x0 > 0 && colDensity(x0 - 1) >= 0.62) x0--;
+    while (x0 < x1 && colDensity(x0) < 0.62) x0++;
+    while (x1 < width - 1 && colDensity(x1) >= 0.62) x1++;
+    while (x1 > x0 && colDensity(x1 - 1) < 0.62) x1--;
+
+    const tw = x1 - x0;
+    const th = y1 - y0;
+    if (tw < Math.max(200, width * 0.11) || th < Math.max(100, height * 0.08)) return null;
+    const aspect = tw / th;
+    if (aspect < 1.35 || aspect > 2.55) return null;
+
+    // Step 4: Derive & visually refine all 6 pocket centers!
+    const insetX = tw * 0.011;
+    const insetY = th * 0.020;
+    const midX = (x0 + x1) * 0.5;
+    const searchR = Math.max(10, Math.round(tw * 0.024));
+    const nominal = [
+      [x0 + insetX, y0 + insetY],
+      [midX, y0 + insetY * 0.55],
+      [x1 - insetX, y0 + insetY],
+      [x0 + insetX, y1 - insetY],
+      [midX, y1 - insetY * 0.55],
+      [x1 - insetX, y1 - insetY],
+    ];
+    const pockets = nominal.map(([nx, ny], idx) => {
+      const p = refinePocketCenter(bmp, width, height, nx, ny, searchR);
+      return { idx, name: POCKET_NAMES[idx], x: p.x, y: p.y };
+    });
+
+    return { x0, y0, x1, y1, tw, th, felt: { r: fr, g: fg, b: fb, hsv: feltHsv }, pockets };
   };
 
-  let [y0, y1] = findSpan(rowCounts, height, Math.max(20, (width * 0.045) | 0));
-  let [x0, x1] = findSpan(colCounts, width, Math.max(14, (height * 0.03) | 0));
-  if (x0 < 0 || y0 < 0) return null;
-
-  // Step 3: 1-pixel precision edge refinement on all 4 rails!
-  const rowDensity = (y) => {
-    if (y < 0 || y >= height) return 0;
-    const row = y * width * 4;
-    let hits = 0, tot = 0;
-    const xs = Math.max(0, x0 + 16), xe = Math.min(width - 1, x1 - 16);
-    for (let x = xs; x <= xe; x += 4) {
-      tot++;
-      const o = row + x * 4;
-      if (matchesFelt(bmp[o + 2], bmp[o + 1], bmp[o], feltHsv)) hits++;
-    }
-    return tot ? hits / tot : 0;
-  };
-  const colDensity = (x) => {
-    if (x < 0 || x >= width) return 0;
-    let hits = 0, tot = 0;
-    const ys = Math.max(0, y0 + 16), ye = Math.min(height - 1, y1 - 16);
-    for (let y = ys; y <= ye; y += 4) {
-      tot++;
-      const o = (y * width + x) * 4;
-      if (matchesFelt(bmp[o + 2], bmp[o + 1], bmp[o], feltHsv)) hits++;
-    }
-    return tot ? hits / tot : 0;
-  };
-
-  // Strict 0.62 density lock snaps strictly to the inner green felt edge (zero rail/UI bleed!)
-  while (y0 > 0 && rowDensity(y0 - 1) >= 0.62) y0--;
-  while (y0 < y1 && rowDensity(y0) < 0.62) y0++;
-  while (y1 < height - 1 && rowDensity(y1) >= 0.62) y1++;
-  while (y1 > y0 && rowDensity(y1 - 1) < 0.62) y1--;
-
-  while (x0 > 0 && colDensity(x0 - 1) >= 0.62) x0--;
-  while (x0 < x1 && colDensity(x0) < 0.62) x0++;
-  while (x1 < width - 1 && colDensity(x1) >= 0.62) x1++;
-  while (x1 > x0 && colDensity(x1 - 1) < 0.62) x1--;
-
-  const tw = x1 - x0;
-  const th = y1 - y0;
-  if (tw < Math.max(200, width * 0.11) || th < Math.max(100, height * 0.08)) return null;
-  const aspect = tw / th;
-  if (aspect < 1.35 || aspect > 2.55) return null;
-
-  // Step 4: Derive & visually refine all 6 pocket centers!
-  const insetX = tw * 0.011;
-  const insetY = th * 0.020;
-  const midX = (x0 + x1) * 0.5;
-  const searchR = Math.max(10, Math.round(tw * 0.024));
-  const nominal = [
-    [x0 + insetX, y0 + insetY],
-    [midX, y0 + insetY * 0.55],
-    [x1 - insetX, y0 + insetY],
-    [x0 + insetX, y1 - insetY],
-    [midX, y1 - insetY * 0.55],
-    [x1 - insetX, y1 - insetY],
-  ];
-  const pockets = nominal.map(([nx, ny], idx) => {
-    const p = refinePocketCenter(bmp, width, height, nx, ny, searchR);
-    return { idx, name: POCKET_NAMES[idx], x: p.x, y: p.y };
-  });
-
-  return { x0, y0, x1, y1, tw, th, felt: { r: fr, g: fg, b: fb, hsv: feltHsv }, pockets };
+  for (const bin of candidateBins) {
+    const found = tryDetectWithBin(bin);
+    if (found) return found;
+  }
+  return null;
 }
 
 function classifyBallColor(r, g, b, whiteFrac) {
