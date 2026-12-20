@@ -181,10 +181,13 @@ function scanInstalledApps() {
   const out = new Map();
   if (process.platform === "win32") {
     const home = process.env.USERPROFILE || "";
-    const desktopDirs = [
+    const oneDrive = process.env.OneDrive || process.env.OneDriveConsumer || path.join(home, "OneDrive");
+    const desktopDirs = [...new Set([
       path.join(home, "Desktop"),
+      path.join(oneDrive, "Desktop"),
+      path.join(oneDrive, "桌面"),
       path.join(process.env.PUBLIC || "C:\\Users\\Public", "Desktop"),
-    ];
+    ])];
     for (const d of desktopDirs) _walkDesktop(d, out);
     _startWatchers(desktopDirs);
     const startDirs = [
@@ -192,6 +195,36 @@ function scanInstalledApps() {
       path.join(process.env.ProgramData || "C:\\ProgramData", "Microsoft\\Windows\\Start Menu\\Programs"),
     ];
     for (const d of startDirs) _walkLnk(d, out, 0);
+    // Fallback direct executables for top Chinese apps even if Desktop/Start Menu shortcuts were deleted
+    const commonFallbacks = [
+      ["网易云音乐", ["Netease\\CloudMusic\\cloudmusic.exe", "CloudMusic\\cloudmusic.exe"]],
+      ["qq音乐", ["Tencent\\QQMusic\\QQMusic.exe"]],
+      ["酷狗音乐", ["KuGou\\KGMusic\\KuGou.exe"]],
+      ["微信", ["Tencent\\WeChat\\WeChat.exe", "Tencent\\Weixin\\Weixin.exe"]],
+      ["qq", ["Tencent\\QQNT\\QQ.exe", "Tencent\\QQ\\Bin\\QQ.exe"]],
+      ["哔哩哔哩", ["bilibili\\哔哩哔哩.exe"]],
+    ];
+    const roots = [...new Set([
+      process.env.ProgramFiles,
+      process.env["ProgramFiles(x86)"],
+      process.env.LOCALAPPDATA,
+      "C:\\", "D:\\", "E:\\",
+      "D:\\Program Files", "D:\\Program Files (x86)", "E:\\Program Files",
+    ].filter(Boolean))];
+    for (const [appKey, rels] of commonFallbacks) {
+      if (out.has(appKey)) continue;
+      for (const r of roots) {
+        let hit = "";
+        for (const rel of rels) {
+          const cand = path.join(r, rel);
+          if (_existsSync(cand)) { hit = cand; break; }
+        }
+        if (hit) {
+          out.set(appKey, { name: appKey, path: hit, desktop: false, isDir: false });
+          break;
+        }
+      }
+    }
   }
   _scanCache = out;
   _scanAt = now;

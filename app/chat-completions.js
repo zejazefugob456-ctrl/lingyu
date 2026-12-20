@@ -224,7 +224,14 @@ class ChatCompletions {
         } catch {
           throw Error("Invalid tool arguments from " + label + ".");
         }
-        const result = await this.act(validate(parsed?.steps));
+        let result;
+        try {
+          result = await this.act(validate(parsed?.steps));
+        } catch (actErr) {
+          const msg = actErr?.message || "Action failed.";
+          if (msg === "Cancelled" || msg.includes("You took control")) throw actErr;
+          result = "Action failed (recover with a screen click or alternative step): " + msg;
+        }
         if (turn.signal.aborted) return;
         messages.at(-1).content.splice(1);
         messages.push(message, {

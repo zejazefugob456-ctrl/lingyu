@@ -681,18 +681,9 @@ class Subscription {
     ];
     if (this._rotating) await this._rotating.catch(() => {});
     if (this.closed || g !== this.generation) return;
-    const { turn } = await this.server.request("turn/start", {
-      threadId: this.threadId,
-      input,
-      effort: "low",
-      ...(this.tier ? { serviceTierForTurn: this.tier } : {}),
-    });
-    if (g !== this.generation || this.closed) {
-      this.abort(turn.id);
-      return;
-    }
-    this.current = {
-      id: turn.id,
+    // Pre-arm this.current BEFORE turn/start resolves so fast item/tool/call events never race & get rejected!
+    const pendingTurn = {
+      id: null,
       reply: "",
       rounds: 0,
       lastFrame: frameHash(url),
@@ -707,6 +698,25 @@ class Subscription {
       stepFrameUrl: url,
       lastStepAt: performance.now(),
     };
+    this.current = pendingTurn;
+    let turn;
+    try {
+      ({ turn } = await this.server.request("turn/start", {
+        threadId: this.threadId,
+        input,
+        effort: "low",
+        ...(this.tier ? { serviceTierForTurn: this.tier } : {}),
+      }));
+    } catch (e) {
+      if (this.current === pendingTurn) this.current = null;
+      throw e;
+    }
+    if (g !== this.generation || this.closed) {
+      if (this.current === pendingTurn) this.current = null;
+      this.abort(turn.id);
+      return;
+    }
+    pendingTurn.id = turn.id;
   }
   async receive({ id, method, params: p }) {
     if (this.earThreadId && p?.threadId === this.earThreadId) {
@@ -724,10 +734,14 @@ class Subscription {
       return;
     }
     const active = this.current;
+    const incomingTurnId = p?.turnId || p?.turn?.id;
+    if (active && active.id === null && p?.threadId === this.threadId && incomingTurnId) {
+      active.id = incomingTurnId;
+    }
     if (
       !active ||
       p?.threadId !== this.threadId ||
-      (p.turnId || p.turn?.id) !== active.id
+      (active.id && incomingTurnId && incomingTurnId !== active.id)
     ) {
       if (id != null)
         this.server.send({ id, result: { success: false, contentItems: [] } });
