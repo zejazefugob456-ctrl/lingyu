@@ -1006,7 +1006,22 @@ class Subscription {
     }
     this.status("Looking…");
     const isCardCmd = isCardCommand(text);
-    const gameProfile = typeof text === "string" ? this.detectGame?.(text) || null : null;
+    let gameProfile = typeof text === "string" ? this.detectGame?.(text) || null : null;
+    let probedBilliardsInfo = "";
+    // Visual safety net: even if window title is blank/Program Manager or ASR mishears "斯诺克" as "苏做课",
+    // probe the live screen for a pool/snooker table when the utterance looks like playing a match!
+    if (
+      (!gameProfile || gameProfile.id === "generic_game") &&
+      typeof text === "string" &&
+      /(?:打完|打这|帮我打|玩这|代打|开打|打一|出杆|瞄准|摆球|赢下|通关|这局|这场|这把)/i.test(text) &&
+      this.probeBilliardsOnScreen
+    ) {
+      const probed = await this.probeBilliardsOnScreen().catch(() => null);
+      if (probed?.profile) {
+        gameProfile = probed.profile;
+        probedBilliardsInfo = probed.telemetry || "";
+      }
+    }
     const useHdFrame = Boolean(isCardCmd || gameProfile?.hd);
     const semMapPromise = !isCardCmd && this.semanticMap ? this.semanticMap(false, 45).catch(() => "") : Promise.resolve("");
     const url = (useHdFrame ? await this.frame(false, true).catch(() => "") : "") || prefetchedUrl || (localShotPromise ? await localShotPromise : "") || (await this.frame());
@@ -1023,9 +1038,10 @@ class Subscription {
     const gameDirective = gameProfile ? this.formatGameDirective?.(gameProfile) || "" : "";
     const gameMastery = gameProfile ? this.gameLearnStart?.(gameProfile) || "" : "";
     const billiardsInfo =
-      gameProfile?.id === "billiards" && this.billiardsTelemetry
+      probedBilliardsInfo ||
+      (gameProfile?.id === "billiards" && this.billiardsTelemetry
         ? await this.billiardsTelemetry().catch(() => "")
-        : "";
+        : "");
     const input = [
       { type: "image", url },
       ...(hint ? [{ type: "text", text: hint, text_elements: [] }] : []),

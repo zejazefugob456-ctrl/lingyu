@@ -12,7 +12,7 @@ const GAME_PROFILES = [
     label: "台球/斯诺克",
     hd: true,
     match:
-      /台球|桌球|斯诺克|8\s*ball|billiards?|snooker|pool\s*live|中八|黑八|美式八球|qq\s*2d/i,
+      /台球|桌球|斯诺克|苏诺克|苏做课|司诺克|思诺克|桌Q|8\s*ball|billiards?|snooker|pool\s*live|中八|黑八|美式八球|qq\s*2d/i,
     tactics:
       "QQ 2D桌球/斯诺克王者闭环铁律：1)【绝对禁止】先click再drag（QQ 2D默认悬停瞄准、按住左键原地蓄力、松手出杆）；2)【摆球/D区放球】手掌图标或提示放白球时，单击(click，无hold_ms)下方【D区/自由球最佳坐标】落位白球，下轮再出杆；3)【闭环自校准1px必进】下方【1px光学物理精确解算】已根据上杆偏差自动修正角度与蓄力hold_ms，直接照抄【规则必打首选】的 click(x,y, hold_ms=...) 单步出杆！4)【严格遵守斯诺克规则】严格照【斯诺克规则强制目标】击打（红1→高分彩黑7/粉6/蓝5/棕4/绿3/黄2→红1，红球清光后按黄→绿→棕→蓝→粉→黑顺序清彩）；对手回合或球在滚动时wait等待，绝不中途停止，打到获胜结算！",
   },
@@ -136,8 +136,15 @@ function formatGameDirective(profile) {
   return `【王者适配·${profile.label}】${profile.tactics}${profile.continuous ? "（通用闭环铁律：每步根据画面变化自动学习最快有效玩法、避开无效操作，确定连招单轮打包最多4步极速推进，全程自主打到本局/本关真正获胜或通关为止，绝不中途停止！）" : ""}`;
 }
 
+function getGameProfileById(id, windowTitle = "", continuous = true) {
+  const found = GAME_PROFILES.find((p) => p.id === id);
+  if (!found) return null;
+  return { ...found, windowTitle: String(windowTitle || ""), continuous: Boolean(continuous) };
+}
+
 module.exports = {
   GAME_PROFILES,
   detectActiveGame,
+  getGameProfileById,
   formatGameDirective,
 };

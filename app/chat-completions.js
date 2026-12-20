@@ -258,7 +258,16 @@ class ChatCompletions {
             input_audio: { format: "wav", data: audio.split(",")[1] },
           }
         : { type: "text", text };
-      const gameProfile = typeof text === "string" ? this.detectGame?.(text) || null : null;
+      let gameProfile = typeof text === "string" ? this.detectGame?.(text) || null : null;
+      if (
+        (!gameProfile || gameProfile.id === "generic_game") &&
+        typeof text === "string" &&
+        /(?:打完|打这|帮我打|玩这|代打|开打|打一|出杆|瞄准|摆球|赢下|通关|这局|这场|这把)/i.test(text) &&
+        this.probeBilliardsOnScreen
+      ) {
+        const probed = await this.probeBilliardsOnScreen().catch(() => null);
+        if (probed?.profile) gameProfile = probed.profile;
+      }
       const gameDirective = gameProfile ? this.formatGameDirective?.(gameProfile) || "" : "";
       const gameMastery = gameProfile ? this.gameLearnStart?.(gameProfile) || "" : "";
       const longTask = Boolean((typeof text === "string" && isLongTask(text)) || gameProfile?.continuous);

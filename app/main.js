@@ -141,6 +141,7 @@ const getBilliardsLearner = () =>
   (billiardsLearner ??= new BilliardsLearner(path.join(app.getPath("userData"), "billiards-calibration.json")));
 const {
   detectActiveGame,
+  getGameProfileById,
   formatGameDirective,
 } = require("./lingyu/game-master");
 const { GameLearner } = require("./lingyu/game-learner");
@@ -2066,6 +2067,46 @@ function connect() {
       activeGameRef = prof;
       return prof;
     },
+    probeBilliardsOnScreen: async () => {
+      try {
+        const raw = await captureRawBitmapForVision(2560);
+        if (!raw?.bitmap || !raw.width || !raw.height) return null;
+        const learner = getBilliardsLearner();
+        const analysis = analyzeBilliardsFrame(raw.bitmap, raw.width, raw.height, {}, learner.getCalibration());
+        if (!analysis || !analysis.table || (analysis.targets?.length || 0) < 2) return null;
+        const prof = getGameProfileById("billiards", driver.activeTitle?.() || "2D桌球", true);
+        activeGameRef = prof;
+        const title = driver.activeTitle?.() || "2D桌球";
+        const snooker = isSnookerFrame(analysis.targets, title);
+        learner.observeFrame(analysis, raw.width, raw.height, title, snooker);
+        const telemetry = formatBilliardsTelemetryForLLM(
+          analysis,
+          raw.width,
+          raw.height,
+          title,
+          learner.getTelemetryContext(analysis.targets, snooker),
+        );
+        try {
+          fs.writeFileSync(
+            path.join(app.getPath("userData"), "billiards-live-diag.json"),
+            JSON.stringify({
+              at: new Date().toISOString(),
+              source: "visual_probe",
+              title,
+              snooker,
+              table: { tw: analysis.table.tw, th: analysis.table.th },
+              cue: analysis.cue ? { x: analysis.cue.x, y: analysis.cue.y } : null,
+              targets: analysis.targets.length,
+              shots: analysis.shots.length,
+              topShot: analysis.shots[0] ? { color: analysis.shots[0].target.color, pocket: analysis.shots[0].pocket.name, prob: analysis.shots[0].probability, aim: analysis.shots[0].aimNorm } : null,
+            }, null, 2),
+          );
+        } catch {}
+        return { profile: prof, telemetry };
+      } catch {
+        return null;
+      }
+    },
     formatGameDirective,
     gameLearnStart: (profile) => {
       if (!profile) return "";
@@ -2091,6 +2132,22 @@ function connect() {
         const title = driver.activeTitle?.() || "";
         const snooker = isSnookerFrame(analysis.targets, title);
         learner.observeFrame(analysis, raw.width, raw.height, title, snooker);
+        try {
+          fs.writeFileSync(
+            path.join(app.getPath("userData"), "billiards-live-diag.json"),
+            JSON.stringify({
+              at: new Date().toISOString(),
+              source: "telemetry",
+              title,
+              snooker,
+              table: { tw: analysis.table.tw, th: analysis.table.th },
+              cue: analysis.cue ? { x: analysis.cue.x, y: analysis.cue.y } : null,
+              targets: analysis.targets.length,
+              shots: analysis.shots.length,
+              topShot: analysis.shots[0] ? { color: analysis.shots[0].target.color, pocket: analysis.shots[0].pocket.name, prob: analysis.shots[0].probability, aim: analysis.shots[0].aimNorm } : null,
+            }, null, 2),
+          );
+        } catch {}
         return formatBilliardsTelemetryForLLM(
           analysis,
           raw.width,
