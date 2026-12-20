@@ -344,6 +344,16 @@ const tool = {
           },
         },
       },
+      final: {
+        type: "boolean",
+        description:
+          "Set true ONLY when this batch completes the ENTIRE user request and no further steps are needed if it succeeds.",
+      },
+      summary: {
+        type: "string",
+        description:
+          "Brief 2-8 word completion reply when final is true.",
+      },
     },
   },
 };

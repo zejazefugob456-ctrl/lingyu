@@ -21,7 +21,10 @@ const {
   createStuckGuard,
   summarizeSteps,
 } = require("./lingyu/workflow-engine");
-const { smartPostActionCapture } = require("./lingyu/hyperflow");
+const {
+  expectsVisualTransition,
+  smartPostActionCapture,
+} = require("./lingyu/hyperflow");
 const { cleanVoiceTranscript } = require("./lingyu/voice-optimizer");
 const { takeProviderEnvironment } = require("./providers");
 const { connectorPath } = require("./connector");
@@ -1194,6 +1197,37 @@ class Subscription {
       if (toolOk && active.stepCount === 1 && Array.isArray(steps) && steps.length === 1)
         active.singleStep = steps[0];
       else active.singleStep = null;
+      // Verified Final-Step Short-Circuit: if the model explicitly marked final:true,
+      // the action succeeded cleanly, AND visual change was verified (when expected),
+      // finish immediately without wasting a 2-second trailing confirmation round!
+      const wantsFinal = p.arguments?.final === true && !active.isCombo && !redundantWait;
+      const visualVerified = !expectsVisualTransition(steps) || !unchanged;
+      if (wantsFinal && toolOk && !this.isUnverified?.() && visualVerified) {
+        const finalSummary =
+          typeof p.arguments?.summary === "string" && p.arguments.summary.trim()
+            ? p.arguments.summary.trim()
+            : "已完成";
+        active.pending = false;
+        this._clearTurnWatchdog(active);
+        this.server.send({ id, result: { success: true, contentItems: [{ type: "inputText", text: "Done." }] } });
+        if (active.id) this.abort(active.id);
+        this.current = null;
+        this.turns = (this.turns || 0) + 1;
+        if (this.turns >= 10 && !this.queue.length && !this.closed && !this.asking)
+          this._openThread().catch(() => { this.turns = 8; });
+        if (active.longTask) this.longTask?.completeTask();
+        if (active.stepCount === 1 && active.singleStep && active.queryText && active.initialUrl)
+          this.remember?.(active.queryText, active.singleStep, active.initialUrl);
+        else if (!active.seqDirty && active.seqSteps?.length >= 2 && active.queryText)
+          this.rememberSequence?.(active.queryText, active.seqSteps);
+        if (this.queue.length && !this.closed) {
+          const next = this.queue.shift();
+          this._runAsk(next.text, next.url, next.pending, this.generation);
+          return;
+        }
+        this.done(finalSummary);
+        return;
+      }
       active.pending = false;
       // Keep success: true on recoverable step errors so Codex never assumes the desktop tool itself is disabled/unavailable!
       this.server.send({ id, result: { success: true, contentItems } });

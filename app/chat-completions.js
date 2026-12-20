@@ -9,7 +9,10 @@ const {
   createStuckGuard,
   summarizeSteps,
 } = require("./lingyu/workflow-engine");
-const { smartPostActionCapture } = require("./lingyu/hyperflow");
+const {
+  expectsVisualTransition,
+  smartPostActionCapture,
+} = require("./lingyu/hyperflow");
 const { isEmergencyStop } = require("./lingyu/voice-optimizer");
 
 // This check only adds a hint to the displayed answer. Some gateways leave
@@ -261,6 +264,7 @@ class ChatCompletions {
       let lastFrameHash = "";
       let lastFrameUrl = "";
       let lastSteps = null;
+      let lastWasWait = false;
       let initialUrl = "";
       let totalSteps = 0;
       let singleStep = null;
@@ -415,27 +419,71 @@ class ChatCompletions {
         } catch {
           throw Error("Invalid tool arguments from " + label + ".");
         }
-        let result;
+        let result, toolOk = true;
+        const rawSteps = parsed?.steps;
+        const isPureWait = Array.isArray(rawSteps) && rawSteps.length === 1 && rawSteps[0]?.action === "wait";
+        const redundantWait = isPureWait && (i === 0 || lastWasWait);
+        lastWasWait = isPureWait;
+        let validSteps = null;
         try {
-          const snapped = this.magneticSnap ? this.magneticSnap(parsed?.steps) : parsed?.steps;
-          const validSteps = validate(snapped);
-          lastSteps = validSteps;
-          result = await this.act(validSteps);
-          totalSteps += validSteps.length;
-          singleStep = totalSteps === 1 && validSteps.length === 1 ? validSteps[0] : null;
-          this.recordWorkflowAction?.(snapped);
-          const sum = summarizeSteps(snapped);
-          if (sum) {
-            ledger.push(sum);
-            if (ledger.length > 20) ledger.shift();
+          if (redundantWait) {
+            result = "Live screenshot is already attached. Do not wait—perform the concrete click/type/press/open action now.";
+          } else {
+            const snapped = this.magneticSnap ? this.magneticSnap(rawSteps) : rawSteps;
+            validSteps = validate(snapped);
+            lastSteps = validSteps;
+            result = await this.act(validSteps);
+            totalSteps += validSteps.length;
+            singleStep = totalSteps === 1 && validSteps.length === 1 ? validSteps[0] : null;
+            this.recordWorkflowAction?.(snapped);
+            const sum = summarizeSteps(snapped);
+            if (sum) {
+              ledger.push(sum);
+              if (ledger.length > 20) ledger.shift();
+            }
+            if (longTask) this.longTask?.recordRound(i + 1, sum);
           }
-          if (longTask) this.longTask?.recordRound(i + 1, sum);
         } catch (actErr) {
           const msg = actErr?.message || "Action failed.";
           if (msg === "Cancelled" || msg.includes("You took control")) throw actErr;
+          toolOk = false;
           result = "Action failed (recover with a screen click or alternative step): " + msg;
         }
         if (turn.signal.aborted) return;
+        // Verified Final-Step Short-Circuit for official APIs too
+        if (parsed?.final === true && toolOk && !redundantWait && validSteps && !this.isUnverified?.()) {
+          let visualOk = !expectsVisualTransition(validSteps);
+          if (!visualOk && this.frame) {
+            const verifyUrl = await smartPostActionCapture({
+              capture: () => this.frame(),
+              prevFrameUrl: lastFrameUrl,
+              frameDelta: this.frameDelta,
+              steps: validSteps,
+              isCancelled: () => turn.signal.aborted || this.closed,
+            });
+            if (turn.signal.aborted) return;
+            const vHash = typeof verifyUrl === "string" ? createHash("sha256").update(verifyUrl).digest("hex") : "";
+            const vDelta = this.frameDelta?.(lastFrameUrl, verifyUrl);
+            visualOk = Boolean(verifyUrl && !((vHash && vHash === lastFrameHash) || vDelta?.unchanged));
+          }
+          if (visualOk) {
+            const finalSummary =
+              typeof parsed?.summary === "string" && parsed.summary.trim()
+                ? parsed.summary.trim()
+                : "已完成";
+            this.history = [
+              ...this.history,
+              { role: "user", content: text || "Previous spoken request" },
+              { role: "assistant", content: finalSummary },
+            ].slice(-8);
+            if (longTask) this.longTask?.completeTask();
+            if (totalSteps === 1 && singleStep && typeof text === "string" && text && initialUrl) {
+              this.remember?.(text, singleStep, initialUrl);
+            }
+            this.done(finalSummary);
+            return;
+          }
+        }
         messages.at(-1).content.splice(1);
         messages.push(message, {
           role: "tool",

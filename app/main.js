@@ -2522,6 +2522,7 @@ async function startListening(requested, automatic) {
 }
 // Prepare the local CLI during typing. No microphone, frames or prompt are sent.
 ipcMain.on("warm", () => {
+  semanticRadar.preScan();
   if (
     waylandOnly ||
     !configured() ||
