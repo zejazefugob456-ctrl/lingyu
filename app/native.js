@@ -155,6 +155,7 @@ function windows() {
   const selObj = gdi.func("void *SelectObject(void *, void *)");
   const delObj = gdi.func("int DeleteObject(void *)");
   const setStretch = gdi.func("int SetStretchBltMode(void *, int)");
+  const setBrushOrg = gdi.func("int SetBrushOrgEx(void *, int, int, void *)");
   const stretchBlt = gdi.func("int StretchBlt(void *, int, int, int, int, void *, int, int, int, int, uint32_t)");
   const getDIBits = gdi.func("int GetDIBits(void *, void *, uint32_t, uint32_t, _Out_ uint8_t *, const void *, uint32_t)");
   const curProc = k32.func("void *GetCurrentProcess()");
@@ -412,8 +413,9 @@ function windows() {
           this._gdi = { dw, dh, mdc, bmp, old, bi, bitmap: Buffer.allocUnsafe(dw * dh * 4) };
         }
         const { mdc, bmp, bi, bitmap } = this._gdi;
-        // HALFTONE(4) keeps thin 1px button borders and small CJK text razor-sharp on 2K/4K -> 1280px downscales
+        // HALFTONE(4) + SetBrushOrgEx(0,0) keeps thin 1px button borders and small CJK text razor-sharp on 4K downscales
         setStretch(mdc, 4);
+        setBrushOrg(mdc, 0, 0, null);
         if (!stretchBlt(mdc, 0, 0, dw, dh, sdc, 0, 0, sw, sh, 0x00CC0020))
           throw Error("Opensky couldn’t see the screen.");
         if (!getDIBits(mdc, bmp, 0, dh, bitmap, bi, 0))

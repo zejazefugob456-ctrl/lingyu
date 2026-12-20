@@ -259,8 +259,9 @@ class Guard {
       signal.throwIfAborted();
       if (!this.patchMatches(frame, now, step)) stale();
     }
+    const verifiedAt = performance.now();
     await check();
-    if (!item) return { frame };
+    if (!item) return { frame, verifiedAt };
     if (centerButton(step, item)) {
       // Native activation can await a slow app. Preserve takeover while it runs.
       let paused;
@@ -291,10 +292,12 @@ class Guard {
         );
       return { pressed: true };
     }
-    return { frame, target: item.target };
+    return { frame, target: item.target, verifiedAt };
   }
-  async recheck({ target, frame }, step) {
+  async recheck({ target, frame, verifiedAt }, step) {
     if (this.reviewMode() === "never" && !target && process.platform === "win32") return;
+    // Skip redundant full-screen capture + JPEG decode when before() verified the exact same patch < 120ms ago
+    if (!target && verifiedAt && performance.now() - verifiedAt < 120) return;
     const { signal } = this;
     if (target && !(await this.access.run("matches", target))) stale();
     signal.throwIfAborted();
@@ -343,18 +346,19 @@ class Guard {
       frame = await next();
       same = unchanged(frame);
     }
-    // A click can fade something in, such as the ring around a text box. Let it
-    // finish, or the next step takes it for a change made by someone else.
-    if (settle && local && (arrived || !same) && !fastAfter)
-      for (let i = 0; i < (fastAfter ? 1 : 2); i++) {
-        await this.delay(fastAfter ? 30 : 40);
-        const last = frame;
+    // Only run extra fade-in settle check when another step in the same batch follows immediately;
+    // on the final step of a batch, return immediately and let smartPostActionCapture reuse this cached frame!
+    if (settle && more && local && (arrived || !same) && !fastAfter) {
+      await this.delay(35);
+      const last = frame;
+      frame = await next();
+      same &&= unchanged(frame);
+      if (frame !== last && !this.patchMatches(last, frame, { action: "wait" })) {
+        await this.delay(35);
         frame = await next();
         same &&= unchanged(frame);
-        const still =
-          frame === last || this.patchMatches(last, frame, { action: "wait" });
-        if (still && (!same || i > 1)) break;
       }
+    }
     const sent = same && local && arrived;
     this.unverified = same && !sent;
     this.unverifiedClick = this.unverified && local;

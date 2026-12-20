@@ -1354,7 +1354,8 @@ async function takeMedia(kind, arg) {
   if (driver.gnome && kind === "record") shared();
   if (winGdi && kind !== "record") {
     const isHd = kind === "frame_hd";
-    const raw = driver.capture(kind === "crop" ? 0 : isHd ? 1600 : 1280);
+    // 1366x768 matches OpenAI's exact 3x2 (6-tile, 768px short-edge) vision grid: +14% sharper CJK pixels with 0 extra tokens!
+    const raw = driver.capture(kind === "crop" ? 0 : isHd ? 1600 : 1366);
     const { width, height } = raw;
     let bmp = raw.bitmap;
     if (isHd) {
@@ -1370,7 +1371,7 @@ async function takeMedia(kind, arg) {
       const h = Math.max(1, Math.min(height - y, Math.floor((height * arg.h) / 1000)));
       return img.crop({ x, y, width: w, height: h }).toDataURL();
     }
-    const dataUrl = "data:image/jpeg;base64," + img.toJPEG(isHd ? 78 : 72).toString("base64");
+    const dataUrl = "data:image/jpeg;base64," + img.toJPEG(isHd ? 82 : 78).toString("base64");
     // Copy raw.bitmap before caching so subsequent GDI captures reusing the scratch buffer never corrupt ActionCache/SequenceCache!
     actionCache?.setFrame(dataUrl, Buffer.from(raw.bitmap), width, height);
     recordFrameSignature(dataUrl, raw.bitmap, width, height);
@@ -1914,7 +1915,7 @@ async function execute(steps, localOnly, resolveStep) {
       }
     }
     if (a === "type") guard.wrote(s.text);
-    if (!localOnly) await delay(config.slow ? 220 : 35);
+    if (!localOnly) await delay(config.slow ? 220 : 18);
     await verify();
     if (guard.unverified) break;
   }
