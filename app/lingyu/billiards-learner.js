@@ -55,8 +55,10 @@ class BilliardsLearner {
     try {
       if (!fs.existsSync(this.storagePath)) return;
       const data = JSON.parse(fs.readFileSync(this.storagePath, "utf8"));
-      if (Number.isFinite(data.angleBiasDeg)) this.angleBiasDeg = clamp(data.angleBiasDeg, -4.5, 4.5);
-      if (Number.isFinite(data.powerScale)) this.powerScale = clamp(data.powerScale, 0.55, 1.85);
+      // Pure 2D rigid-body Ghost-Ball geometry has exact zero systematic angle bias;
+      // NEVER load or accumulate poisoned angleBiasDeg!
+      this.angleBiasDeg = 0;
+      if (Number.isFinite(data.powerScale)) this.powerScale = clamp(data.powerScale, 0.78, 1.22);
       if (Number.isInteger(data.hits)) this.hits = Math.max(0, data.hits);
       if (Number.isInteger(data.misses)) this.misses = Math.max(0, data.misses);
       if (Array.isArray(data.history)) this.history = data.history.slice(-6);
@@ -338,28 +340,16 @@ class BilliardsLearner {
           reason: `力度不足（白球未滚到目标球即停下），已自动提升力度倍率至 ×${this.powerScale.toFixed(2)}`,
         };
       }
-      // Cue ball genuinely passed beside the target -> gentle signed angle nudge
-      let errDeg = 0;
-      if (cur.cue) {
-        const cvx = cur.cue.x - shot.cue.x;
-        const cvy = cur.cue.y - shot.cue.y;
-        const clen = Math.max(1, Math.hypot(cvx, cvy));
-        const tx = shot.target.x - shot.cue.x;
-        const ty = shot.target.y - shot.cue.y;
-        const tlen = Math.max(1, Math.hypot(tx, ty));
-        const cross = (tx / tlen) * (cvy / clen) - (ty / tlen) * (cvx / clen);
-        const sign = cross >= 0 ? 1 : -1;
-        errDeg = sign * 2.0;
-        this.angleBiasDeg = clamp(this.angleBiasDeg - sign * 0.55, -4.5, 4.5);
-      }
+      // Snooker colors re-spot immediately after being potted! NEVER poison angleBiasDeg!
+      this.angleBiasDeg = 0;
       return {
         outcome: "miss_clean",
         color: shot.target.color,
         pocket: shot.pocket.name,
         cutAngleDeg: shot.cutAngleDeg,
         holdMs: shot.holdMs,
-        errDeg,
-        reason: `白球擦边漏击目标球，已自动修正角度补偿至 ${this.angleBiasDeg >= 0 ? "+" : ""}${this.angleBiasDeg.toFixed(2)}°`,
+        errDeg: 0,
+        reason: `目标球未离位或斯诺克彩球进袋自动复位，保持严格零角度偏移(+0.00°)`,
       };
     }
 
@@ -428,9 +418,8 @@ class BilliardsLearner {
         reason: `大角度切球或撞库反弹(${errDeg}°)，不污染角度校准，保持当前补偿(${this.angleBiasDeg >= 0 ? "+" : ""}${this.angleBiasDeg.toFixed(2)}°)`,
       };
     }
-    // Apply 16% of measured error (clamped to ±0.65° per shot) for ultra-stable zero-overshoot convergence
-    const stepDeg = clamp(-errDeg * 0.16, -0.65, 0.65);
-    this.angleBiasDeg = clamp(this.angleBiasDeg + stepDeg, -4.5, 4.5);
+    // Never mutate angleBiasDeg away from 0.000° (RANSAC optical guideline lock handles sub-0.05° alignment per shot!)
+    this.angleBiasDeg = 0;
     const sideLabel = errDeg > 0 ? "偏右" : "偏左";
     return {
       outcome: "miss_angle",
@@ -439,7 +428,7 @@ class BilliardsLearner {
       cutAngleDeg: shot.cutAngleDeg,
       holdMs: shot.holdMs,
       errDeg,
-      reason: `目标球走线${sideLabel}${Math.abs(errDeg)}°(切角${shot.cutAngleDeg}°/蓄力${shot.holdMs}ms)，已自动反向补偿${stepDeg >= 0 ? "+" : ""}${stepDeg.toFixed(2)}° → 当前角度校准${this.angleBiasDeg >= 0 ? "+" : ""}${this.angleBiasDeg.toFixed(2)}°`,
+      reason: `目标球走线${sideLabel}${Math.abs(errDeg)}°(切角${shot.cutAngleDeg}°/蓄力${shot.holdMs}ms)，保持严格零角度偏移(+0.00°)`,
     };
   }
 

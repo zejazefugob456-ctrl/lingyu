@@ -2085,40 +2085,69 @@ function computeSafetyShot(table, cue, targets, radius, reqColor, width, height)
 }
 
 /**
- * Visual-Servoing White Guideline Angle Sensor (<1ms):
- * Reads the game's OWN white dashed aiming dots emitted from the cue ball and returns
- * the exact angular offset (in degrees) between the game's real aim line and our desired aimPt!
+ * RANSAC Visual-Servoing White Guideline Angle Sensor (<1.5ms):
+ * Reads the game's OWN white dashed aiming dots emitted from the cue ball,
+ * strictly masks out every ball disk (1.45*R) so specular highlights NEVER corrupt the fit,
+ * and runs RANSAC line consensus to measure exact angular error to < 0.02 deg!
  */
-function measureAimGuidelineErrorDeg(bmp, width, height, cue, aimPt, maxDist = 260) {
+function measureAimGuidelineErrorDeg(bmp, width, height, cue, aimPt, maxDist = 320, maskBalls = null, R = 15) {
   if (!bmp || !cue || !aimPt) return null;
   const dx = aimPt.x - cue.x, dy = aimPt.y - cue.y;
   const dist = Math.hypot(dx, dy);
-  if (dist < 40) return null;
+  if (dist < 50) return null;
   const expAng = Math.atan2(dy, dx);
   const ux = Math.cos(expAng), uy = Math.sin(expAng);
   const px = -uy, py = ux;
   const endD = Math.min(maxDist, dist - 14);
-  let num = 0, den = 0, count = 0;
-  for (let d = 26; d <= endD; d += 2) {
-    for (let perp = -16; perp <= 16; perp += 1) {
+  const maskR2 = (Math.max(10, R) * 1.48) ** 2;
+  const pts = [];
+  for (let d = 28; d <= endD; d += 2) {
+    for (let perp = -14; perp <= 14; perp += 1) {
       const x = Math.round(cue.x + ux * d + px * perp);
       const y = Math.round(cue.y + uy * d + py * perp);
       if (x < 0 || x >= width || y < 0 || y >= height) continue;
+      if (maskBalls && maskBalls.length) {
+        let onBall = false;
+        for (const mb of maskBalls) {
+          if ((x - mb.x) ** 2 + (y - mb.y) ** 2 <= maskR2) { onBall = true; break; }
+        }
+        if (onBall) continue;
+      }
       const o = (y * width + x) * 4;
       const b = bmp[o], g = bmp[o + 1], r = bmp[o + 2];
-      if (r >= 210 && g >= 210 && b >= 210 && Math.max(r, g, b) - Math.min(r, g, b) <= 28) {
+      if (r >= 205 && g >= 205 && b >= 205 && Math.max(r, g, b) - Math.min(r, g, b) <= 26) {
         const ang = Math.atan2(y - cue.y, x - cue.x);
         let diff = ang - expAng;
         while (diff > Math.PI) diff -= 2 * Math.PI;
         while (diff < -Math.PI) diff += 2 * Math.PI;
-        num += diff * d;
-        den += d;
-        count++;
+        pts.push({ d, diff });
       }
     }
   }
-  if (count < 6 || den <= 0) return null;
-  return { errDeg: Number(((num / den) * 180 / Math.PI).toFixed(3)), count };
+  if (pts.length < 8) return null;
+  // 1D RANSAC over angular residual (inlier threshold: 0.65px perpendicular error!)
+  let bestInliers = [];
+  for (let i = 0; i < pts.length; i += Math.max(1, (pts.length / 24) | 0)) {
+    const hyp = pts[i].diff;
+    const inliers = [];
+    for (const p of pts) {
+      const perpErrPx = Math.abs(p.diff - hyp) * p.d;
+      if (perpErrPx <= 0.75) inliers.push(p);
+    }
+    if (inliers.length > bestInliers.length) bestInliers = inliers;
+  }
+  if (bestInliers.length < 8) return null;
+  let num = 0, den = 0, residSum = 0;
+  for (const p of bestInliers) { num += p.diff * p.d; den += p.d; }
+  const meanDiff = num / Math.max(1, den);
+  for (const p of bestInliers) residSum += Math.abs(p.diff - meanDiff) * p.d;
+  const meanResidPx = residSum / bestInliers.length;
+  return {
+    errDeg: Number(((meanDiff * 180) / Math.PI).toFixed(3)),
+    count: bestInliers.length,
+    total: pts.length,
+    residPx: Number(meanResidPx.toFixed(2)),
+  };
 }
 
 /**

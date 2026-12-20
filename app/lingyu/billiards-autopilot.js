@@ -471,11 +471,39 @@ async function runBilliardsAutopilot({
       }
       const servoRaw = await captureFrame();
       if (servoRaw?.bitmap) {
-        const gErr = measureAimGuidelineErrorDeg(servoRaw.bitmap, servoRaw.width, servoRaw.height, analysis.cue, chosen.aimPt);
+        const gErr = measureAimGuidelineErrorDeg(
+          servoRaw.bitmap,
+          servoRaw.width,
+          servoRaw.height,
+          analysis.cue,
+          chosen.aimPt,
+          340,
+          analysis.targets,
+          analysis.radius,
+        );
         if (gErr) {
-          // Telemetry-only: SetCursorPos is already verified to 0.004 deg (0.05px) physical precision;
-          // never let nearby ball specular highlights corrupt finalHoldStep!
-          trace("guideline_telemetry", { cycle, errDeg: gErr.errDeg, dots: gErr.count });
+          // RANSAC Closed-Loop Optical Guideline Lock:
+          // Only micro-correct when RANSAC consensus is rock-solid (inliers >= 12, residPx <= 0.55)
+          // and residual angular error is within [0.05°, 0.75°] (pure mouse-quantization/DPI drift)!
+          if (
+            gErr.count >= 12 &&
+            gErr.residPx <= 0.55 &&
+            Math.abs(gErr.errDeg) >= 0.05 &&
+            Math.abs(gErr.errDeg) <= 0.75
+          ) {
+            const corrRad = (-gErr.errDeg * Math.PI) / 180;
+            const dx = chosen.aimPt.x - analysis.cue.x;
+            const dy = chosen.aimPt.y - analysis.cue.y;
+            const t = analysis.table;
+            const pad = Math.max(12, t.tw * 0.02);
+            const nxPx = Math.max(t.x0 + pad, Math.min(t.x1 - pad, analysis.cue.x + dx * Math.cos(corrRad) - dy * Math.sin(corrRad)));
+            const nyPx = Math.max(t.y0 + pad, Math.min(t.y1 - pad, analysis.cue.y + dx * Math.sin(corrRad) + dy * Math.cos(corrRad)));
+            finalHoldStep.x = Number(Math.max(0, Math.min(1000, (nxPx / raw.width) * 1000)).toFixed(3));
+            finalHoldStep.y = Number(Math.max(0, Math.min(1000, (nyPx / raw.height) * 1000)).toFixed(3));
+            trace("ransac_guideline_lock", { cycle, errDeg: gErr.errDeg, dots: gErr.count, residPx: gErr.residPx, corrected: { x: finalHoldStep.x, y: finalHoldStep.y } });
+          } else {
+            trace("guideline_telemetry", { cycle, errDeg: gErr.errDeg, dots: gErr.count, residPx: gErr.residPx });
+          }
         }
       }
     }
