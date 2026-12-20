@@ -2123,31 +2123,37 @@ function connect() {
       activeGameRef = null;
     },
     billiardsTelemetry: async () => {
+      const diagPath = path.join(app.getPath("userData"), "billiards-live-diag.json");
+      const writeDiag = (obj) => {
+        try { fs.writeFileSync(diagPath, JSON.stringify({ at: new Date().toISOString(), ...obj }, null, 2)); } catch {}
+      };
       try {
         const raw = await captureRawBitmapForVision(2560);
-        if (!raw?.bitmap || !raw.width || !raw.height) return "";
+        if (!raw?.bitmap || !raw.width || !raw.height) {
+          writeDiag({ status: "NO_RAW_BITMAP", hasDriverCapture: typeof driver.capture === "function" });
+          return "";
+        }
         const learner = getBilliardsLearner();
         const analysis = analyzeBilliardsFrame(raw.bitmap, raw.width, raw.height, {}, learner.getCalibration());
-        if (!analysis) return "";
         const title = driver.activeTitle?.() || "";
+        if (!analysis) {
+          writeDiag({ status: "NO_TABLE_DETECTED", title, rawSize: `${raw.width}x${raw.height}` });
+          return "";
+        }
         const snooker = isSnookerFrame(analysis.targets, title);
         learner.observeFrame(analysis, raw.width, raw.height, title, snooker);
-        try {
-          fs.writeFileSync(
-            path.join(app.getPath("userData"), "billiards-live-diag.json"),
-            JSON.stringify({
-              at: new Date().toISOString(),
-              source: "telemetry",
-              title,
-              snooker,
-              table: { tw: analysis.table.tw, th: analysis.table.th },
-              cue: analysis.cue ? { x: analysis.cue.x, y: analysis.cue.y } : null,
-              targets: analysis.targets.length,
-              shots: analysis.shots.length,
-              topShot: analysis.shots[0] ? { color: analysis.shots[0].target.color, pocket: analysis.shots[0].pocket.name, prob: analysis.shots[0].probability, aim: analysis.shots[0].aimNorm } : null,
-            }, null, 2),
-          );
-        } catch {}
+        writeDiag({
+          status: "OK",
+          source: "telemetry",
+          title,
+          rawSize: `${raw.width}x${raw.height}`,
+          snooker,
+          table: { tw: analysis.table.tw, th: analysis.table.th },
+          cue: analysis.cue ? { x: analysis.cue.x, y: analysis.cue.y } : null,
+          targets: analysis.targets.length,
+          shots: analysis.shots.length,
+          topShot: analysis.shots[0] ? { color: analysis.shots[0].target.color, pocket: analysis.shots[0].pocket.name, prob: analysis.shots[0].probability, aim: analysis.shots[0].aimNorm } : null,
+        });
         return formatBilliardsTelemetryForLLM(
           analysis,
           raw.width,
@@ -2155,7 +2161,8 @@ function connect() {
           title,
           learner.getTelemetryContext(analysis.targets, snooker),
         );
-      } catch {
+      } catch (e) {
+        writeDiag({ status: "ERROR", error: String(e?.message || e) });
         return "";
       }
     },
@@ -2824,9 +2831,13 @@ async function executeLingyuSkill(skill) {
 }
 
 async function captureRawBitmapForVision(maxDim = 1280) {
-  if (winGdi) {
-    const raw = driver.capture(maxDim);
-    if (raw?.bitmap) return { bitmap: raw.bitmap, width: raw.width, height: raw.height };
+  // On Windows, GetDC(null) + StretchBlt works WITHOUT admin elevation and ALWAYS captures
+  // the real primary monitor (immune to Todesk / virtual display adapters in desktopCapturer)!
+  if (process.platform === "win32" && typeof driver.capture === "function") {
+    try {
+      const raw = driver.capture(maxDim);
+      if (raw?.bitmap) return { bitmap: raw.bitmap, width: raw.width, height: raw.height };
+    } catch {}
   }
   const h = Math.max(720, Math.round((maxDim * 9) / 16));
   const sources = await desktopCapturer.getSources({
