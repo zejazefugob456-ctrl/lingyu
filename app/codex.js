@@ -1091,8 +1091,13 @@ class Subscription {
       }
       active.pending = true;
       let result, toolOk = true;
+      const isPureWait = Array.isArray(steps) && steps.length === 1 && steps[0]?.action === "wait";
+      const redundantWait = isPureWait && (active.rounds === 1 || active.lastWasWait);
+      active.lastWasWait = isPureWait;
       try {
-        if (Array.isArray(steps) && steps.length === 1 && steps[0]?.action === "open" && this.focusWindow) {
+        if (redundantWait) {
+          result = "Live screenshot is already attached. Do not wait—perform the concrete click/type/press/open action now.";
+        } else if (Array.isArray(steps) && steps.length === 1 && steps[0]?.action === "open" && this.focusWindow) {
           const fw = this.focusWindow(steps[0].text);
           if (fw) { result = "已切回 · " + fw.title; }
           else result = await this.act(validate(steps));
