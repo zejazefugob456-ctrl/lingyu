@@ -3016,6 +3016,7 @@ function tryLingyuSkillOrCompound(input) {
     return (async () => {
       const res = await executeHybridPipeline(hybridSteps, input, {
         act,
+        semanticClick: trySemanticFastAction,
         captureScreenForOcr,
         recognizeScreenText,
         status,
@@ -3059,6 +3060,7 @@ async function runSavedLingyuWorkflow(wf) {
   if (compiled) {
     const res = await executeHybridPipeline(compiled, joined, {
       act,
+      semanticClick: trySemanticFastAction,
       captureScreenForOcr,
       recognizeScreenText,
       status,

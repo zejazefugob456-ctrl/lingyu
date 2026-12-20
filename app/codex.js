@@ -21,6 +21,11 @@ const {
   createStuckGuard,
   summarizeSteps,
 } = require("./lingyu/workflow-engine");
+const {
+  smartPostActionCapture,
+  createCycleGuard,
+  createGoalAnchor,
+} = require("./lingyu/hyperflow");
 const { cleanVoiceTranscript } = require("./lingyu/voice-optimizer");
 const { takeProviderEnvironment } = require("./providers");
 const { connectorPath } = require("./connector");
@@ -939,6 +944,8 @@ class Subscription {
       maxRounds: longTask ? 120 : 50,
       longTask,
       stuckGuard: createStuckGuard(5),
+      cycleGuard: createCycleGuard(3),
+      goalAnchor: longTask ? createGoalAnchor(text, 3) : null,
       lastFrame: frameHash(url),
       lastFrameUrl: url,
       frameChanged: false,
@@ -1068,7 +1075,9 @@ class Subscription {
           result = await this.act(validate(snapped));
         }
         this.recordWorkflowAction?.(steps);
-        if (active.longTask) this.longTask?.recordRound(active.rounds, summarizeSteps(steps));
+        const stepSummary = summarizeSteps(steps);
+        active.goalAnchor?.record(stepSummary);
+        if (active.longTask) this.longTask?.recordRound(active.rounds, stepSummary);
       } catch (e) {
         if (this.current !== active) return;
         const msg = e?.message || "Action failed.";
@@ -1082,7 +1091,13 @@ class Subscription {
       if (this.current !== active) return;
       this.arm();
       const semMapPromise = !active.isCombo && this.semanticMap ? this.semanticMap(true, 45).catch(() => "") : Promise.resolve("");
-      let imageUrl = ""; try { imageUrl = await this.frame(false, !!active.isCombo); } catch {}
+      const imageUrl = await smartPostActionCapture({
+        capture: () => this.frame(false, !!active.isCombo),
+        prevFrameUrl: active.lastFrameUrl,
+        frameDelta: this.frameDelta,
+        steps,
+        isCancelled: () => this.current !== active || this.closed,
+      });
       if (this.current !== active) return;
       const [hint, semMap] = await Promise.all([
         this.observe ? this.observe(imageUrl) : Promise.resolve(""),
@@ -1093,11 +1108,14 @@ class Subscription {
       const delta = this.frameDelta?.(active.lastFrameUrl, imageUrl);
       const unchanged = Boolean((hash && hash === active.lastFrame) || delta?.unchanged);
       const stuck = active.stuckGuard?.observe(Boolean(unchanged));
-      if (stuck?.abort) {
-        if (active.longTask) this.longTask?.pauseTask(stuck.directive);
+      const cycle = active.cycleGuard?.observe(steps, hash || (unchanged ? active.lastFrame : ""));
+      if (stuck?.abort || cycle?.abort) {
+        const stopReason = cycle?.abort ? cycle.directive : stuck.directive;
+        if (active.longTask) this.longTask?.pauseTask(stopReason);
         active.pending = false;
-        throw Error("Paused · " + stuck.directive);
+        throw Error("Paused · " + stopReason);
       }
+      const goalHint = active.goalAnchor?.hint(active.rounds, Boolean(cycle?.loop || stuck?.directive)) || "";
       // A wait immediately after a screen transition can leave the model
       // referring to the old target. Show the settled view once. Later waits
       // on the same screen still get just the result and fresh control hints.
@@ -1117,6 +1135,8 @@ class Subscription {
               !repeatForWait &&
               "Fresh screenshot is unchanged. Refer to the last image in this turn.",
             stuck?.directive,
+            cycle?.directive,
+            goalHint,
             hint,
             semMap,
             active.isCombo && (() => {

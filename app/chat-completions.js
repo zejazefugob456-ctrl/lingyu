@@ -9,6 +9,11 @@ const {
   createStuckGuard,
   summarizeSteps,
 } = require("./lingyu/workflow-engine");
+const {
+  smartPostActionCapture,
+  createCycleGuard,
+  createGoalAnchor,
+} = require("./lingyu/hyperflow");
 const { isEmergencyStop } = require("./lingyu/voice-optimizer");
 
 // This check only adds a hint to the displayed answer. Some gateways leave
@@ -257,8 +262,11 @@ class ChatCompletions {
       const longTask = typeof text === "string" && isLongTask(text);
       const maxRounds = longTask ? 80 : 30;
       const stuckGuard = createStuckGuard(5);
+      const cycleGuard = createCycleGuard(3);
+      const goalAnchor = longTask ? createGoalAnchor(text, 3) : null;
       let lastFrameHash = "";
       let lastFrameUrl = "";
+      let lastSteps = null;
       let initialUrl = "";
       let totalSteps = 0;
       let singleStep = null;
@@ -273,7 +281,13 @@ class ChatCompletions {
           const url =
             i === 0
               ? prefetchedUrl || (localShotPromise ? await localShotPromise : "") || (await this.frame())
-              : await this.frame();
+              : await smartPostActionCapture({
+                  capture: () => this.frame(),
+                  prevFrameUrl: lastFrameUrl,
+                  frameDelta: this.frameDelta,
+                  steps: lastSteps,
+                  isCancelled: () => turn.signal.aborted || this.closed,
+                });
           if (i === 0 && url) initialUrl = url;
           if (turn.signal.aborted) return;
           const [hint, semMap] = await Promise.all([
@@ -287,12 +301,15 @@ class ChatCompletions {
           lastFrameHash = curHash;
           if (url) lastFrameUrl = url;
           const stuck = i > 0 ? stuckGuard.observe(unchanged) : { abort: false, directive: "" };
-          if (stuck.abort) {
-            if (longTask) this.longTask?.pauseTask(stuck.directive);
-            this.done("Paused · " + stuck.directive);
+          const cycle = i > 0 ? cycleGuard.observe(lastSteps, curHash || (unchanged ? lastFrameHash : "")) : { loop: false, abort: false, directive: "" };
+          if (stuck.abort || cycle.abort) {
+            const stopReason = cycle.abort ? cycle.directive : stuck.directive;
+            if (longTask) this.longTask?.pauseTask(stopReason);
+            this.done("Paused · " + stopReason);
             return;
           }
-          const ledgerHint = longTask && ledger.length >= 4 ? `【已执行账本】${ledger.slice(-6).join(" → ")}` : "";
+          const goalHint = goalAnchor?.hint(i, Boolean(cycle.loop || stuck.directive)) || "";
+          const ledgerHint = longTask && !goalHint && ledger.length >= 4 ? `【已执行账本】${ledger.slice(-6).join(" → ")}` : "";
           const content = [
             i
               ? {
@@ -300,7 +317,9 @@ class ChatCompletions {
                   text: [
                     unchanged ? "Fresh screenshot is unchanged. Refer to the last image." : "Updated screen after your actions.",
                     !unchanged && delta?.regionHint,
+                    goalHint,
                     ledgerHint,
+                    cycle.directive,
                     stuck.directive,
                   ]
                     .filter(Boolean)
@@ -411,11 +430,13 @@ class ChatCompletions {
         try {
           const snapped = this.magneticSnap ? this.magneticSnap(parsed?.steps) : parsed?.steps;
           const validSteps = validate(snapped);
+          lastSteps = validSteps;
           result = await this.act(validSteps);
           totalSteps += validSteps.length;
           singleStep = totalSteps === 1 && validSteps.length === 1 ? validSteps[0] : null;
           this.recordWorkflowAction?.(snapped);
           const sum = summarizeSteps(snapped);
+          goalAnchor?.record(sum);
           if (sum) {
             ledger.push(sum);
             if (ledger.length > 20) ledger.shift();

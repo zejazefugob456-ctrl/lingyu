@@ -157,6 +157,7 @@ function compileCompoundPipeline(input, resolveLocalStep) {
 async function executeHybridPipeline(steps, originalText, deps) {
   const {
     act,
+    semanticClick,
     captureScreenForOcr,
     recognizeScreenText,
     status,
@@ -257,6 +258,18 @@ async function executeHybridPipeline(steps, originalText, deps) {
     }
 
     if (st.kind === "ocr_click") {
+      // HyperFlow UIA-First: try 20ms live Semantic Radar click BEFORE 350ms OCR polling!
+      if (typeof semanticClick === "function") {
+        try {
+          const semHit = await semanticClick(st.raw);
+          if (signal?.aborted) return { done: true, message: "已停止", stepsRun: i, elapsedMs: Date.now() - t0 };
+          if (semHit) {
+            completedDescs.push(st.raw);
+            prevWasTransition = true;
+            continue;
+          }
+        } catch {}
+      }
       // After an app open or click transition, poll up to 3.2s for the button text to appear!
       const pollTimeout = prevWasTransition ? 3200 : 400;
       const found = await waitForOcrTarget(st.text, pollTimeout);

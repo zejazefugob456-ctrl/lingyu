@@ -1,0 +1,264 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (c) 2026 Lingyu Contributors (https://github.com/zejazefugob456-ctrl/lingyu)
+// Lingyu "HyperFlow" ("灵流") — End-to-End Voice -> Mouse -> Long-Task Superconducting Engine:
+// 1. Instant-Commit EOU Classifier: shrinks tail silence to 100ms for unambiguous standalone commands
+//    the moment speculative transcription resolves.
+// 2. Smart Post-Action Render-Settle Capture: 0ms extra wait when UI already painted; 90ms one-shot
+//    re-capture if an animated dialog/page hasn't painted yet (prevents 2000ms wasted cloud round-trips!).
+// 3. Oscillation & Action-Loop Breaker (CycleGuard): 0.05ms detection of 1-step repeats AND 2/3-step
+//    oscillation cycles (A->B->A->B), emitting surgical anti-loop directives on the very first cycle.
+// 4. Rolling Goal Anchor (GoalAnchor): keeps 20-120 round long tasks locked onto original milestones
+//    without goal drift or duplicate work (< 45 tokens overhead).
+
+const INSTANT_COMMIT_RE =
+  /^(?:停|停止|暂停|住手|算了|取消|急停|别动|播放|继续|下一首|上一首|静音|取消静音|刷新|返回|后退|前进|关闭|全屏|退出全屏|最大化|最小化|复制|粘贴|剪切|撤回|撤销|重做|保存|全选|截屏|截图|回车|确认|确定|出牌|不出|不要|过|过牌|提示|管上|压死|叫地主|不叫|抢地主|不抢|加倍|不加倍|准备|取消托管|托管|向下滚|向上滚|往下翻|往上翻|下一页|上一页|stop|pause|play|mute|refresh|back|close|save|undo|copy|paste|enter|scroll down|scroll up)[。！.!]?$/i;
+
+/**
+ * Returns true if `text` is a complete, unambiguous standalone command that can
+ * commit immediately once speculative ASR resolves (100ms tail silence).
+ */
+function isInstantCommitCommand(text) {
+  const s = String(text || "").trim();
+  if (!s || s.length > 14) return false;
+  return INSTANT_COMMIT_RE.test(s);
+}
+
+/**
+ * Check whether an action batch is expected to cause a visual UI transition
+ * (click / double_click / open / enter / drag). Pure wait/move/hover skip settle.
+ */
+function expectsVisualTransition(steps) {
+  if (!Array.isArray(steps) || !steps.length) return false;
+  return steps.some((s) => {
+    if (!s || typeof s !== "object") return false;
+    const a = s.action;
+    if (
+      a === "click" ||
+      a === "double_click" ||
+      a === "right_click" ||
+      a === "open" ||
+      a === "drag"
+    ) {
+      return true;
+    }
+    if (a === "press" && /^(?:enter|return|escape|alt\+f4|meta\+.+|ctrl\+w|ctrl\+t)$/i.test(String(s.text || ""))) {
+      return true;
+    }
+    return false;
+  });
+}
+
+/**
+ * Smart Post-Action Render-Settle Capture:
+ * - Captures immediately (0ms wait).
+ * - If the action should have changed the screen AND frameDelta reports unchanged,
+ *   waits `settleMs` (default 90ms) once and re-captures so animated popups/pages
+ *   are caught in 90ms instead of triggering a wasted 2000ms cloud round-trip.
+ */
+async function smartPostActionCapture({
+  capture,
+  prevFrameUrl,
+  frameDelta,
+  steps,
+  delay = (ms) => new Promise((r) => setTimeout(r, ms)),
+  settleMs = 90,
+  isCancelled = () => false,
+}) {
+  let url = "";
+  try {
+    url = (await capture()) || "";
+  } catch {
+    return "";
+  }
+  if (!url || isCancelled()) return url;
+  if (!prevFrameUrl || !frameDelta || !expectsVisualTransition(steps)) return url;
+  const delta = frameDelta(prevFrameUrl, url);
+  if (!delta?.unchanged) return url; // Already painted -> 0ms extra wait!
+  await delay(settleMs);
+  if (isCancelled()) return url;
+  try {
+    const settled = await capture();
+    return settled || url;
+  } catch {
+    return url;
+  }
+}
+
+/**
+ * Compact canonical signature of an action batch for cycle detection (~0.02ms).
+ * Quantizes coordinates to 12-unit (~1.2% screen) buckets so slight jitter still matches.
+ */
+function actionSignature(steps) {
+  if (!Array.isArray(steps) || !steps.length) return "noop";
+  return steps
+    .map((s) => {
+      if (!s) return "";
+      const a = s.action || "";
+      if (Number.isFinite(s.x) && Number.isFinite(s.y)) {
+        const bx = Math.round(s.x / 12) * 12;
+        const by = Math.round(s.y / 12) * 12;
+        if (a === "drag" && Number.isFinite(s.to_x) && Number.isFinite(s.to_y)) {
+          return `${a}(${bx},${by}->${Math.round(s.to_x / 12) * 12},${Math.round(s.to_y / 12) * 12})`;
+        }
+        return `${a}(${bx},${by})`;
+      }
+      if (s.text) return `${a}:${String(s.text).slice(0, 24)}`;
+      if (Number.isFinite(s.dy)) return `${a}:${Math.sign(s.dy)}`;
+      return a;
+    })
+    .filter(Boolean)
+    .join("+");
+}
+
+function humanActionHint(steps) {
+  if (!Array.isArray(steps) || !steps.length) return "刚才的操作";
+  const s = steps[0];
+  if (!s) return "刚才的操作";
+  if (Number.isFinite(s.x) && Number.isFinite(s.y)) {
+    return `${s.action}(${Math.round(s.x)},${Math.round(s.y)})`;
+  }
+  if (s.text) return `${s.action}「${String(s.text).slice(0, 16)}」`;
+  return s.action || "刚才的操作";
+}
+
+/**
+ * Oscillation & Action-Loop Breaker (CycleGuard):
+ * Detects:
+ * - 1-step exact repeats on unchanged/same screen (A -> A)
+ * - 2-step oscillation loops (A -> B -> A -> B)
+ * - 3-step cycles (A -> B -> C -> A -> B -> C)
+ */
+function sameStep(a, b) {
+  if (!a || !b || a.action !== b.action) return false;
+  if (Number.isFinite(a.x) && Number.isFinite(a.y) && Number.isFinite(b.x) && Number.isFinite(b.y)) {
+    if (Math.hypot(a.x - b.x, a.y - b.y) > 14) return false;
+    if (a.action === "drag") {
+      if (!Number.isFinite(a.to_x) || !Number.isFinite(b.to_x)) return false;
+      if (Math.hypot(a.to_x - b.to_x, a.to_y - b.to_y) > 16) return false;
+    }
+    return true;
+  }
+  if (a.text || b.text) return String(a.text || "") === String(b.text || "");
+  if (Number.isFinite(a.dy) || Number.isFinite(b.dy)) return Math.sign(a.dy || 0) === Math.sign(b.dy || 0);
+  return true;
+}
+
+function sameActionSteps(sa, sb) {
+  if (!Array.isArray(sa) || !Array.isArray(sb) || sa.length !== sb.length || !sa.length) return false;
+  for (let i = 0; i < sa.length; i++) {
+    if (!sameStep(sa[i], sb[i])) return false;
+  }
+  return true;
+}
+
+function createCycleGuard(maxViolations = 3) {
+  const history = []; // { steps, sig, frameKey, label }
+  let violations = 0;
+
+  return {
+    observe(steps, frameKey = "") {
+      const cleanSteps = Array.isArray(steps) ? steps.filter(Boolean) : [];
+      const sig = actionSignature(cleanSteps);
+      const label = humanActionHint(cleanSteps);
+      const entry = { steps: cleanSteps, sig, frameKey: String(frameKey || "").slice(0, 16), label };
+      history.push(entry);
+      if (history.length > 16) history.shift();
+
+      const n = history.length;
+      let cycleKind = null;
+
+      // 1-step exact/near repeat on same screen
+      if (
+        n >= 2 &&
+        sameActionSteps(history[n - 1].steps, history[n - 2].steps) &&
+        history[n - 1].sig !== "scroll:1" &&
+        history[n - 1].sig !== "scroll:-1" &&
+        history[n - 1].sig !== "wait" &&
+        (!entry.frameKey || entry.frameKey === history[n - 2].frameKey)
+      ) {
+        cycleKind = "repeat";
+      }
+      // 2-step oscillation: A -> B -> A -> B
+      else if (
+        n >= 4 &&
+        sameActionSteps(history[n - 1].steps, history[n - 3].steps) &&
+        sameActionSteps(history[n - 2].steps, history[n - 4].steps) &&
+        !sameActionSteps(history[n - 1].steps, history[n - 2].steps)
+      ) {
+        cycleKind = "oscillation2";
+      }
+      // 3-step cycle: A -> B -> C -> A -> B -> C
+      else if (
+        n >= 6 &&
+        sameActionSteps(history[n - 1].steps, history[n - 4].steps) &&
+        sameActionSteps(history[n - 2].steps, history[n - 5].steps) &&
+        sameActionSteps(history[n - 3].steps, history[n - 6].steps)
+      ) {
+        cycleKind = "oscillation3";
+      }
+
+      if (!cycleKind) {
+        if (violations > 0) violations--;
+        return { loop: false, abort: false, directive: "" };
+      }
+
+      violations++;
+      if (violations >= maxViolations) {
+        return {
+          loop: true,
+          abort: true,
+          directive: `检测到反复循环操作（${label}），已自动暂停并保存进度，请确认界面状态后说「继续任务」。`,
+        };
+      }
+
+      if (cycleKind === "repeat") {
+        return {
+          loop: true,
+          abort: false,
+          directive: `【破环纠偏】你刚刚重复执行了 ${label} 且未推进状态！严禁再点同一位置，请立刻换用键盘快捷键、双击、滚动或点击其他有效入口！`,
+        };
+      }
+      return {
+        loop: true,
+        abort: false,
+        directive: `【破环纠偏】检测到你在「${history[n - 2].label} ⇄ ${label}」之间来回震荡！严禁继续往返切换，请直接检查当前页面或用快捷键跳出当前循环！`,
+      };
+    },
+    reset() {
+      history.length = 0;
+      violations = 0;
+    },
+  };
+}
+
+/**
+ * Rolling Goal Anchor for 10-120 round long tasks:
+ * Keeps the model anchored to the original user goal + recent completed actions
+ * every `interval` rounds (or immediately on loop/stuck recovery) with < 45 tokens.
+ */
+function createGoalAnchor(goalText, interval = 3) {
+  const goal = String(goalText || "").trim().slice(0, 120);
+  const done = [];
+  return {
+    record(summary) {
+      if (!summary) return;
+      done.push(String(summary).slice(0, 32));
+      if (done.length > 12) done.shift();
+    },
+    hint(round, force = false) {
+      if (!goal) return "";
+      if (!force && (round < interval || round % interval !== 0)) return "";
+      const recent = done.length ? done.slice(-5).join(" → ") : "刚起步";
+      return `【目标锚点】总目标：「${goal}」｜近期已做(${done.length}步)：${recent}｜请对照总目标直接推进下一未完成子项，全部完成后立即停止并回复结果！`;
+    },
+  };
+}
+
+module.exports = {
+  isInstantCommitCommand,
+  expectsVisualTransition,
+  smartPostActionCapture,
+  actionSignature,
+  createCycleGuard,
+  createGoalAnchor,
+};

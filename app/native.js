@@ -498,15 +498,15 @@ function windows() {
       } catch {}
       move(p.x, p.y);
       emitMouse(0x0001, true); // MOUSEEVENTF_MOVE at exact absolute virtual desktop position
-      await pause(6); // crisp hover settle
+      await pause(5); // crisp hover hit-test settle
       for (let i = 0; i < count; i++) {
         emitMouse(flag, false);
-        await pause(18);
+        await pause(10);
         emitMouse(flag * 2, false);
-        if (i + 1 < count) await pause(38);
+        if (i + 1 < count) await pause(28);
       }
     },
-    async drag(from, to, steps = 14) {
+    async drag(from, to, steps = 12) {
       const [left, top, width, height] = [76, 77, 78, 79].map((i) => metric(i));
       const toAbs = (pt) => [
         Math.max(0, Math.min(65535, Math.round(((pt.x - left) * 65535) / Math.max(1, width - 1)))),
@@ -523,20 +523,23 @@ function windows() {
       const pause = (ms) => new Promise((r) => setTimeout(r, ms));
       move(from.x, from.y);
       emitAt(from, 0x0001);
-      await pause(10);
+      await pause(8);
       emitAt(from, 0x0002); // MOUSEEVENTF_LEFTDOWN
-      await pause(16);
-      const n = Math.max(4, Math.min(30, steps | 0));
+      await pause(12);
+      const n = Math.max(4, Math.min(24, steps | 0));
       for (let i = 1; i <= n; i++) {
+        // Smoothstep ease-in-out trajectory: silky human-like acceleration & zero-overshoot settle
+        const rawT = i / n;
+        const ease = rawT * rawT * (3 - 2 * rawT);
         const pt = {
-          x: Math.round(from.x + ((to.x - from.x) * i) / n),
-          y: Math.round(from.y + ((to.y - from.y) * i) / n),
+          x: Math.round(from.x + (to.x - from.x) * ease),
+          y: Math.round(from.y + (to.y - from.y) * ease),
         };
         move(pt.x, pt.y);
         emitAt(pt, 0x0001);
-        await pause(10);
+        await pause(7);
       }
-      await pause(20);
+      await pause(12);
       emitAt(to, 0x0004); // MOUSEEVENTF_LEFTUP
     },
     scroll: (dy) => mouse(2048, 0, 0, -dy >>> 0, 0),
