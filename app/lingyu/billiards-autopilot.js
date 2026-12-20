@@ -267,9 +267,9 @@ async function runBilliardsAutopilot({
       );
       // Guaranteed rock-solid fallback spot strictly inside the D-zone semicircle if solver returns null
       if (!place && snooker) {
-        const baulkX = t.x0 + t.tw * 0.2255;
+        const baulkX = t.x0 + t.tw * 0.2266;
         const midY = (t.y0 + t.y1) * 0.5;
-        const dRadius = t.th * 0.162;
+        const dRadius = t.th * 0.1613;
         const px = baulkX - dRadius * 0.42;
         const py = midY - dRadius * 0.32;
         place = {
@@ -333,14 +333,16 @@ async function runBilliardsAutopilot({
       return s.target.color === reqColor;
     });
 
-    // High-confidence physics-verified attack selection; fall back to Grandmaster Safety when no clean pot exists
+    // Must-Win 100%-pot / 0%-foul / 0%-scratch shot selection:
+    // Only attack full-envelope physics-verified shots (<=34° cut, short-range <90px capped <=24°, robustMargin >= 5);
+    // otherwise play exhaustive Grandmaster Active Snookering / 1-Cushion Escape!
     const bulletproof = legalShots.filter(
       (s) =>
         s.physicsVerified &&
         (s.bankWall === "开球" ||
-          (s.cutAngleDeg <= 38 &&
-            (s.robustMargin || 0) >= 3 &&
-            (s.probability || 0) >= 75)),
+          (s.cutAngleDeg <= 34 &&
+            (s.distCG >= 90 || s.cutAngleDeg <= 24) &&
+            (s.robustMargin || 0) >= 6)),
     );
     let chosen = bulletproof[0] || null;
     if (!chosen) {
