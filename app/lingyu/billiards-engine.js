@@ -825,27 +825,33 @@ function solveBestShots(table, cue, targets, radius, filter = {}, calibration = 
   const spanA = (a1, a2) => { const dv = normA(a2 - a1); return dv < Math.PI ? dv : dv - TWO_PI; };
   const hasA = (a1, a2, v) => Math.abs(normA(v - a1) + normA(a2 - v) - normA(a2 - a1)) < 1e-4;
   const computeFeasibleAim = (target, pocket, others) => {
-    // Calibrated to real PocketRPG black pocket mouth (~42px corner, ~39px middle, R=14.9px)
+    // Real pixel-measured PocketRPG 12-jaw coordinates (tw=1156, th=612):
+    // Corner jaws: 43px (0.0372*tw) along top/bot rails, 34px (0.0556*th) along left/right rails (mouth=54.8px)
+    // Middle jaws: ±23px (±0.0199*tw) along top/bot rails (mouth=46.0px)
     const idx = pocket.idx;
     const isMiddle = idx === 1 || idx === 4;
-    const halfM = isMiddle ? R * 1.30 : R * 1.48;
-    const jawPad = isMiddle ? R * 0.66 : R * 0.52;
+    const cjX = table.tw * 0.0372;
+    const cjY = table.th * 0.0556;
+    const mjX = table.tw * 0.0199;
     let p1, p2;
-    if (idx === 0) { p1 = { x: pocket.x - halfM * 0.70, y: pocket.y + halfM * 0.70 }; p2 = { x: pocket.x + halfM * 0.70, y: pocket.y - halfM * 0.70 }; }
-    else if (idx === 1) { p1 = { x: pocket.x + halfM, y: pocket.y }; p2 = { x: pocket.x - halfM, y: pocket.y }; }
-    else if (idx === 2) { p1 = { x: pocket.x + halfM * 0.70, y: pocket.y + halfM * 0.70 }; p2 = { x: pocket.x - halfM * 0.70, y: pocket.y - halfM * 0.70 }; }
-    else if (idx === 3) { p1 = { x: pocket.x + halfM * 0.70, y: pocket.y + halfM * 0.70 }; p2 = { x: pocket.x - halfM * 0.70, y: pocket.y - halfM * 0.70 }; }
-    else if (idx === 4) { p1 = { x: pocket.x - halfM, y: pocket.y }; p2 = { x: pocket.x + halfM, y: pocket.y }; }
-    else { p1 = { x: pocket.x + halfM * 0.70, y: pocket.y - halfM * 0.70 }; p2 = { x: pocket.x - halfM * 0.70, y: pocket.y + halfM * 0.70 }; }
+    if (idx === 0) { p1 = { x: table.x0, y: table.y0 + cjY }; p2 = { x: table.x0 + cjX, y: table.y0 }; }
+    else if (idx === 1) { p1 = { x: pocket.x + mjX, y: table.y0 }; p2 = { x: pocket.x - mjX, y: table.y0 }; }
+    else if (idx === 2) { p1 = { x: table.x1 - cjX, y: table.y0 }; p2 = { x: table.x1, y: table.y0 + cjY }; }
+    else if (idx === 3) { p1 = { x: table.x0 + cjX, y: table.y1 }; p2 = { x: table.x0, y: table.y1 - cjY }; }
+    else if (idx === 4) { p1 = { x: pocket.x - mjX, y: table.y1 }; p2 = { x: pocket.x + mjX, y: table.y1 }; }
+    else { p1 = { x: table.x1, y: table.y1 - cjY }; p2 = { x: table.x1 - cjX, y: table.y1 }; }
+    // Exact jaw-equidistant mouth midpoint maximizes symmetric clearance to BOTH real cushion jaws!
+    const mouthMid = { x: (p1.x + p2.x) * 0.5, y: (p1.y + p2.y) * 0.5 };
+    const jawPad = isMiddle ? R * 0.92 : R * 0.86;
     let l1 = Math.hypot(p1.x - target.x, p1.y - target.y);
     let l2 = Math.hypot(p2.x - target.x, p2.y - target.y);
     if (l1 < R * 1.1 || l2 < R * 1.1) return null;
     let a1 = normA(Math.atan2(p1.y - target.y, p1.x - target.x));
     let a2 = normA(Math.atan2(p2.y - target.y, p2.x - target.x));
     if (spanA(a1, a2) < 0) { const tmp = a1; a1 = a2; a2 = tmp; const tl = l1; l1 = l2; l2 = tl; }
-    a1 = normA(a1 + Math.asin(Math.min(0.95, jawPad / l1)));
-    a2 = normA(a2 - Math.asin(Math.min(0.95, jawPad / l2)));
-    const centerAng = normA(Math.atan2(pocket.y - target.y, pocket.x - target.x));
+    a1 = normA(a1 + Math.asin(Math.min(0.98, jawPad / l1)));
+    a2 = normA(a2 - Math.asin(Math.min(0.98, jawPad / l2)));
+    const centerAng = normA(Math.atan2(mouthMid.y - target.y, mouthMid.x - target.x));
     const centerDist = Math.hypot(pocket.x - target.x, pocket.y - target.y);
     if (spanA(a1, a2) <= 0.002) {
       return { aimAng: centerAng, arcDeg: 0, distTP: centerDist };
@@ -864,9 +870,8 @@ function solveBestShots(table, cue, targets, radius, filter = {}, calibration = 
     }
     const sp = spanA(a1, a2);
     if (sp <= 0.002) return null;
-    // When unobstructed, aim dead-center at pocket (zero asymmetric corner-jaw shift!).
-    // When clipped by an obstacle ball, reject if avoiding the obstacle forces > 0.65° (middle)
-    // or > 0.85° (corner) off pocket center so we NEVER slam into the opposite jaw!
+    // When unobstructed, aim dead-center at the exact jaw-equidistant mouth midpoint;
+    // when clipped by an obstacle ball, reject if avoiding forces > 0.65° (middle) / > 0.85° (corner)!
     let aimAng = centerAng;
     if (clipped) {
       const shifted = normA(a1 + sp * 0.5);
@@ -1042,7 +1047,10 @@ function computeHighLeverageAimPoint(cue, shot, table) {
  * so we can evaluate active Snookering (hiding cue ball behind colors / baulk retreat / 1-cushion escape)!
  */
 function rolloutShotPhysicsFull(table, cue, targets, legalPredicate, target, R, angleRad, speedPx) {
-  const pocketR = Math.max(R * 1.32, 18);
+  // Real 12-Jaw Cushion-Corner Physics Model (pixel-measured from PocketRPG):
+  // Balls must physically clear the 12 exact measured jaw vertices to drop into pocketR = 1.15*R,
+  // accurately simulating real jaw-rattle bounce-outs BEFORE we ever shoot!
+  const pocketR = Math.max(R * 1.15, 16.5);
   const sim = [
     { x: cue.x, y: cue.y, vx: Math.cos(angleRad) * speedPx, vy: Math.sin(angleRad) * speedPx, isCue: true, isTarget: false, color: "white", potted: false },
     ...targets.map((b) => ({ x: b.x, y: b.y, vx: 0, vy: 0, isCue: false, isTarget: b === target, color: b.color, potted: false })),
@@ -1053,13 +1061,32 @@ function rolloutShotPhysicsFull(table, cue, targets, legalPredicate, target, R, 
   let illegalPotted = false;
   let cueScratched = false;
   const { x0, y0, x1, y1, pockets } = table;
+  const tw = table.tw || (x1 - x0);
+  const th = table.th || (y1 - y0);
+  const cjX = tw * 0.0372;
+  const cjY = th * 0.0556;
+  const mjX = tw * 0.0199;
+  const midTopX = pockets[1]?.x ?? (x0 + x1) * 0.5;
+  const midBotX = pockets[4]?.x ?? (x0 + x1) * 0.5;
+  const jawR = Math.max(1.2, R * 0.09);
+  const jawSumR = R + jawR;
+  const jawSumR2 = jawSumR * jawSumR;
+  const jaws = [
+    [x0, y0 + cjY], [x0 + cjX, y0],
+    [midTopX - mjX, y0], [midTopX + mjX, y0],
+    [x1 - cjX, y0], [x1, y0 + cjY],
+    [x0, y1 - cjY], [x0 + cjX, y1],
+    [midBotX - mjX, y1], [midBotX + mjX, y1],
+    [x1 - cjX, y1], [x1, y1 - cjY],
+  ];
   const substeps = 6;
   // Real PocketRPG empirically calibrated physics constants (fitted against live ground-truth cue rests,
   // reducing resting-position error 4.7x from 293.8px down to 9-62px!):
   const eCush = 0.825;
+  const eJaw = 0.72;
   const eBall = 0.96;
   const cueFollow = 0.08;
-  const decel = 0.0426 * ((table.tw || 1156) / 1156);
+  const decel = 0.0426 * (tw / 1156);
   const drag = 0.9942;
 
   for (let step = 0; step < 480; step++) {
@@ -1080,10 +1107,31 @@ function rolloutShotPhysicsFull(table, cue, targets, legalPredicate, target, R, 
           }
         }
         if (b.potted) continue;
-        if (b.x < x0 + R) { b.x = x0 + R; b.vx = Math.abs(b.vx) * eCush; }
-        if (b.x > x1 - R) { b.x = x1 - R; b.vx = -Math.abs(b.vx) * eCush; }
-        if (b.y < y0 + R) { b.y = y0 + R; b.vy = Math.abs(b.vy) * eCush; }
-        if (b.y > y1 - R) { b.y = y1 - R; b.vy = -Math.abs(b.vy) * eCush; }
+        // 12-jaw elastic bumper collisions (detects real jaw-rattle bounce-outs!)
+        for (let j = 0; j < 12; j++) {
+          const jx = jaws[j][0], jy = jaws[j][1];
+          const dx = b.x - jx, dy = b.y - jy;
+          const d2 = dx * dx + dy * dy;
+          if (d2 < jawSumR2 && d2 > 1e-6) {
+            const dist = Math.sqrt(d2);
+            const nx = dx / dist, ny = dy / dist;
+            b.x = jx + nx * jawSumR;
+            b.y = jy + ny * jawSumR;
+            const vn = b.vx * nx + b.vy * ny;
+            if (vn < 0) {
+              b.vx -= (1 + eJaw) * vn * nx;
+              b.vy -= (1 + eJaw) * vn * ny;
+            }
+          }
+        }
+        // Straight rail segments ONLY outside pocket mouth openings!
+        const inTopMouth = b.x < x0 + cjX || b.x > x1 - cjX || Math.abs(b.x - midTopX) < mjX;
+        const inBotMouth = b.x < x0 + cjX || b.x > x1 - cjX || Math.abs(b.x - midBotX) < mjX;
+        const inSideMouth = b.y < y0 + cjY || b.y > y1 - cjY;
+        if (!inSideMouth && b.x < x0 + R) { b.x = x0 + R; b.vx = Math.abs(b.vx) * eCush; }
+        if (!inSideMouth && b.x > x1 - R) { b.x = x1 - R; b.vx = -Math.abs(b.vx) * eCush; }
+        if (!inTopMouth && b.y < y0 + R) { b.y = y0 + R; b.vy = Math.abs(b.vy) * eCush; }
+        if (!inBotMouth && b.y > y1 - R) { b.y = y1 - R; b.vy = -Math.abs(b.vy) * eCush; }
       }
       for (let i = 0; i < sim.length; i++) {
         const a = sim[i];
