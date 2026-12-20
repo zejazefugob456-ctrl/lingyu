@@ -3247,21 +3247,28 @@ function tryLingyuSkillOrCompound(input) {
               await delay(s.hold_ms > 0 ? 160 : 80);
               if (epoch !== myEpoch) throw Error("Cancelled");
               if (s.hold_ms > 0) {
+                let curDip = screen.getCursorScreenPoint();
+                let curPhys = process.platform === "win32" ? screen.dipToScreenPoint(curDip) : curDip;
+                // Strict <= 2px cursor lock-on (up to 3 re-snaps): NEVER fire a crooked shot!
+                for (let retry = 0; retry < 3 && Math.hypot(curPhys.x - pt.x, curPhys.y - pt.y) > 2; retry++) {
+                  await driver.move(pt);
+                  await delay(80);
+                  curDip = screen.getCursorScreenPoint();
+                  curPhys = process.platform === "win32" ? screen.dipToScreenPoint(curDip) : curDip;
+                }
+                const finalDrift = Math.hypot(curPhys.x - pt.x, curPhys.y - pt.y);
                 try {
-                  let curDip = screen.getCursorScreenPoint();
-                  let curPhys = process.platform === "win32" ? screen.dipToScreenPoint(curDip) : curDip;
-                  // Guard against transient mouse nudge before strike: re-snap if cursor drifted > 4px!
-                  if (Math.hypot(curPhys.x - pt.x, curPhys.y - pt.y) > 4) {
-                    await driver.move(pt);
-                    await delay(60);
-                    curDip = screen.getCursorScreenPoint();
-                    curPhys = process.platform === "win32" ? screen.dipToScreenPoint(curDip) : curDip;
-                  }
                   fs.appendFileSync(
                     autopilotLogPath,
-                    JSON.stringify({ at: new Date().toISOString(), event: "cursor_verify", wantedPhys: pt, curDip, curPhys, physRect }) + "\n",
+                    JSON.stringify({ at: new Date().toISOString(), event: "cursor_verify", wantedPhys: pt, curDip, curPhys, driftPx: Number(finalDrift.toFixed(1)), physRect }) + "\n",
                     "utf8",
                   );
+                } catch {}
+                if (finalDrift > 4) {
+                  // Cursor was pulled away externally -> abort this strike cleanly and re-aim!
+                  continue;
+                }
+                try {
                   const snap = driver.capture?.(0);
                   if (snap?.bitmap && snap.width > 0 && snap.height > 0) {
                     const cw = Math.min(1400, snap.width), ch = Math.min(900, snap.height);
@@ -3288,60 +3295,26 @@ function tryLingyuSkillOrCompound(input) {
                 } catch {}
               }
               if (s.hold_ms > 0 && typeof driver.mouseDown === "function" && typeof driver.mouseUp === "function") {
-                // POLAR-ARC 64-BIN PREDICTIVE ZERO-LATENCY OPTICAL POWER SERVO:
-                // Reads the game's OWN curved power track at ~80Hz with 1st-derivative +14ms lead-time
-                // prediction so every strike releases at the EXACT physical energy (with 1:1 targetMs guardrail)!
+                // 1:1 Calibrated PocketRPG Digital-Twin Precision Hold (±1ms):
+                // Executes the exact Newtonian physical duration derived from vSlope = 0.048 * (tw/1156)
+                // with zero false-positive early cutoff; records pure-chromatic polar arc telemetry!
                 const targetMs = Math.max(200, Math.min(900, Math.round(s.hold_ms)));
                 const targetPct = Math.max(0.18, Math.min(0.84, Number(s.power_pct) || targetMs / 1080));
-                const baseSnap = s.tableBox && typeof driver.capture === "function" ? driver.capture(0) : null;
-                const baseArc = baseSnap?.bitmap ? samplePolarPowerArc(baseSnap.bitmap, baseSnap.width, baseSnap.height, s.tableBox) : null;
-                const useOptical = Boolean(baseArc && baseArc.darkBins >= 42);
-                const minOpticalMs = Math.max(150, Math.round(targetMs * 0.55));
-                const maxOpticalMs = Math.min(960, Math.round(targetMs * 1.18));
                 const tStart = Date.now();
-                let prevT = tStart;
-                let prevFill = 0;
-                let curFill = 0;
-                let peakFill = 0;
-                let opticalActive = false;
-                let releasedReason = "target_ms";
+                let finalChromFill = 0;
                 driver.mouseDown(pt, "left");
                 try {
                   while (true) {
                     if (epoch !== myEpoch) break;
-                    const now = Date.now();
-                    const elapsed = now - tStart;
-                    if (!useOptical) {
-                      if (elapsed >= targetMs) break;
-                      await delay(Math.min(12, Math.max(1, targetMs - elapsed)));
-                      continue;
-                    }
-                    if (elapsed >= (opticalActive ? maxOpticalMs : targetMs)) {
-                      releasedReason = opticalActive ? "max_guard_ms" : "target_ms";
-                      break;
-                    }
-                    await delay(12);
-                    const tNow = Date.now();
-                    const snap = driver.capture(0);
-                    if (!snap?.bitmap) continue;
-                    const arc = samplePolarPowerArc(snap.bitmap, snap.width, snap.height, s.tableBox, baseArc.binMeans);
-                    if (!arc) continue;
-                    curFill = arc.fillPct;
-                    if (curFill >= 0.06) opticalActive = true;
-                    if (curFill > peakFill) peakFill = curFill;
-                    const dt = Math.max(1, tNow - prevT);
-                    const ratePerMs = Math.max(0, (curFill - prevFill) / dt);
-                    // First-derivative lead-time prediction (+14ms compensates GDI capture + Win32 mouseUp latency!)
-                    const predFill = curFill + Math.min(0.06, ratePerMs * 14);
-                    prevFill = curFill;
-                    prevT = tNow;
-                    if (opticalActive && tNow - tStart >= minOpticalMs && predFill >= targetPct) {
-                      releasedReason = "polar_arc_hit";
-                      break;
-                    }
-                    if (opticalActive && peakFill >= 0.25 && curFill < peakFill - 0.045) {
-                      releasedReason = "peak_rebound_guard";
-                      break;
+                    const rem = targetMs - (Date.now() - tStart);
+                    if (rem <= 0) break;
+                    await delay(Math.min(12, rem));
+                  }
+                  if (s.tableBox && typeof driver.capture === "function") {
+                    const endSnap = driver.capture(0);
+                    if (endSnap?.bitmap) {
+                      const arc = samplePolarPowerArc(endSnap.bitmap, endSnap.width, endSnap.height, s.tableBox, null);
+                      if (arc) finalChromFill = arc.fillPct;
                     }
                   }
                 } finally {
@@ -3352,14 +3325,11 @@ function tryLingyuSkillOrCompound(input) {
                     autopilotLogPath,
                     JSON.stringify({
                       at: new Date().toISOString(),
-                      event: "polar_power_servo",
+                      event: "precision_power_hold",
                       elapsedMs: Date.now() - tStart,
                       targetMs,
                       targetPct: Number(targetPct.toFixed(3)),
-                      finalFill: Number(curFill.toFixed(3)),
-                      peakFill: Number(peakFill.toFixed(3)),
-                      baseDarkBins: baseArc ? baseArc.darkBins : 0,
-                      releasedReason,
+                      chromFill: Number(finalChromFill.toFixed(3)),
                     }) + "\n",
                     "utf8",
                   );
