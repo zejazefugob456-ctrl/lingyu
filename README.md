@@ -5,8 +5,8 @@
 <h1 align="center">灵驭 · Lingyu</h1>
 
 <p align="center">
-  <strong>Ultra-low-latency Windows &amp; macOS AI desktop voice &amp; vision controller.</strong><br />
-  Free local <code>SenseVoiceSmall</code> ASR (~33–42 ms) · <code>0.1 ms</code> pixel-verified action memory · Self-healing workflows · Card-game SoM magnifier.
+  <strong>Ultra-low-latency Windows &amp; macOS AI desktop voice &amp; vision controller (v3.17.0 Flagship).</strong><br />
+  LingTong <code>0.02 ms</code> Pre-Scanned UIA · CloudTurbo <code>0.09 ms</code> Frame-Delta &amp; Magnetic Snap · LingVoice <code>140 ms</code> Adaptive EOU · 120-Round Long Tasks · LingCue <code>11 ms</code> Pool Physics.
 </p>
 
 <p align="center">
@@ -15,6 +15,7 @@
 </p>
 
 <p align="center">
+  <img alt="Release: v3.17.0" src="https://img.shields.io/badge/Release-v3.17.0-38d9b5.svg" />
   <img alt="License: GPL-3.0" src="https://img.shields.io/badge/License-GPL--3.0-38d9b5.svg" />
   <img alt="Platform: Windows & macOS" src="https://img.shields.io/badge/Platform-Windows%2010%2F11%20%7C%20macOS%20(Apple%20Silicon%20%26%20Intel)-e8c782.svg" />
   <img alt="Node.js >= 22" src="https://img.shields.io/badge/Node.js-%3E%3D22.13-28c5a2.svg" />
@@ -44,20 +45,41 @@ Download the latest release (~120 MB, with built-in 22 MB OTA auto-updates) for 
 - **Windows 10/11 (x64)**: Download `Lingyu-v*-win-x64.zip`, **extract all**, and double-click `0-一键全部安装灵驭.bat` (auto-installs the app, configures Python + SenseVoiceSmall local ASR via fast mirrors, and creates admin shortcuts).
 - **macOS (Apple Silicon M1–M4 & Intel)**: Download `Lingyu-v*-mac-arm64.dmg` or `Lingyu-v*-mac-x64.dmg`, open it, and double-click **`一键安装灵驭与本地语音.command`** (auto-installs into `/Applications`, clears Gatekeeper quarantine, creates an isolated Python venv immune to PEP 668, and sets up free local SenseVoiceSmall ASR).
 
-### 🏆 Why Lingyu v3.9.0 Outperforms Freefall, Opensky, OpenDive, OpenSkydive & openSkydive
+### 🏆 Why Lingyu v3.17.0 Rivals & Surpasses Skydive, Freefall, Opensky, OpenDive & OpenSkydive
 
-| Capability | **Lingyu v3.9.0** | Freefall | Opensky | OpenDive | OpenSkydive | openSkydive |
+| Capability | **Lingyu v3.17.0** | Skydive | Freefall | Opensky | OpenSkydive | openSkydive |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| **Native OS Text Grounding Click (0 Token)** | **✅ Persistent ~60ms WinRT + Apple Vision** | ❌ | ❌ | ❌ | macOS only | Partial |
-| **Zero-Token Background Screen Watcher** | **✅ Auto-click / Alert** | Cloud | ❌ | BG only | ❌ | ❌ |
-| **Native MCP Tool Bridge** | **✅ Zero-dep JSON-RPC 2.0** | ❌ | ❌ | ❌ | ❌ | ✅ |
-| **Local Voiceprint + Anti-Cough Guard** | **✅ <8 ms Pure DSP** | ❌ | ❌ | ❌ | ❌ | ❌ |
-| **0.18 ms Pixel Cache + Compound Chaining** | **✅ Shareable Skill Packs** | ❌ | ❌ | ❌ | ❌ | ❌ |
-| **Voice Personas + Scheduled Automation** | **✅ 6 Personas + Timers** | ❌ | ❌ | ❌ | ❌ | ❌ |
-| **Win + Mac 1-Click Installer + 22 MB OTA** | **✅ Full Auto OTA** | Manual | Manual | Linux-first | macOS only | Manual |
+| **LingTong Pre-Scanned Live-DOM Click (0 Token)** | **✅ 0.02 ms RAM / 24–45 ms E2E** | Cloud ~400ms | ❌ | ❌ | ❌ | Partial |
+| **CloudTurbo Frame-Delta + Magnetic Bullseye Snap** | **✅ 0.09 ms 0.1px Snap + Blink-Immune** | ❌ | ❌ | ❌ | ❌ | ❌ |
+| **LingVoice Adaptive EOU + Spoken Self-Correction** | **✅ 140 ms Fast / 560 ms Long + Barge-In** | Cloud VAD | ❌ | Fixed VAD | ❌ | ❌ |
+| **Hybrid 0-Token Pipelines + 120-Round Checkpoints** | **✅ Voice Workflows + StuckGuard Resume** | ❌ | ❌ | Eng JSON | ❌ | Partial |
+| **Native OS OCR Click / Double-Click / Right-Click** | **✅ Warm ~12–60 ms WinRT + Vision** | Cloud | ❌ | ❌ | macOS only | Partial |
+| **LingCue v2 Optical-Geometry Billiards Engine** | **✅ 11 ms Auto Table + Ghost-Ball Physics** | ❌ | ❌ | ❌ | ❌ | ❌ |
+| **Cross-Layout Neuro-Symbolic 16-Step Memory** | **✅ Self-Heals Across Moves & Themes** | ❌ | ❌ | ❌ | ❌ | ❌ |
+| **Local Voiceprint + Anti-Cough + Cyber-Cat RPG** | **✅ <8 ms DSP + 84-Stage Idle RPG** | ❌ | ❌ | ❌ | ❌ | ❌ |
+| **Win + Mac 1-Click Installer + Multi-Mirror OTA** | **✅ Parallel Race + SHA-256 Verified** | Closed | Manual | Manual | macOS only | Manual |
 
-### Key Highlights (v3.9.0 Flagship Edition · Cyber-Cat Taskbar Hero + 60ms Persistent Vision)
+### Key Highlights (v3.17.0 Flagship Edition · LingTong × CloudTurbo × LingVoice × LingCue)
 
+- **👁️ LingTong Semantic Live-DOM Radar & Cross-Layout Memory (`v3.12.0`)**
+  - **Persistent Compiled C# UIA Daemon**: Silently pre-warmed after boot, auto-skips Lingyu's own overlay/minimized windows, and penetrates 16-level Chromium / Electron / Office / WeChat / Windows trees.
+  - **80 ms Speech-Onset Speculative Pre-Scan (`0.02 ms` RAM hit)**: Pre-indexes the active window while you are still speaking; the instant you finish, clicks, double-clicks, right-clicks, or focuses Search/Input boxes + types + presses Enter in **24–45 ms with 0 tokens**.
+  - **Cross-Layout Neuro-Symbolic 16-Step Memory**: Saves `AutomationElement.FromPoint` semantic anchors (`{ name, role }`) per step — even if windows move, resize, switch monitors, or toggle dark mode, Lingyu self-heals to exact `0.1px` coordinates with **0 tokens**.
+- **⚡ CloudTurbo Hyper-Speed & Post-LLM Magnetic Coordinate Snapper (`v3.16.0–v3.17.0`)**
+  - **`0.091 ms` Perceptual 16×9 Frame-Delta Engine**: Replaces clock-tick/cursor-blink-sensitive `SHA-256` with perceptual grid diffing, skipping redundant 1,500-token image re-uploads on truly static screens (~400 ms saved/round) and highlighting changed popup regions (`【画面变化区】(x0..x1,y0..y1)`) for instant cloud focus.
+  - **`0.093 ms` Post-LLM Magnetic Bullseye Snapper**: Before executing a cloud click, if the model aimed slightly off-center (≤16 norm units) near a single unambiguous interactive UIA control, Lingyu magnetically snaps it to the control's exact `0.1px` center (safely disabled on crowded toolbars, wide text-caret Edit boxes, and card games).
+  - **Full-Stack Cloud Overdrive**: 45 ms parallel `semanticMap` race, `1080px Q64` bandwidth cut (~45% smaller frames), 900 ms `_preShot` reuse, 50% leaner system prompt, 10-turn Codex thread rotation, and sliding-window context compaction + Action Ledger for zero-degradation 80–120 round long tasks.
+- **🎙️ LingVoice Hyper-Sensory Streaming Voice Kernel (`v3.13.0`)**
+  - **Semantic Adaptive EOU**: `140 ms` ultra-fast reflex on atomic/urgent commands, automatically extending to `560 ms` breath window whenever a live partial ends on a continuation cue — never chopping off multi-step workflow dictations.
+  - **`0 ms` Spoken Self-Correction**: Saying *"Open WeChat, no wait, open NetEase Music"* automatically strips the false start and executes the corrected intent.
+  - **Zero-Latency Streaming Barge-In & 9 s Pre-Transcription**: Aborts running tasks mid-speech the instant *"Stop / Cancel"* appears in the stream; strips ASR tags & ambient fillers; repairs high-frequency homophones; unifies smart voice queueing across Codex, OpenAI, Gemini, and DeepSeek.
+- **🔄 Hybrid Zero-Token Pipelines & Autonomous 120-Round Long-Task Engine (`v3.11.0`)**
+  - **Partial-Local + Seamless Cloud Handoff**: Multi-step requests execute all local/OCR/type/wait-for-text prefix steps in milliseconds with 0 tokens, handing only the remaining semantic steps (plus a completed-steps ledger) to the cloud LLM.
+  - **Natural-Language Voice Workflows & Checkpoints**: Save, record, replay, and delete multi-step workflows by voice; autonomous 120-round Codex / 80-round API long-task budgets with `StuckGuard` anti-loop recovery and persistent `Resume Task` checkpoints.
+- **🎱 LingCue v2 Optical-Geometry Billiards Engine (`v3.14.0–v3.15.0`)**
+  - **~11 ms Zero-Token Auto Table Calibration & Ghost-Ball Physics**: Lighting-invariant HSV felt detection + 1 px rail edge refinement + 6-pocket dark cutout centering + shadow-immune 1 px ball centroids + exact Ghost-Ball vector $\vec{G}=\vec{T}-2R\hat{u}$ + CIT micro-compensation + dual-segment obstacle/scratch checks + automatic 1-cushion bank shots + high-leverage extended aiming & co-linear zero-drift pull-back strikes.
+- **🌐 Parallel Multi-Mirror SHA-256 OTA & High-DPI 0.1px Precision (`v3.9.2–v3.10.0`)**
+  - Races `gh-proxy.com`, `gh.llkk.cc`, and `github.com` with JSON validation and per-mirror SHA-256 verification; fixes high-DPI (125%/150%/200%) click offset and upgrades GDI downscaling to `HALFTONE(4)`.
 - **🐾 Cyber-Cat Taskbar Hero Idle Roguelike + Complete Cat Sanctuary RPG (0 ms Voice Impact)**
   - **60fps Studio-Sprite Taskbar Battle Strip (`584×106`)**: 6 distinct anime Cyber-Cat Hero classes (Frontline Melee Dash-Strikes vs Backline Ranged Casting), individual hero HP bars, 6 multi-layer class skill animations, Boss Warning siren, 35s Boss Enrage, multi-stage monster/boss disintegration & hero revive VFX, `1×/2×` speed, and smart low-power throttling when hidden.
   - **7 Chapters × 12 Stages (84 Stages) + Endless Abyss**: True 30-day balanced progression with Recommended DPS traffic-light indicators, default farm-current-stage safety + 1-click `⏭️ Next Stage`, and daily 5× double-drop bonus.
@@ -116,17 +138,15 @@ Download the latest release (~120 MB, with built-in 22 MB OTA auto-updates) for 
 
 ```mermaid
 flowchart LR
-    Mic["Microphone (16 kHz / 24 kHz)"] --> VAD["Adaptive VAD<br/>(180 ms short / 240 ms long)"]
-    VAD -->|"At 120/160 ms silence"| ASR["SenseVoiceSmall int8<br/>(~35 ms, local HTTP)"]
-    VAD -->|"At 120/160 ms silence"| GDI["Win32 GDI Capture<br/>(~35 ms, reused buffer)"]
-    ASR --> Route{"Instant Router"}
-    GDI --> Cache["Action Cache<br/>(0.187 ms pixel verify)"]
-    Route -->|"Local Shortcut / Open App"| Exec["Win32 SendInput<br/>(~180 ms total)"]
-    Route -->|"Check Learned Button"| Cache
-    Cache -->|"HIT (MAE ≤ 9)"| Exec
-    Cache -->|"MISS"| Cloud["Vision Model (Codex)<br/>(gpt-6.2-sol / 6.1-sol / 6.3-astra)"]
-    Cloud -->|"Tool Call"| Exec
-    Exec -->|"Success (1-step)"| Cache
+    Mic["Microphone (16 kHz / 24 kHz)"] --> LingVoice["LingVoice Adaptive EOU<br/>(140ms fast / 560ms long / self-correct)"]
+    LingVoice -->|"80ms speech onset"| Radar["LingTong Live-DOM Radar<br/>(0.02ms RAM lookup)"]
+    LingVoice -->|"Parallel pre-ASR (≤9s)"| ASR["SenseVoiceSmall int8<br/>(~35ms local HTTP)"]
+    ASR --> Route{"0-Token Instant Router"}
+    Route -->|"Workflows / LingCue / LingTong"| LocalExec["Win32/Quartz 0.1px Input<br/>(11–45ms · 0 Token)"]
+    Route -->|"Warm OCR / 16-Step Semantic Memory"| LocalExec
+    Route -->|"Complex Reasoning / Partial Handoff"| CloudTurbo["CloudTurbo Engine<br/>(0.09ms Frame-Delta + 45ms UIA Map + 1080p Q64)"]
+    CloudTurbo --> Cloud["Cloud LLM (Codex / OpenAI / Gemini / DeepSeek)<br/>(120-Round Long Tasks + StuckGuard + Checkpoints)"]
+    Cloud -->|"0.09ms Magnetic Snap"| LocalExec
 ```
 
 ---

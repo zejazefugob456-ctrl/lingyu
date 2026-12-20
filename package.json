@@ -3,7 +3,7 @@
   "productName": "灵驭 (Lingyu)",
   "version": "3.17.0",
   "private": false,
-  "description": "Ultra-low-latency Windows & macOS AI desktop voice & vision controller with free local SenseVoiceSmall ASR, 0.1ms pixel-verified action memory, self-healing multi-step workflows, and card-game SoM magnifier. Originally based on Opensky.",
+  "description": "Ultra-low-latency Windows & macOS AI desktop voice & vision controller (v3.17.0) with LingTong 0.02ms pre-scanned UIA, CloudTurbo 0.09ms frame-delta & magnetic click snapper, LingVoice 140ms adaptive EOU, 120-round checkpointed workflows, and LingCue 11ms billiards physics.",
   "author": "Lingyu Contributors (originally based on Opensky by Saad Kamal)",
   "main": "app/main.js",
   "dependencies": {
