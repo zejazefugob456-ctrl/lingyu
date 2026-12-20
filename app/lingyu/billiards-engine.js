@@ -128,8 +128,9 @@ function matchesFelt(r, g, b, feltHsv) {
   const hd = hueDiff(h, feltHsv.h);
   const sd = Math.abs(s - feltHsv.s);
   const vRatio = v / Math.max(1, feltHsv.v);
-  // Allow 0.35x .. 1.45x brightness variation so overhead lamp glare & shaded rails stay inside the felt!
-  return hd <= 24 && sd <= 0.32 && vRatio >= 0.35 && vRatio <= 1.48;
+  // Tight enough that a glossy Snooker green ball (3 pts) separates cleanly from matte green felt,
+  // while still tolerating overhead lamp glare & shaded rails!
+  return hd <= 19 && sd <= 0.25 && vRatio >= 0.40 && vRatio <= 1.40;
 }
 
 /**
@@ -462,10 +463,16 @@ function detectBalls(bmp, width, height, table) {
   const activeBalls = cleanBalls.length ? cleanBalls : balls;
 
   let cueIdx = -1;
-  let bestWhite = 0.48;
+  let bestCueScore = -1;
   for (let i = 0; i < activeBalls.length; i++) {
-    if (activeBalls[i].color === "white" && activeBalls[i].whiteFrac >= bestWhite) {
-      bestWhite = activeBalls[i].whiteFrac;
+    const b = activeBalls[i];
+    if (b.color !== "white" || b.whiteFrac < 0.48) continue;
+    // Prefer white balls whose radius closely matches medianR (rejects D-line/chalk fragments)
+    const rDiff = Math.abs(b.r - medianR) / Math.max(1, medianR);
+    if (rDiff > 0.35) continue;
+    const score = b.whiteFrac * 100 - rDiff * 40;
+    if (score > bestCueScore) {
+      bestCueScore = score;
       cueIdx = i;
     }
   }
@@ -493,11 +500,12 @@ function isSegmentClear(ax, ay, bx, by, obstacles, minClearance) {
  * Evaluate all direct shots + 1-cushion bank fallback using exact Ghost-Ball physics
  * with Collision-Induced Throw (CIT) micro-compensation.
  */
-function solveBestShots(table, cue, targets, radius, filter = {}) {
+function solveBestShots(table, cue, targets, radius, filter = {}, calibration = null) {
   if (!cue || !targets.length) return [];
   const R = radius;
   const clearance = R * 2.02;
   const shots = [];
+  const learnedBiasRad = ((Number(calibration?.angleBiasDeg) || 0) * Math.PI) / 180;
 
   const filteredTargets = targets.filter((t) => {
     if (filter.color && t.color !== filter.color) return false;
@@ -543,9 +551,9 @@ function solveBestShots(table, cue, targets, radius, filter = {}) {
     const cutAngleRad = Math.acos(Math.min(1, dot));
     const cutAngleDeg = Number(((cutAngleRad * 180) / Math.PI).toFixed(1));
 
-    // Subtle Collision-Induced Throw (CIT) over-cut compensation (peaks ~0.7 deg at 35 deg cut)
+    // Subtle Collision-Induced Throw (CIT) + closed-loop learned QQ 2D angle calibration!
     const cross = vx * uy - vy * ux;
-    const throwRad = Math.sign(cross) * Math.sin(2 * cutAngleRad) * 0.010;
+    const throwRad = Math.sign(cross) * Math.sin(2 * cutAngleRad) * 0.010 + learnedBiasRad;
     if (Math.abs(throwRad) > 0.001) {
       const cosT = Math.cos(throwRad), sinT = Math.sin(throwRad);
       const adjUx = ux * cosT - uy * sinT;
@@ -646,12 +654,12 @@ function computeHighLeverageAimPoint(cue, shot, table) {
 /**
  * Full single-frame optical geometry analysis (~8-15ms, 0 Token).
  */
-function analyzeBilliardsFrame(bmp, width, height, filter = {}) {
+function analyzeBilliardsFrame(bmp, width, height, filter = {}, calibration = null) {
   const table = detectTableFelt(bmp, width, height);
   if (!table) return null;
   const { cue, targets, radius } = detectBalls(bmp, width, height, table);
   if (!cue || !targets.length) return { table, cue, targets, radius, shots: [] };
-  const shots = solveBestShots(table, cue, targets, radius, filter).map((s) => {
+  const shots = solveBestShots(table, cue, targets, radius, filter, calibration).map((s) => {
     const aimPt = computeHighLeverageAimPoint(cue, s, table);
     return {
       ...s,
@@ -677,26 +685,27 @@ function analyzeBilliardsFrame(bmp, width, height, filter = {}) {
  * Build QQ 2D Billiards Native Hover-Aim + Stationary Charge-and-Release Strike (hold_ms)
  * PLUS Co-Linear Pull-Back fallback for drag-to-shoot web games.
  */
-function computeShootAction(shot, table, width, height, power = "auto") {
+function computeShootAction(shot, table, width, height, power = "auto", calibration = null) {
   const ax = shot.aimNorm.x;
   const ay = shot.aimNorm.y;
+  const powerScale = Math.max(0.55, Math.min(1.85, Number(calibration?.powerScale) || 1.0));
   let pullPx;
   let holdMs;
   if (power === "light") {
     pullPx = Math.max(45, table.tw * 0.065);
-    holdMs = 240;
+    holdMs = Math.round(240 * powerScale);
   } else if (power === "medium") {
     pullPx = Math.max(95, table.tw * 0.14);
-    holdMs = 460;
+    holdMs = Math.round(460 * powerScale);
   } else if (power === "hard") {
     pullPx = Math.max(170, table.tw * 0.25);
-    holdMs = 760;
+    holdMs = Math.round(760 * powerScale);
   } else {
-    // Auto power scales smoothly with total distance & cut angle (thinner cuts need softer control)
+    // Auto power scales smoothly with total distance, cut angle & closed-loop learned powerScale!
     const totalNorm = (shot.distCG + shot.distTP) / Math.max(1, table.tw);
     const cutFactor = shot.cutAngleDeg > 35 ? 0.90 : 1.0;
     pullPx = Math.max(55, Math.min(table.tw * 0.23, table.tw * (0.072 + totalNorm * 0.11) * cutFactor));
-    holdMs = Math.round(Math.max(250, Math.min(680, (260 + totalNorm * 290) * cutFactor)));
+    holdMs = Math.round(Math.max(160, Math.min(1400, (260 + totalNorm * 290) * cutFactor * powerScale)));
   }
   // Start pull-back co-linearly from aimPt strictly along -cueVec so cue stick NEVER rotates off-angle!
   const endX = Number(
@@ -717,7 +726,9 @@ function computeShootAction(shot, table, width, height, power = "auto") {
 function isSnookerFrame(targets = [], windowTitle = "") {
   if (/斯诺克|snooker/i.test(String(windowTitle || ""))) return true;
   const redCount = targets.filter((t) => t && t.color === "red").length;
-  return redCount >= 4;
+  if (redCount >= 3) return true; // 8-ball only has 2 red balls (#3 solid & #11 stripe)
+  if (targets.some((t) => t && t.color === "pink")) return true; // 8-ball has no pink ball; Snooker has 6-pt pink
+  return false;
 }
 
 /**
@@ -849,10 +860,11 @@ function solveBestCuePlacement(
  * Format exact 1px optical geometry + Ball-in-Hand / Snooker D-Zone placements for Cloud Vision Grandmaster play.
  * Automatically switches between Snooker (红球+高分彩球+D区) and 8-Ball (全色+花色+黑八+自由球).
  */
-function formatBilliardsTelemetryForLLM(analysis, width, height, windowTitle = "") {
+function formatBilliardsTelemetryForLLM(analysis, width, height, windowTitle = "", learnerCtx = null) {
   if (!analysis || !analysis.table) return "";
   const { table, cue, targets, radius, shots } = analysis;
   const snooker = isSnookerFrame(targets, windowTitle);
+  const cal = learnerCtx?.calibration || null;
   const toNx = (x) => Number(Math.max(0, Math.min(1000, (x / width) * 1000)).toFixed(1));
   const toNy = (y) => Number(Math.max(0, Math.min(1000, (y / height) * 1000)).toFixed(1));
 
@@ -860,6 +872,18 @@ function formatBilliardsTelemetryForLLM(analysis, width, height, windowTitle = "
   const lines = [
     `【${modeLabel}·1px光学物理精确解算】台面:(${toNx(table.x0)}..${toNx(table.x1)},${toNy(table.y0)}..${toNy(table.y1)}) 球半径:${radius}px 场上目标球:${targets.length}颗`,
   ];
+
+  // Emit Snooker Rule State & Closed-Loop Self-Calibration feedback!
+  if (snooker && learnerCtx?.snookerReq?.label) {
+    lines.push(`【斯诺克规则强制目标】${learnerCtx.snookerReq.label}`);
+  }
+  if (learnerCtx?.lastShot) {
+    const ls = learnerCtx.lastShot;
+    const st = learnerCtx.stats || { hits: 0, misses: 0, rate: 0 };
+    lines.push(
+      `【闭环复盘·已自校准】上杆:${COLOR_CN[ls.color] || "球"}→${ls.pocket}(切角${ls.cutAngleDeg}°,蓄力${ls.holdMs}ms) → ${ls.reason}｜累计进袋${st.hits}/${st.hits + st.misses}(${st.rate}%)｜当前校准:角度${cal?.angleBiasDeg >= 0 ? "+" : ""}${cal?.angleBiasDeg ?? 0}°,力度×${cal?.powerScale ?? 1}`,
+    );
+  }
 
   if (cue) {
     lines.push(`白球精确中心: (${toNx(cue.x)}, ${toNy(cue.y)})`);
@@ -869,7 +893,7 @@ function formatBilliardsTelemetryForLLM(analysis, width, height, windowTitle = "
 
   const fmtShot = (tag, s) => {
     if (!s) return null;
-    const act = computeShootAction(s, table, width, height, "auto");
+    const act = computeShootAction(s, table, width, height, "auto", cal);
     const cName = COLOR_CN[s.target.color] || "球";
     const pts = snooker && SNOOKER_POINTS[s.target.color] ? `(${SNOOKER_POINTS[s.target.color]}分)` : "";
     const bank = s.bankWall ? `[${s.bankWall}]` : "";
@@ -879,17 +903,25 @@ function formatBilliardsTelemetryForLLM(analysis, width, height, windowTitle = "
   if (shots && shots.length) {
     const emitted = new Set();
     if (snooker) {
+      const reqColor = learnerCtx?.snookerReq?.requiredColor || "red";
       const redShots = shots.filter((s) => s.target.color === "red");
       const colorShots = shots
         .filter((s) => s.target.color !== "red")
         .sort((a, b) => (b.score + (SNOOKER_POINTS[b.target.color] || 0) * 8) - (a.score + (SNOOKER_POINTS[a.target.color] || 0) * 8));
-      for (const [tag, s] of [
+      const reqShots =
+        reqColor === "red"
+          ? redShots
+          : reqColor === "color_any"
+            ? colorShots
+            : shots.filter((s) => s.target.color === reqColor);
+      const ordered = [
+        ["规则必打首选", reqShots[0]],
+        ["规则必打备选", reqShots[1]],
         ["红球首选", redShots[0]],
-        ["红球备选", redShots[1]],
         ["彩球高分首选", colorShots[0]],
-        ["彩球备选", colorShots[1]],
         ["全场最高进袋率", shots[0]],
-      ]) {
+      ];
+      for (const [tag, s] of ordered) {
         if (s && !emitted.has(s)) {
           emitted.add(s);
           lines.push(fmtShot(tag, s));

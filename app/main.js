@@ -135,6 +135,10 @@ const {
   solveBestCuePlacement,
   isSnookerFrame,
 } = require("./lingyu/billiards-engine");
+const { BilliardsLearner } = require("./lingyu/billiards-learner");
+let billiardsLearner = null;
+const getBilliardsLearner = () =>
+  (billiardsLearner ??= new BilliardsLearner(path.join(app.getPath("userData"), "billiards-calibration.json")));
 const {
   detectActiveGame,
   formatGameDirective,
@@ -2058,9 +2062,19 @@ function connect() {
       try {
         const raw = await captureRawBitmapForVision(2560);
         if (!raw?.bitmap || !raw.width || !raw.height) return "";
-        const analysis = analyzeBilliardsFrame(raw.bitmap, raw.width, raw.height, {});
+        const learner = getBilliardsLearner();
+        const analysis = analyzeBilliardsFrame(raw.bitmap, raw.width, raw.height, {}, learner.getCalibration());
+        if (!analysis) return "";
         const title = driver.activeTitle?.() || "";
-        return analysis ? formatBilliardsTelemetryForLLM(analysis, raw.width, raw.height, title) : "";
+        const snooker = isSnookerFrame(analysis.targets, title);
+        learner.observeFrame(analysis, raw.width, raw.height, title, snooker);
+        return formatBilliardsTelemetryForLLM(
+          analysis,
+          raw.width,
+          raw.height,
+          title,
+          learner.getTelemetryContext(analysis.targets, snooker),
+        );
       } catch {
         return "";
       }
@@ -2072,6 +2086,7 @@ function connect() {
     },
     act: (steps, localOnly) => {
       semanticRadar.invalidate();
+      billiardsLearner?.recordExecutedShot(steps);
       return act(steps, !!localOnly && !steps.some((s) => needsReview(s)));
     },
     // After doing something, a few words are enough. An answer stays open.
@@ -2928,8 +2943,13 @@ function tryLingyuSkillOrCompound(input) {
       }
       const raw = await captureRawBitmapForVision(2560);
       if (!raw?.bitmap) return "🎱 未能读取当前画面。";
-      const analysis = analyzeBilliardsFrame(raw.bitmap, raw.width, raw.height, poolCmd.filter || {});
+      const learner = getBilliardsLearner();
+      const cal = learner.getCalibration();
+      const analysis = analyzeBilliardsFrame(raw.bitmap, raw.width, raw.height, poolCmd.filter || {}, cal);
       if (!analysis) return "🎱 未检测到桌球台面（请确保桌球窗口在前台可见）。";
+      const title = driver.activeTitle?.() || "";
+      const snooker = isSnookerFrame(analysis.targets, title);
+      learner.observeFrame(analysis, raw.width, raw.height, title, snooker);
       if (poolCmd.kind === "calibrate") {
         const t = analysis.table;
         const elapsed = Math.max(1, Date.now() - t0);
@@ -2969,7 +2989,7 @@ function tryLingyuSkillOrCompound(input) {
         return `🎱 球桌${analysis.table.tw}×${analysis.table.th} 推荐 (${elapsed}ms)：${top3}`;
       }
 
-      const { aimMove, shootHold, holdMs } = computeShootAction(best, analysis.table, raw.width, raw.height, poolCmd.power);
+      const { aimMove, shootHold, holdMs } = computeShootAction(best, analysis.table, raw.width, raw.height, poolCmd.power, cal);
       if (poolCmd.kind === "aim") {
         await act([aimMove], true);
         const elapsed = Math.max(1, Date.now() - t0);
@@ -2977,6 +2997,7 @@ function tryLingyuSkillOrCompound(input) {
         return `🎱 灵杆锁死[${analysis.table.tw}×${analysis.table.th}]：${formatShotSummary(best)} (${elapsed}ms · 0 Token)`;
       }
       // Shoot mode: QQ 2D Billiards native hover-aim + stationary zero-drift power-bar charge & release
+      learner.recordExecutedShot([shootHold], best);
       await act([shootHold], true);
       const elapsed = Math.max(1, Date.now() - t0);
       skillStore.recordZeroTokenHit("灵杆:精准击球", elapsed, 3000);

@@ -1,0 +1,417 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (c) 2026 Lingyu Contributors (https://github.com/zejazefugob456-ctrl/lingyu)
+// LingCue Closed-Loop Self-Calibrating Billiards & Snooker Learner:
+// 1. Tracks full Snooker rules (Red 1pt -> High-Value Color -> Red -> Clearance Order: Yellow 2 -> Green 3 -> Brown 4 -> Blue 5 -> Pink 6 -> Black 7).
+// 2. Records every shot's pre-shot geometry (cue, target, pocket, cutAngleDeg, aimAngle, holdMs).
+// 3. On the very next settled frame, automatically evaluates outcome (POTTED vs UNDER-POWER vs OVER-POWER vs ANGLE-MISS vs CLEAN-MISS).
+// 4. Computes exact signed angular deviation (deg) & power error, updates damped calibration (angleBiasDeg, powerScale), and persists to disk.
+
+const fs = require("node:fs");
+const path = require("node:path");
+
+const SNOOKER_CLEARANCE_ORDER = ["yellow", "green", "brown", "blue", "pink", "black"];
+
+const COLOR_CN_MAP = {
+  white: "白球",
+  red: "红球",
+  yellow: "黄球(2分)",
+  green: "绿球(3分)",
+  brown: "棕球(4分)",
+  blue: "蓝球(5分)",
+  pink: "粉球(6分)",
+  black: "黑球(7分)",
+  orange: "橙球",
+  purple: "紫球",
+  other: "目标球",
+};
+
+function clamp(v, lo, hi) {
+  return Math.max(lo, Math.min(hi, v));
+}
+
+function countColor(targets, color) {
+  let n = 0;
+  for (const t of targets || []) if (t && t.color === color) n++;
+  return n;
+}
+
+class BilliardsLearner {
+  constructor(storagePath = "") {
+    this.storagePath = storagePath;
+    this.angleBiasDeg = 0; // Learned signed angle offset applied to Ghost-Ball vector (-4.5 .. +4.5 deg)
+    this.powerScale = 1.0; // Learned hold_ms multiplier (0.55 .. 1.85)
+    this.hits = 0;
+    this.misses = 0;
+    this.streak = 0;
+    this.snookerPhase = "red"; // "red" | "color" | "clearance"
+    this.history = []; // Last 6 shot post-mortems
+    this.lastSnapshot = null; // { analysis, width, height, title, snooker, at }
+    this.pendingShot = null; // Armed right when a shot executes
+    this._load();
+  }
+
+  _load() {
+    if (!this.storagePath) return;
+    try {
+      if (!fs.existsSync(this.storagePath)) return;
+      const data = JSON.parse(fs.readFileSync(this.storagePath, "utf8"));
+      if (Number.isFinite(data.angleBiasDeg)) this.angleBiasDeg = clamp(data.angleBiasDeg, -4.5, 4.5);
+      if (Number.isFinite(data.powerScale)) this.powerScale = clamp(data.powerScale, 0.55, 1.85);
+      if (Number.isInteger(data.hits)) this.hits = Math.max(0, data.hits);
+      if (Number.isInteger(data.misses)) this.misses = Math.max(0, data.misses);
+      if (Array.isArray(data.history)) this.history = data.history.slice(-6);
+    } catch {}
+  }
+
+  _save() {
+    if (!this.storagePath) return;
+    try {
+      fs.mkdirSync(path.dirname(this.storagePath), { recursive: true });
+      fs.writeFileSync(
+        this.storagePath,
+        JSON.stringify(
+          {
+            angleBiasDeg: Number(this.angleBiasDeg.toFixed(3)),
+            powerScale: Number(this.powerScale.toFixed(3)),
+            hits: this.hits,
+            misses: this.misses,
+            history: this.history.slice(-6),
+            updatedAt: new Date().toISOString(),
+          },
+          null,
+          2,
+        ),
+        "utf8",
+      );
+    } catch {}
+  }
+
+  getCalibration() {
+    return {
+      angleBiasDeg: Number(this.angleBiasDeg.toFixed(3)),
+      powerScale: Number(this.powerScale.toFixed(3)),
+    };
+  }
+
+  /**
+   * Determine the exact legally required target in Snooker based on remaining balls & last pot.
+   */
+  resolveSnookerRequirement(targets = []) {
+    const redCount = countColor(targets, "red");
+    if (redCount === 0) {
+      this.snookerPhase = "clearance";
+      for (const c of SNOOKER_CLEARANCE_ORDER) {
+        if (countColor(targets, c) > 0) {
+          return {
+            phase: "clearance",
+            requiredColor: c,
+            label: `红球已清完 → 严格按序清彩，当前必须打【${COLOR_CN_MAP[c]}】`,
+          };
+        }
+      }
+      return { phase: "clearance", requiredColor: null, label: "清彩收官阶段" };
+    }
+    if (this.snookerPhase === "color") {
+      return {
+        phase: "color",
+        requiredColor: "color_any",
+        label: `上杆刚进红球 → 当前必须打【高分彩球(优先黑7/粉6/蓝5/棕4/绿3/黄2)】`,
+      };
+    }
+    this.snookerPhase = "red";
+    return {
+      phase: "red",
+      requiredColor: "red",
+      label: `当前必须打【红球(1分)】（台面剩余约 ${redCount} 颗红球）`,
+    };
+  }
+
+  /**
+   * Called right before/during execution of a desktop action batch.
+   * Captures the exact shot parameters (target, pocket, cutAngleDeg, holdMs) for closed-loop evaluation.
+   */
+  recordExecutedShot(steps, explicitShot = null) {
+    const snap = this.lastSnapshot;
+    if (!snap || !snap.analysis?.cue || !Array.isArray(steps) || !steps.length) return;
+    // Only record actual strikes: click with hold_ms >= 80 (QQ 2D Billiards power bar) or drag inside table
+    const strike = steps.find(
+      (s) =>
+        s &&
+        ((s.action === "click" && Number(s.hold_ms || 0) >= 80) ||
+          (s.action === "drag" && Number.isFinite(s.x) && Number.isFinite(s.to_x))),
+    );
+    if (!strike) return;
+
+    const { analysis, width, height, snooker } = snap;
+    const holdMs = Number(strike.hold_ms || 0) || Math.round(Math.hypot((strike.to_x - strike.x) || 0, (strike.to_y - strike.y) || 0) * 3.2);
+
+    // Match the executed aim coordinate to the closest planned shot in lastSnapshot
+    let matched = explicitShot;
+    if (!matched && Array.isArray(analysis.shots) && analysis.shots.length) {
+      let bestDist = Infinity;
+      for (const s of analysis.shots) {
+        const dAim = Math.hypot((s.aimNorm?.x ?? 0) - strike.x, (s.aimNorm?.y ?? 0) - strike.y);
+        const dGhost = Math.hypot((s.ghostNorm?.x ?? 0) - strike.x, (s.ghostNorm?.y ?? 0) - strike.y);
+        const d = Math.min(dAim, dGhost);
+        if (d < bestDist) {
+          bestDist = d;
+          matched = s;
+        }
+      }
+      if (bestDist > 90) matched = analysis.shots[0];
+    }
+    if (!matched || !matched.target || !matched.pocket) return;
+
+    this.pendingShot = {
+      at: Date.now(),
+      snooker: Boolean(snooker),
+      table: analysis.table,
+      radius: analysis.radius,
+      cue: { ...analysis.cue },
+      target: { ...matched.target },
+      pocket: { ...matched.pocket },
+      cutAngleDeg: matched.cutAngleDeg,
+      distCG: matched.distCG,
+      distTP: matched.distTP,
+      holdMs,
+      aimNorm: { x: strike.x, y: strike.y },
+      preColorCount: countColor(analysis.targets, matched.target.color),
+      preRedCount: countColor(analysis.targets, "red"),
+      preTotalTargets: analysis.targets.length,
+      preOtherSameColor: analysis.targets
+        .filter((b) => b.color === matched.target.color && Math.hypot(b.x - matched.target.x, b.y - matched.target.y) > (analysis.radius || 6) * 0.9)
+        .map((b) => ({ x: b.x, y: b.y })),
+      width,
+      height,
+    };
+  }
+
+  /**
+   * Called on every fresh 2560px optical analysis frame.
+   * Evaluates any pending shot against the new ball positions, diagnoses why it missed,
+   * and auto-adjusts angleBiasDeg & powerScale so the next shot converges to 100% pot accuracy.
+   */
+  observeFrame(analysis, width, height, title = "", isSnooker = false) {
+    if (!analysis || !analysis.table) return null;
+    let feedback = null;
+
+    if (this.pendingShot) {
+      const shot = this.pendingShot;
+      // Expire stale pending shots (> 45s old, e.g., new game started)
+      if (Date.now() - shot.at > 45000) {
+        this.pendingShot = null;
+      } else {
+        feedback = this._evaluateShot(shot, analysis);
+        // If balls haven't moved yet (e.g. still settling or opponent turn), keep waiting for 1 more check up to 8s
+        if (feedback && feedback.outcome !== "no_movement") {
+          this.pendingShot = null;
+        } else if (Date.now() - shot.at > 8000) {
+          this.pendingShot = null;
+        }
+      }
+    }
+
+    this.lastSnapshot = {
+      analysis,
+      width,
+      height,
+      title,
+      snooker: Boolean(isSnooker),
+      at: Date.now(),
+    };
+    return feedback;
+  }
+
+  _evaluateShot(shot, cur) {
+    const R = Math.max(4, shot.radius || cur.radius || 8);
+    const curTargets = cur.targets || [];
+    const curCue = cur.cue;
+
+    // 1. Check how much the cue ball moved & accurately track the moved target ball even among 15 Snooker reds!
+    const cueMoved = curCue ? Math.hypot(curCue.x - shot.cue.x, curCue.y - shot.cue.y) : shot.distCG;
+    const sameColorBalls = curTargets.filter((b) => b.color === shot.target.color);
+    const targetStayedPut = sameColorBalls.some((b) => Math.hypot(b.x - shot.target.x, b.y - shot.target.y) < R * 0.85);
+    if (cueMoved < R * 0.85 && targetStayedPut) {
+      return { outcome: "no_movement" };
+    }
+    // Exclude other same-color balls that remained stationary at their pre-shot positions!
+    const otherPre = shot.preOtherSameColor || [];
+    const movedCandidates = sameColorBalls.filter(
+      (b) => !otherPre.some((o) => Math.hypot(b.x - o.x, b.y - o.y) < R * 1.15),
+    );
+    const searchPool = movedCandidates.length ? movedCandidates : sameColorBalls;
+    const nearestSame = searchPool.reduce((best, b) => {
+      const d = Math.hypot(b.x - shot.target.x, b.y - shot.target.y);
+      return !best || d < best.d ? { ball: b, d } : best;
+    }, null);
+
+    const curColorCount = countColor(curTargets, shot.target.color);
+    const potted = curColorCount < shot.preColorCount && !targetStayedPut;
+
+    let entry;
+    if (potted) {
+      this.hits++;
+      this.streak++;
+      // Update Snooker state machine on successful pot!
+      if (shot.snooker) {
+        if (shot.target.color === "red") this.snookerPhase = "color";
+        else if (countColor(curTargets, "red") > 0) this.snookerPhase = "red";
+        else this.snookerPhase = "clearance";
+      }
+      entry = {
+        outcome: "potted",
+        color: shot.target.color,
+        pocket: shot.pocket.name,
+        cutAngleDeg: shot.cutAngleDeg,
+        holdMs: shot.holdMs,
+        errDeg: 0,
+        reason: `进袋成功！保持当前角度补偿(${this.angleBiasDeg >= 0 ? "+" : ""}${this.angleBiasDeg.toFixed(2)}°)与力度倍率(×${this.powerScale.toFixed(2)})`,
+      };
+    } else {
+      this.misses++;
+      this.streak = 0;
+      if (shot.snooker) {
+        // After a miss, next legal turn starts on Red (if any reds remain)
+        this.snookerPhase = countColor(curTargets, "red") > 0 ? "red" : "clearance";
+      }
+      entry = this._diagnoseMissAndCalibrate(shot, cur, nearestSame, targetStayedPut, cueMoved, R);
+    }
+
+    this.history.push(entry);
+    if (this.history.length > 6) this.history.shift();
+    this._save();
+    return entry;
+  }
+
+  _diagnoseMissAndCalibrate(shot, cur, nearestSame, targetStayedPut, cueMoved, R) {
+    const idealDx = shot.pocket.x - shot.target.x;
+    const idealDy = shot.pocket.y - shot.target.y;
+    const idealLen = Math.max(1, Math.hypot(idealDx, idealDy));
+    const ux = idealDx / idealLen;
+    const uy = idealDy / idealLen;
+
+    // Case A: Target ball did NOT move at all -> cue ball either stopped short or missed target completely!
+    if (targetStayedPut) {
+      if (cur.cue && cueMoved < shot.distCG * 0.65) {
+        this.powerScale = clamp(this.powerScale * 1.25, 0.55, 1.85);
+        return {
+          outcome: "miss_short",
+          color: shot.target.color,
+          pocket: shot.pocket.name,
+          cutAngleDeg: shot.cutAngleDeg,
+          holdMs: shot.holdMs,
+          errDeg: 0,
+          reason: `力度严重不足（白球未滚到目标球即停下），已自动提升力度倍率至 ×${this.powerScale.toFixed(2)}`,
+        };
+      }
+      // Cue ball passed beside the target -> inspect signed side to nudge angleBiasDeg
+      let errDeg = 0;
+      if (cur.cue) {
+        const cvx = cur.cue.x - shot.cue.x;
+        const cvy = cur.cue.y - shot.cue.y;
+        const clen = Math.max(1, Math.hypot(cvx, cvy));
+        const tx = shot.target.x - shot.cue.x;
+        const ty = shot.target.y - shot.cue.y;
+        const tlen = Math.max(1, Math.hypot(tx, ty));
+        const cross = (tx / tlen) * (cvy / clen) - (ty / tlen) * (cvx / clen);
+        const sign = cross >= 0 ? 1 : -1;
+        errDeg = sign * 2.5;
+        this.angleBiasDeg = clamp(this.angleBiasDeg - sign * 0.9, -4.5, 4.5);
+      }
+      return {
+        outcome: "miss_clean",
+        color: shot.target.color,
+        pocket: shot.pocket.name,
+        cutAngleDeg: shot.cutAngleDeg,
+        holdMs: shot.holdMs,
+        errDeg,
+        reason: `白球擦边漏击目标球，已自动修正角度补偿至 ${this.angleBiasDeg >= 0 ? "+" : ""}${this.angleBiasDeg.toFixed(2)}°`,
+      };
+    }
+
+    // Case B: Target ball moved -> compute exact actual vector vs ideal pocket vector!
+    const movedBall = nearestSame?.ball;
+    if (!movedBall) {
+      return {
+        outcome: "miss_unknown",
+        color: shot.target.color,
+        pocket: shot.pocket.name,
+        cutAngleDeg: shot.cutAngleDeg,
+        holdMs: shot.holdMs,
+        errDeg: 0,
+        reason: "未进袋（球位剧烈变化），保持校准继续精准瞄准",
+      };
+    }
+
+    const mvx = movedBall.x - shot.target.x;
+    const mvy = movedBall.y - shot.target.y;
+    const mvLen = Math.max(1, Math.hypot(mvx, mvy));
+    const ax = mvx / mvLen;
+    const ay = mvy / mvLen;
+
+    const dot = clamp(ux * ax + uy * ay, -1, 1);
+    const cross = ux * ay - uy * ax;
+    const errDeg = Number(((Math.atan2(cross, dot) * 180) / Math.PI).toFixed(1));
+    const distToPocket = Math.hypot(movedBall.x - shot.pocket.x, movedBall.y - shot.pocket.y);
+
+    // Subcase B1: Straight line toward pocket (|errDeg| <= 4.5°) but stopped short!
+    if (Math.abs(errDeg) <= 4.5 && dot > 0.85 && distToPocket < idealLen * 0.55) {
+      this.powerScale = clamp(this.powerScale * 1.18, 0.55, 1.85);
+      return {
+        outcome: "miss_underpower",
+        color: shot.target.color,
+        pocket: shot.pocket.name,
+        cutAngleDeg: shot.cutAngleDeg,
+        holdMs: shot.holdMs,
+        errDeg,
+        reason: `方向极准(仅偏${Math.abs(errDeg)}°)但力度偏轻停在袋口前，已自动加大力度倍率至 ×${this.powerScale.toFixed(2)}`,
+      };
+    }
+
+    // Subcase B2: Over-power rebound off pocket jaws (ball bounced back after travelling > 85% distance)
+    if (dot < -0.25 && distToPocket < idealLen * 0.65) {
+      this.powerScale = clamp(this.powerScale * 0.88, 0.55, 1.85);
+      return {
+        outcome: "miss_overpower",
+        color: shot.target.color,
+        pocket: shot.pocket.name,
+        cutAngleDeg: shot.cutAngleDeg,
+        holdMs: shot.holdMs,
+        errDeg,
+        reason: `力度偏大撞袋口弹回，已自动调柔力度倍率至 ×${this.powerScale.toFixed(2)}`,
+      };
+    }
+
+    // Subcase B3: Angular miss (over-cut / under-cut) -> damped counter-correction!
+    // Apply 38% of measured error (clamped to ±1.4° per shot) so calibration converges smoothly in 2-3 shots
+    const stepDeg = clamp(-errDeg * 0.38, -1.4, 1.4);
+    this.angleBiasDeg = clamp(this.angleBiasDeg + stepDeg, -4.5, 4.5);
+    const sideLabel = errDeg > 0 ? "偏右" : "偏左";
+    return {
+      outcome: "miss_angle",
+      color: shot.target.color,
+      pocket: shot.pocket.name,
+      cutAngleDeg: shot.cutAngleDeg,
+      holdMs: shot.holdMs,
+      errDeg,
+      reason: `目标球走线${sideLabel}${Math.abs(errDeg)}°(切角${shot.cutAngleDeg}°/蓄力${shot.holdMs}ms)，已自动反向补偿${stepDeg >= 0 ? "+" : ""}${stepDeg.toFixed(2)}° → 当前角度校准${this.angleBiasDeg >= 0 ? "+" : ""}${this.angleBiasDeg.toFixed(2)}°`,
+    };
+  }
+
+  getTelemetryContext(targets = [], isSnooker = false) {
+    const total = this.hits + this.misses;
+    const rate = total ? Math.round((this.hits / total) * 100) : 0;
+    const last = this.history.length ? this.history[this.history.length - 1] : null;
+    return {
+      calibration: this.getCalibration(),
+      snookerReq: isSnooker ? this.resolveSnookerRequirement(targets) : null,
+      stats: { hits: this.hits, misses: this.misses, streak: this.streak, rate },
+      lastShot: last,
+    };
+  }
+}
+
+module.exports = {
+  BilliardsLearner,
+  SNOOKER_CLEARANCE_ORDER,
+};
