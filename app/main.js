@@ -3183,7 +3183,7 @@ function tryLingyuSkillOrCompound(input) {
           learner,
           getTitle: () => driver.activeTitle?.() || "2D桌球",
           onStatus: (msg) => ui("status", msg),
-          isCancelled: () => epoch !== myEpoch || !running,
+          isCancelled: () => epoch !== myEpoch,
           delay,
           maxShots: 80,
         });
