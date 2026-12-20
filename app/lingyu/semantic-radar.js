@@ -38,6 +38,8 @@ public static class LingyuRadar {
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
     [DllImport("user32.dll")] static extern int GetSystemMetrics(int nIndex);
     [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
+    [DllImport("user32.dll")] static extern bool SetProcessDpiAwarenessContext(IntPtr value);
+    [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
     [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr hwnd, int dwAttribute, out int pvAttribute, int cbAttribute);
 
     [StructLayout(LayoutKind.Sequential)]
@@ -45,10 +47,18 @@ public static class LingyuRadar {
 
     const uint GW_HWNDNEXT = 2;
     const int DWMWA_CLOAKED = 14;
-    const int SM_XVIRTUALSCREEN = 76;
-    const int SM_YVIRTUALSCREEN = 77;
-    const int SM_CXVIRTUALSCREEN = 78;
-    const int SM_CYVIRTUALSCREEN = 79;
+    const int SM_CXSCREEN = 0;
+    const int SM_CYSCREEN = 1;
+
+    public static void InitDpi() {
+        try {
+            if (!SetProcessDpiAwarenessContext((IntPtr)(-4))) {
+                SetProcessDPIAware();
+            }
+        } catch {
+            try { SetProcessDPIAware(); } catch {}
+        }
+    }
 
     static readonly HashSet<string> InteractiveRoles = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
         "Button", "Edit", "TabItem", "MenuItem", "Hyperlink", "ListItem",
@@ -90,10 +100,10 @@ public static class LingyuRadar {
 
     public static string Scan(uint skipPid, int maxItems, int budgetMs) {
         var sw = Stopwatch.StartNew();
-        int vLeft = GetSystemMetrics(SM_XVIRTUALSCREEN);
-        int vTop = GetSystemMetrics(SM_YVIRTUALSCREEN);
-        int vW = Math.Max(1, GetSystemMetrics(SM_CXVIRTUALSCREEN));
-        int vH = Math.Max(1, GetSystemMetrics(SM_CYVIRTUALSCREEN));
+        int vLeft = 0;
+        int vTop = 0;
+        int vW = Math.Max(1, GetSystemMetrics(SM_CXSCREEN));
+        int vH = Math.Max(1, GetSystemMetrics(SM_CYSCREEN));
 
         var items = new List<Dictionary<string, object>>();
         string appTitle = "";
@@ -135,6 +145,7 @@ public static class LingyuRadar {
                         if (enabled && (name.Length > 0 || role == "Edit" || role == "ComboBox")) {
                             double cx = rect.X + rect.Width * 0.5;
                             double cy = rect.Y + rect.Height * 0.5;
+                            if (cx < 0 || cy < 0 || cx > vW || cy > vH) continue;
                             double nx = Math.Round(Math.Max(0, Math.Min(1000, ((cx - vLeft) / vW) * 1000.0)), 1);
                             double ny = Math.Round(Math.Max(0, Math.Min(1000, ((cy - vTop) / vH) * 1000.0)), 1);
                             string dedup = role + "|" + name + "|" + ((int)nx / 4) + "|" + ((int)ny / 4);
@@ -169,12 +180,10 @@ public static class LingyuRadar {
 
     public static string AnchorAt(double nx, double ny) {
         try {
-            int vLeft = GetSystemMetrics(SM_XVIRTUALSCREEN);
-            int vTop = GetSystemMetrics(SM_YVIRTUALSCREEN);
-            int vW = Math.Max(1, GetSystemMetrics(SM_CXVIRTUALSCREEN));
-            int vH = Math.Max(1, GetSystemMetrics(SM_CYVIRTUALSCREEN));
-            double px = vLeft + (nx / 1000.0) * vW;
-            double py = vTop + (ny / 1000.0) * vH;
+            int vW = Math.Max(1, GetSystemMetrics(SM_CXSCREEN));
+            int vH = Math.Max(1, GetSystemMetrics(SM_CYSCREEN));
+            double px = (nx / 1000.0) * vW;
+            double py = (ny / 1000.0) * vH;
             var el = AutomationElement.FromPoint(new Point(px, py));
             if (el == null) return "null";
             string name = "";
@@ -208,6 +217,7 @@ Add-Type -TypeDefinition $csharp -ReferencedAssemblies @(
   'System.Web.Extensions'
 )
 
+[LingyuRadar]::InitDpi()
 [Console]::Out.WriteLine('__RADAR_READY__')
 [Console]::Out.Flush()
 

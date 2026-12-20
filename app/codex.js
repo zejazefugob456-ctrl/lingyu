@@ -3,7 +3,14 @@ const { createHash } = require("node:crypto");
 const { createInterface } = require("node:readline");
 const { homedir, tmpdir } = require("node:os");
 const { join, dirname, delimiter } = require("node:path");
-const { existsSync, realpathSync } = require("node:fs");
+const {
+  existsSync,
+  realpathSync,
+  mkdirSync,
+  statSync,
+  copyFileSync,
+  writeFileSync,
+} = require("node:fs");
 const { tool, validate, maxSteps, LocalCommands } = require("./commands");
 const { ready, transcribe } = require("./local-services");
 const { instructions } = require("./realtime");
@@ -137,11 +144,44 @@ function resolveSystemProxy(env = process.env) {
   return null;
 }
 
+function prepareLeanCodexHome() {
+  try {
+    const srcAuth = join(homedir(), ".codex", "auth.json");
+    if (!existsSync(srcAuth)) return null;
+    const leanDir = join(tmpdir(), "lingyu-codex-lean");
+    mkdirSync(leanDir, { recursive: true });
+    const dstAuth = join(leanDir, "auth.json");
+    const srcStat = statSync(srcAuth);
+    let needCopy = true;
+    if (existsSync(dstAuth)) {
+      const dstStat = statSync(dstAuth);
+      if (
+        dstStat.size === srcStat.size &&
+        Math.abs(dstStat.mtimeMs - srcStat.mtimeMs) < 50
+      ) {
+        needCopy = false;
+      }
+    }
+    if (needCopy) copyFileSync(srcAuth, dstAuth);
+    const cfgPath = join(leanDir, "config.toml");
+    const desiredCfg =
+      'model_provider = "openai"\nweb_search = "disabled"\n\n[features]\nshell_tool = false\napps = false\n';
+    if (!existsSync(cfgPath)) writeFileSync(cfgPath, desiredCfg, "utf8");
+    return leanDir;
+  } catch {
+    return null;
+  }
+}
+
 class Server {
-  constructor() {
+  constructor(opts = {}) {
     const [program, args] = command();
     const env = { ...process.env };
     takeProviderEnvironment(env);
+    if (opts?.lean) {
+      const leanHome = prepareLeanCodexHome();
+      if (leanHome) env.CODEX_HOME = leanHome;
+    }
     const sysProxy = resolveSystemProxy(env);
     if (sysProxy) {
       env.HTTP_PROXY = sysProxy.http;
@@ -310,7 +350,7 @@ class Subscription {
     Object.assign(this, callbacks);
     this.generation = 0;
     this.rate = this.localVoice ? 16000 : 24000;
-    this.server = new Transport();
+    this.server = new Transport({ lean: true });
     this.server.onError = (message) => this.fail(message);
     this.server.onEvent = (msg) => {
       const g = this.generation;
@@ -1220,4 +1260,5 @@ module.exports = {
   command,
   resolveSystemProxy,
   parseWindowsProxyServer,
+  prepareLeanCodexHome,
 };

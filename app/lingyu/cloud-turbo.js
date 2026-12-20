@@ -23,6 +23,8 @@ const SNAP_ROLES = new Set([
   "Edit",
   "ComboBox",
   "ListItem",
+  "TreeItem",
+  "DataItem",
 ]);
 
 /**
@@ -116,32 +118,47 @@ function snapClickToSemantic(step, snapshot, maxRadius = 16) {
   const vW = snapshot.vW || 1920;
   const vH = snapshot.vH || 1080;
   let nearest = null;
-  let nearestDist = Infinity;
-  let secondDist = Infinity;
+  let nearestScore = Infinity;
+  let nearestCenterDist = Infinity;
+  let secondScore = Infinity;
 
   for (const it of snapshot.items) {
     if (!it || !SNAP_ROLES.has(it.role)) continue;
     if (!Number.isFinite(it.nx) || !Number.isFinite(it.ny)) continue;
-    const d = Math.hypot(it.nx - step.x, it.ny - step.y);
-    if (d < nearestDist) {
-      secondDist = nearestDist;
-      nearestDist = d;
+    const halfW = ((it.w || 0) / vW) * 500;
+    const halfH = ((it.h || 0) / vH) * 500;
+    const dxEdge = Math.max(0, Math.abs(step.x - it.nx) - halfW);
+    const dyEdge = Math.max(0, Math.abs(step.y - it.ny) - halfH);
+    const edgeDist = Math.hypot(dxEdge, dyEdge);
+    const centerDist = Math.hypot(it.nx - step.x, it.ny - step.y);
+    // Use edge distance for bounding-box aware matching, capped cleanly by center distance
+    const score = edgeDist <= 10 && halfW > 0 && halfH > 0 ? edgeDist : centerDist;
+    if (score < nearestScore) {
+      secondScore = nearestScore;
+      nearestScore = score;
+      nearestCenterDist = centerDist;
       nearest = it;
-    } else if (d < secondDist) {
-      secondDist = d;
+    } else if (score < secondScore) {
+      secondScore = score;
     }
   }
 
-  if (!nearest || nearestDist > maxRadius || nearestDist < 0.8) return step;
-  // Do not snap in crowded toolbars where 2 controls sit right next to each other
-  if (secondDist < 22 && secondDist - nearestDist < 8) return step;
-  // Do not snap if the click is already well inside a wide container/Edit box (e.g. clicking specific text caret)
+  if (!nearest || nearestCenterDist < 0.8) return step;
   const normHalfW = ((nearest.w || 0) / vW) * 500;
   const normHalfH = ((nearest.h || 0) / vH) * 500;
+  const insideBox =
+    normHalfW > 0 &&
+    normHalfH > 0 &&
+    Math.abs(step.x - nearest.nx) <= normHalfW &&
+    Math.abs(step.y - nearest.ny) <= normHalfH;
+  if (!insideBox && nearestScore > maxRadius && nearestCenterDist > maxRadius) return step;
+  // Do not snap in crowded toolbars where 2 controls sit right next to each other
+  if (secondScore < 18 && secondScore - nearestScore < 6) return step;
+  // Preserve intentional sub-position when clicking inside an Edit box or wide ListItem/DataItem row
   if (
-    nearest.role === "Edit" &&
-    Math.abs(step.x - nearest.nx) < normHalfW * 0.85 &&
-    Math.abs(step.y - nearest.ny) < normHalfH * 0.85
+    insideBox &&
+    (nearest.role === "Edit" ||
+      ((nearest.role === "ListItem" || nearest.role === "DataItem") && normHalfW > 45))
   ) {
     return step;
   }

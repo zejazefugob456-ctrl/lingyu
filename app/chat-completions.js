@@ -114,6 +114,9 @@ class ChatCompletions {
       () => {
         this.prepare?.();
         this.preScanSemantic?.();
+        if (!this.busyTurn && !this.closed && this.frame) {
+          this._preShot = { at: performance.now(), promise: this.frame().catch(() => "") };
+        }
       },
       this.rate,
     );
@@ -128,6 +131,27 @@ class ChatCompletions {
     if (this.closed) return;
     this.speech.push(data);
   }
+  _tryFocusWindow(text) {
+    if (!this.focusWindow || typeof text !== "string") return false;
+    const raw = text.trim().replace(/[。！？.!,，]+$/g, "");
+    if (/[并给再]|然后/.test(raw)) return false;
+    const fc = raw
+      .replace(/^(?:好的[,，]?|嗯[,，]?|帮我|请你?|给我|麻烦)+/, "")
+      .replace(/(?:一下|吧|呀|啊|呢)+$/, "").replace(/一下/g, "")
+      .replace(/(?:任务栏[上里]?的?|最小化了?的?|下面的?|底部的?|后台的?|刚才的?|那个|这个)/g, "")
+      .replace(/(?:小?图标|窗口|标签)/g, "")
+      .replace(/\s+/g, "")
+      .trim();
+    const fm =
+      /^(?:打开|点开|开启|点击|单击|点|切回|切到|切换到|切换回|切换|回到|换到|换回|跳到|转到|去|恢复|还原|显示|展开|拉出来|弹出|切出|唤起|唤醒|召回|激活)([^的里面中里]+)$/.exec(fc) ||
+      /^把([^的里面中里]+?)(?:打开|点开|点击|切出来|切回来|切回|还原|恢复|显示|展开|拉出来|弹出来|最大化)$/.exec(fc) ||
+      /^([^的里面中里]+?)(?:打开|点开|还原|恢复|切出来|切回来)$/.exec(fc);
+    if (!fm || !fm[1]) return false;
+    const hitWin = this.focusWindow(fm[1].trim());
+    if (!hitWin) return false;
+    this.done("已切回 · " + hitWin.title);
+    return true;
+  }
   async ask(text, audio, pending) {
     if (this.closed) return;
     this.turn?.abort();
@@ -136,14 +160,26 @@ class ChatCompletions {
     const turn = pending?.controller ?? new AbortController();
     this.turn = turn;
     this.busyTurn = true;
+    const ps = this._preShot;
+    this._preShot = null;
+    let prefetchedUrl = "";
+    let localShotPromise =
+      ps && performance.now() - ps.at < 900 ? ps.promise : null;
     try {
       if (audio && this.speech.recognize) {
         this.arm();
         this.status("Transcribing locally…");
+        if (!localShotPromise && this.frame) {
+          localShotPromise = this.frame().catch(() => "");
+        }
         text = await this.speech.transcript(audio, turn.signal, pending);
         if (turn.signal.aborted) return;
         if (!text) return noTranscript(this);
         this.partial?.(text);
+        audio = null;
+      }
+      if (!audio && typeof text === "string" && text.trim()) {
+        this.arm();
         const step = this.shortcuts.match(text, this.language);
         const numbered = this.numbers?.(text);
         if (numbered) {
@@ -158,12 +194,15 @@ class ChatCompletions {
           this.done(result || "Done · " + text);
           return;
         }
+        if (this._tryFocusWindow(text)) return;
         const workflow = this.workflow?.(text);
         if (workflow) {
           const result = await workflow;
           if (turn.signal.aborted) return;
           if (result && typeof result === "object" && typeof result.handoffText === "string") {
             text = result.handoffText;
+            localShotPromise = null;
+            prefetchedUrl = "";
           } else {
             this.done(result);
             return;
@@ -185,12 +224,23 @@ class ChatCompletions {
             return;
           }
         }
+        if (this.recall) {
+          const snap = localShotPromise ? await localShotPromise : await this.frame().catch(() => "");
+          if (turn.signal.aborted) return;
+          if (snap) prefetchedUrl = snap;
+          const cached = snap && this.recall(text, snap);
+          if (cached) {
+            const result = await this.act(validate([cached]), true);
+            if (turn.signal.aborted) return;
+            this.done(result || "秒执行 · " + text);
+            return;
+          }
+        }
         if (this.point && (await this.point(text))) {
           if (!turn.signal.aborted) this.done("Marked");
           return;
         }
         if (turn.signal.aborted) return;
-        audio = null;
       }
       const dialogue =
         !audio && conversation(text, this.history, this.preferences);
@@ -209,6 +259,9 @@ class ChatCompletions {
       const stuckGuard = createStuckGuard(5);
       let lastFrameHash = "";
       let lastFrameUrl = "";
+      let initialUrl = "";
+      let totalSteps = 0;
+      let singleStep = null;
       const ledger = [];
       if (longTask) this.longTask?.startTask(text);
       const seen = new Set();
@@ -217,7 +270,11 @@ class ChatCompletions {
         if (!dialogue) {
           this.status(longTask && i > 0 ? `⚡ 长任务推进中 · 第 ${i + 1} 轮…` : "Looking…");
           const semMapPromise = this.semanticMap ? this.semanticMap(i > 0, 45).catch(() => "") : Promise.resolve("");
-          const url = await this.frame();
+          const url =
+            i === 0
+              ? prefetchedUrl || (localShotPromise ? await localShotPromise : "") || (await this.frame())
+              : await this.frame();
+          if (i === 0 && url) initialUrl = url;
           if (turn.signal.aborted) return;
           const [hint, semMap] = await Promise.all([
             this.observe ? this.observe(url) : Promise.resolve(""),
@@ -269,7 +326,7 @@ class ChatCompletions {
         this.status("Thinking…");
         const requestSignal = AbortSignal.any([
           turn.signal,
-          AbortSignal.timeout(90000),
+          AbortSignal.timeout(45000),
         ]);
         const res = await this.request(endpoint, {
           method: "POST",
@@ -327,6 +384,9 @@ class ChatCompletions {
             answer += "\n\n" + (this.tr?.(hint) ?? hint);
           }
           if (longTask) this.longTask?.completeTask();
+          if (totalSteps === 1 && singleStep && typeof text === "string" && text && initialUrl) {
+            this.remember?.(text, singleStep, initialUrl);
+          }
           this.done(answer);
           return;
         }
@@ -350,7 +410,10 @@ class ChatCompletions {
         let result;
         try {
           const snapped = this.magneticSnap ? this.magneticSnap(parsed?.steps) : parsed?.steps;
-          result = await this.act(validate(snapped));
+          const validSteps = validate(snapped);
+          result = await this.act(validSteps);
+          totalSteps += validSteps.length;
+          singleStep = totalSteps === 1 && validSteps.length === 1 ? validSteps[0] : null;
           this.recordWorkflowAction?.(snapped);
           const sum = summarizeSteps(snapped);
           if (sum) {
@@ -416,6 +479,7 @@ class ChatCompletions {
   }
   interrupt() {
     this.queue = [];
+    this._preShot = null;
     this.busyTurn = false;
     this.turn?.abort();
     this.turn = null;
@@ -425,6 +489,7 @@ class ChatCompletions {
   close() {
     this.closed = true;
     this.queue = [];
+    this._preShot = null;
     this.busyTurn = false;
     this.turn?.abort();
     this.turn = null;
