@@ -231,15 +231,67 @@ function createCycleGuard(maxViolations = 3) {
   };
 }
 
+const MILESTONE_SPLIT_RE =
+  /\s*(?:然后再|然后|接着|之后|随后|紧接着|再把|再去|再帮我|并且|顺便|，|,|;|；|\band then\b|\bthen\b|再(?=(?:打开|启动|关闭|切到|切换|点击|点一下|点|双击|右键|输入|打字|搜索|查找|等待|复制|粘贴|保存|发送|下载|导出|移动|整理)))\s*/i;
+
+function extractMilestones(goalText) {
+  const clean = String(goalText || "").trim();
+  if (!clean) return [];
+  const parts = clean
+    .split(MILESTONE_SPLIT_RE)
+    .map((p) => p.trim().replace(/^[。！.!,，;；]+|[。！.!,，;；]+$/g, ""))
+    .filter((p) => p.length >= 2);
+  return parts.length >= 2 ? parts.slice(0, 12) : [clean];
+}
+
+const USER_BLOCKED_RE =
+  /(?:验证码|扫码|登录|密码|付款|支付|授权|手动|权限不足|captcha|login|sign in|password|payment)/i;
+
+/**
+ * Anti-Premature-Stop Gate for long tasks:
+ * Intercepts premature halfway stops (e.g. finished 2 of 4 milestones without [ALL_DONE])
+ * and triggers seamless automatic continuation until every milestone is verified complete.
+ */
+function checkLongTaskCompletion(active) {
+  if (!active || !active.longTask || (active.autoContinueCount || 0) >= 2) {
+    return { complete: true, reason: "" };
+  }
+  const reply = String(active.reply || "");
+  if (/\[ALL_DONE\]/i.test(reply)) return { complete: true, reason: "" };
+  if (USER_BLOCKED_RE.test(reply)) return { complete: true, reason: "" };
+  const milestones = active.milestones || [];
+  const needSteps = milestones.length >= 2 ? milestones.length : 2;
+  if ((active.stepCount || 0) < needSteps) {
+    return {
+      complete: false,
+      reason: `你目前仅执行了 ${active.stepCount || 0} 个动作，尚未确认全部 ${needSteps} 项子目标完成，请对照清单逐项核查并继续执行剩余步骤，全部完成后回复末尾附 [ALL_DONE]！`,
+    };
+  }
+  return { complete: true, reason: "" };
+}
+
+function stripCompletionTag(text) {
+  return String(text || "").replace(/\s*\[ALL_DONE\]\s*/gi, "").trim();
+}
+
 /**
  * Rolling Goal Anchor for 10-120 round long tasks:
- * Keeps the model anchored to the original user goal + recent completed actions
- * every `interval` rounds (or immediately on loop/stuck recovery) with < 45 tokens.
+ * Keeps the model anchored to the original user goal + numbered milestones + completed actions.
  */
 function createGoalAnchor(goalText, interval = 3) {
-  const goal = String(goalText || "").trim().slice(0, 120);
+  const goal = String(goalText || "").trim().slice(0, 140);
+  const milestones = extractMilestones(goal);
   const done = [];
   return {
+    milestones,
+    checklistPrompt() {
+      if (!goal) return "";
+      const list =
+        milestones.length >= 2
+          ? milestones.map((m, idx) => `[${idx + 1}]${m}`).join(" → ")
+          : goal;
+      return `（【长任务一次性完成清单】${list}｜请把同一界面连续步骤单次打包最多4步执行，严禁半途停止；全部子目标真实完成后在回复末尾附 [ALL_DONE]！）`;
+    },
     record(summary) {
       if (!summary) return;
       done.push(String(summary).slice(0, 32));
@@ -249,7 +301,7 @@ function createGoalAnchor(goalText, interval = 3) {
       if (!goal) return "";
       if (!force && (round < interval || round % interval !== 0)) return "";
       const recent = done.length ? done.slice(-5).join(" → ") : "刚起步";
-      return `【目标锚点】总目标：「${goal}」｜近期已做(${done.length}步)：${recent}｜请对照总目标直接推进下一未完成子项，全部完成后立即停止并回复结果！`;
+      return `【目标锚点】总目标：「${goal}」｜近期已做(${done.length}步)：${recent}｜请对照清单直接推进下一未完成子项，全部完成后立即回复并附 [ALL_DONE]！`;
     },
   };
 }
@@ -261,4 +313,7 @@ module.exports = {
   actionSignature,
   createCycleGuard,
   createGoalAnchor,
+  extractMilestones,
+  checkLongTaskCompletion,
+  stripCompletionTag,
 };

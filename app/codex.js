@@ -27,6 +27,9 @@ const {
   smartPostActionCapture,
   createCycleGuard,
   createGoalAnchor,
+  extractMilestones,
+  checkLongTaskCompletion,
+  stripCompletionTag,
 } = require("./lingyu/hyperflow");
 const {
   isPreflightMatch,
@@ -710,6 +713,61 @@ class Subscription {
       this.done("响应超时，请检查网络或代理连接后重试。");
     }, timeoutMs);
   }
+  async _autoContinueLongTask(prevActive, reason) {
+    if (this.closed || !this.threadId || !prevActive?.queryText) return false;
+    const g = this.generation;
+    this.status("⚡ 自动核查并继续完成剩余步骤…");
+    const semMapPromise = this.semanticMap ? this.semanticMap(true, 45).catch(() => "") : Promise.resolve("");
+    const url = (await this.frame().catch(() => "")) || prevActive.lastFrameUrl || "";
+    if (this.closed || g !== this.generation || !url) return false;
+    const [hint, semMap] = await Promise.all([
+      this.observe ? this.observe(url) : Promise.resolve(""),
+      semMapPromise,
+    ]);
+    if (this.closed || g !== this.generation) return false;
+    const contPrompt = `【长任务自动续推】${reason}\n原始总目标：「${prevActive.queryText}」\n请直接基于最新截图继续执行尚未完成的步骤，全部完成后再回复并附 [ALL_DONE]！`;
+    const input = [
+      { type: "image", url },
+      ...(hint ? [{ type: "text", text: hint, text_elements: [] }] : []),
+      ...(semMap ? [{ type: "text", text: semMap, text_elements: [] }] : []),
+      { type: "text", text: contPrompt, text_elements: [] },
+    ];
+    const nextTurn = {
+      ...prevActive,
+      id: null,
+      threadId: this.threadId,
+      isFastBrain: false,
+      autoContinueCount: (prevActive.autoContinueCount || 0) + 1,
+      reply: "",
+      pending: false,
+      lastFrame: frameHash(url),
+      lastFrameUrl: url,
+      stepFrameUrl: url,
+      lastStepAt: performance.now(),
+    };
+    this.current = nextTurn;
+    this._armTurnWatchdog(nextTurn, this.turnTimeoutMs || 45000);
+    try {
+      const { turn } = await this.server.request("turn/start", {
+        threadId: this.threadId,
+        input,
+        effort: "low",
+        ...(this.tier ? { serviceTierForTurn: this.tier } : {}),
+      });
+      if (this.closed || g !== this.generation || this.current !== nextTurn) {
+        this._clearTurnWatchdog(nextTurn);
+        if (this.current === nextTurn) this.current = null;
+        if (turn?.id) this.abort(turn.id, this.threadId);
+        return false;
+      }
+      nextTurn.id = turn.id;
+      return true;
+    } catch {
+      this._clearTurnWatchdog(nextTurn);
+      if (this.current === nextTurn) this.current = null;
+      return false;
+    }
+  }
   async _escalateToDeepBrain(failedActive, reason) {
     if (this.closed || !this.threadId || !failedActive?.queryText) return false;
     const g = this.generation;
@@ -1207,7 +1265,8 @@ class Subscription {
                   : `（底部0-1000标尺：黄字=x，青字=y。直读牌左上角黄字x点击，勿估算！${playHint ? `「出牌」按钮约(${playHint.x},${playHint.y})。` : ""}若见「取消托管」先点掉再出牌。）`;
               }
               if (longTask && !isCardCmd) {
-                t += "（长任务/工作流模式：请分步稳健推进直至目标全部完成；确定连续动作可单次打包最多4步以减少等待。）";
+                const ga0 = createGoalAnchor(text, 3);
+                t += ga0.checklistPrompt();
               }
               if (!isCardCmd && this.listMinimized) {
                 const mins = this.listMinimized();
@@ -1249,6 +1308,8 @@ class Subscription {
       rounds: 0,
       maxRounds: longTask ? 120 : 50,
       longTask,
+      milestones: longTask ? extractMilestones(text) : [],
+      autoContinueCount: 0,
       stuckGuard: createStuckGuard(5),
       cycleGuard: createCycleGuard(3),
       goalAnchor: longTask ? createGoalAnchor(text, 3) : null,
@@ -1587,12 +1648,18 @@ class Subscription {
         const ok = await this._escalateToDeepBrain(active, esc.reason);
         if (ok) return;
       }
+      // Anti-Premature-Stop Gate: never let a long task stop halfway before completing all milestones!
+      const ltCheck = checkLongTaskCompletion(active);
+      if (!ltCheck.complete && !this.closed && this.threadId) {
+        const contOk = await this._autoContinueLongTask(active, ltCheck.reason);
+        if (contOk) return;
+      }
       if (active.longTask) this.longTask?.completeTask();
       if (active.stepCount === 1 && active.singleStep && active.queryText && active.initialUrl)
         this.remember?.(active.queryText, active.singleStep, active.initialUrl);
       else if (!active.seqDirty && active.seqSteps?.length >= 2 && active.queryText)
         this.rememberSequence?.(active.queryText, active.seqSteps);
-      this.done(active.reply || "Done");
+      this.done(stripCompletionTag(active.reply) || "Done");
     }
   }
   abort(turnId, threadId = null) {

@@ -36,6 +36,8 @@ const WAIT_TEXT_RE = /^(?:等待|等)(?:出现|看到|加载出?|显示)?\s*[「
 const WAIT_MS_RE = /^(?:等待|等|停顿)\s*(\d+(?:\.\d+)?)\s*(秒|s|毫秒|ms)$/i;
 const TYPE_STEP_RE = /^(?:输入|打字|键入|写入|填入|填)\s*[「"']?(.{1,120})[」"']?$/;
 const SEARCH_STEP_RE = /^(?:搜索|搜一下|搜|查找|查一下)\s*[「"']?(.{1,80})[」"']?$/;
+const FOCUS_WIN_STEP_RE =
+  /^(?:帮我|请|给我)?(?:切回|切到|切换到|切换回|回到|恢复|还原|唤起|激活)\s*([^\s，。！？,.!?]{2,18})$/;
 
 function normName(s) {
   return String(s || "")
@@ -103,6 +105,12 @@ function compileHybridStep(rawText, resolveLocalStep) {
     return { kind: "wait_text", text: wt[1].trim(), raw: text };
   }
 
+  // 2.5. Instant 3ms focusWindow step ("切回微信" / "切到Chrome")
+  const fw = FOCUS_WIN_STEP_RE.exec(text);
+  if (fw && fw[1]) {
+    return { kind: "focus_window", target: fw[1].trim(), raw: text };
+  }
+
   // 3. Direct local shortcut / open / hotkey / scroll
   const localStep = resolveLocalStep ? resolveLocalStep(text) : null;
   if (localStep) {
@@ -157,6 +165,7 @@ function compileCompoundPipeline(input, resolveLocalStep) {
 async function executeHybridPipeline(steps, originalText, deps) {
   const {
     act,
+    focusWindow,
     semanticClick,
     captureScreenForOcr,
     recognizeScreenText,
@@ -234,6 +243,23 @@ async function executeHybridPipeline(steps, originalText, deps) {
       completedDescs.push(`等到「${st.text}」`);
       prevWasTransition = false;
       continue;
+    }
+
+    if (st.kind === "focus_window") {
+      const hit = typeof focusWindow === "function" ? focusWindow(st.target) : null;
+      if (hit) {
+        completedDescs.push(`切回「${hit.title}」`);
+        prevWasTransition = true;
+        if (i + 1 < steps.length) await delay(90);
+        continue;
+      }
+      const remaining = steps.slice(i).map((s) => s.raw).join("，然后");
+      return {
+        done: false,
+        stepsRun: i,
+        elapsedMs: Math.max(1, Date.now() - t0),
+        handoffText: `${originalText}（续接：未在任务栏直接找到窗口「${st.target}」，请基于当前最新截图完成剩余步骤：「${remaining}」）`,
+      };
     }
 
     if (st.kind === "local") {

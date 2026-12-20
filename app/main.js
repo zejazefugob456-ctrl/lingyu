@@ -3016,6 +3016,7 @@ function tryLingyuSkillOrCompound(input) {
     return (async () => {
       const res = await executeHybridPipeline(hybridSteps, input, {
         act,
+        focusWindow: (q) => driver.focusWindow?.(q) || null,
         semanticClick: trySemanticFastAction,
         captureScreenForOcr,
         recognizeScreenText,
@@ -3060,6 +3061,7 @@ async function runSavedLingyuWorkflow(wf) {
   if (compiled) {
     const res = await executeHybridPipeline(compiled, joined, {
       act,
+      focusWindow: (q) => driver.focusWindow?.(q) || null,
       semanticClick: trySemanticFastAction,
       captureScreenForOcr,
       recognizeScreenText,
