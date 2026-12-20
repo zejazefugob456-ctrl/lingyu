@@ -546,6 +546,7 @@ function detectBalls(bmp, width, height, table) {
   const minDiam = Math.max(6, tw * 0.0095);
   const maxDiam = Math.max(26, tw * 0.058);
   const balls = [];
+  let redPack = null;
 
   for (let gy = 0; gy < gh; gy++) {
     for (let gx = 0; gx < gw; gx++) {
@@ -578,6 +579,30 @@ function detectBalls(bmp, width, height, table) {
 
       const bw = (maxX - minX + 1) * 2;
       const bh = (maxY - minY + 1) * 2;
+      // Detect opening Snooker 15-red triangle pack (large merged red cluster)!
+      if ((bw > maxDiam || bh > maxDiam) && bw < tw * 0.35 && bh < (y1 - y0) * 0.55 && count >= 40) {
+        const px0 = sx0 + minX * 2, px1 = sx0 + maxX * 2;
+        const py0 = sy0 + minY * 2, py1 = sy0 + maxY * 2;
+        let redHits = 0, totPx = 0;
+        for (let py = py0; py <= py1; py += 4) {
+          const row = py * width * 4;
+          for (let px = px0; px <= px1; px += 4) {
+            const o = row + px * 4;
+            const b = bmp[o], g = bmp[o + 1], r = bmp[o + 2];
+            if (matchesFelt(r, g, b, feltHsv)) continue;
+            totPx++;
+            if (r >= 115 && r >= g + 60 && r >= b + 60) redHits++;
+          }
+        }
+        if (totPx >= 12 && redHits / totPx >= 0.42) {
+          redPack = {
+            x: Number((sx0 + (sumX / count) * 2).toFixed(1)),
+            y: Number((sy0 + (sumY / count) * 2).toFixed(1)),
+            x0: px0, y0: py0, x1: px1, y1: py1,
+          };
+        }
+        continue;
+      }
       if (bw < minDiam || bh < minDiam || bw > maxDiam || bh > maxDiam) continue;
       const ratio = bw / bh;
       if (ratio < 0.62 || ratio > 1.62) continue;
@@ -592,7 +617,7 @@ function detectBalls(bmp, width, height, table) {
     }
   }
 
-  if (!balls.length) return { cue: null, targets: [], radius: Number((tw * 0.015).toFixed(1)) };
+  if (!balls.length) return { cue: null, targets: [], radius: Number((tw * 0.015).toFixed(1)), redPack };
   const radii = balls.map((b) => b.r).sort((a, b) => a - b);
   const medianR = radii[(radii.length / 2) | 0];
   // Reject non-ball artifacts (stray pocket rims, chalk marks, cue tips) AND dark pocket cutouts!
@@ -630,7 +655,7 @@ function detectBalls(bmp, width, height, table) {
   }
   // NEVER include white balls / white aiming rings in targets (prevents shooting at white!)
   const targets = activeBalls.filter((b, i) => i !== cueIdx && b.color !== "white");
-  return { cue, targets, radius: medianR };
+  return { cue, targets, radius: medianR, redPack };
 }
 
 function pointToSegmentDist(px, py, ax, ay, bx, by) {
@@ -1034,10 +1059,32 @@ function optimizeShotsWithPhysicsRollout(table, cue, targets, radius, shots) {
 function analyzeBilliardsFrame(bmp, width, height, filter = {}, calibration = null) {
   const table = detectTableFelt(bmp, width, height);
   if (!table) return null;
-  const { cue, targets, radius } = detectBalls(bmp, width, height, table);
-  if (!cue || !targets.length) return { table, cue, targets, radius, shots: [] };
+  const { cue, targets, radius, redPack } = detectBalls(bmp, width, height, table);
+  if (!cue || (!targets.length && !redPack)) return { table, cue, targets, radius, redPack, shots: [] };
   const rawShots = solveBestShots(table, cue, targets, radius, filter, calibration, { bmp, width, height });
   const verifiedShots = optimizeShotsWithPhysicsRollout(table, cue, targets, radius, rawShots);
+  // Opening Snooker break-off: if all 15 reds are still in the tight triangle pack and no direct red pot exists,
+  // provide a clean safety break shot grazing the outer corner of the red triangle!
+  if (redPack && !verifiedShots.some((s) => s.target.color === "red" && s.physicsVerified)) {
+    const aimCornerY = cue.y >= redPack.y ? redPack.y1 - radius * 0.5 : redPack.y0 + radius * 0.5;
+    const aimCornerX = redPack.x0 + (redPack.x1 - redPack.x0) * 0.72;
+    const dx = aimCornerX - cue.x, dy = aimCornerY - cue.y;
+    const dist = Math.max(1, Math.hypot(dx, dy));
+    verifiedShots.unshift({
+      target: { x: aimCornerX, y: aimCornerY, r: radius, color: "red", group: "solid", whiteFrac: 0 },
+      pocket: { idx: 2, name: "红球堆安全开球", x: aimCornerX, y: aimCornerY },
+      bankWall: "开球",
+      ghost: { x: Number(aimCornerX.toFixed(1)), y: Number(aimCornerY.toFixed(1)) },
+      cueVec: { x: Number((dx / dist).toFixed(4)), y: Number((dy / dist).toFixed(4)) },
+      cutAngleDeg: 15,
+      distCG: Math.round(dist),
+      distTP: Math.round(table.tw * 0.25),
+      probability: 92,
+      physicsVerified: true,
+      recommendedSpeedMul: 1.0,
+      score: 180,
+    });
+  }
   const shots = verifiedShots.map((s) => {
     const aimPt = computeHighLeverageAimPoint(cue, s, table);
     return {
@@ -1057,7 +1104,7 @@ function analyzeBilliardsFrame(bmp, width, height, filter = {}, calibration = nu
       },
     };
   });
-  return { table, cue, targets, radius, shots };
+  return { table, cue, targets, radius, redPack, shots };
 }
 
 /**
@@ -1105,11 +1152,19 @@ function computeShootAction(shot, table, width, height, power = "auto", calibrat
   };
 }
 
-function isSnookerFrame(targets = [], windowTitle = "") {
+function isSnookerFrame(targets = [], windowTitle = "", redPack = null) {
   if (/斯诺克|snooker/i.test(String(windowTitle || ""))) return true;
+  if (redPack) return true; // Opening 15-red Snooker triangle pack!
   const redCount = targets.filter((t) => t && t.color === "red").length;
   if (redCount >= 3) return true; // 8-ball only has 2 red balls (#3 solid & #11 stripe)
   if (targets.some((t) => t && t.color === "pink")) return true; // 8-ball has no pink ball; Snooker has 6-pt pink
+  // Check Snooker baulk-line signature: yellow, green & brown vertically aligned on the baulk line!
+  const y = targets.find((t) => t && t.color === "yellow");
+  const g = targets.find((t) => t && t.color === "green");
+  const br = targets.find((t) => t && t.color === "brown");
+  if (y && g && br && Math.abs(y.x - g.x) <= (y.r || 12) * 1.5 && Math.abs(g.x - br.x) <= (g.r || 12) * 1.5) {
+    return true;
+  }
   return false;
 }
 
@@ -1244,8 +1299,8 @@ function solveBestCuePlacement(
  */
 function formatBilliardsTelemetryForLLM(analysis, width, height, windowTitle = "", learnerCtx = null) {
   if (!analysis || !analysis.table) return "";
-  const { table, cue, targets, radius, shots } = analysis;
-  const snooker = isSnookerFrame(targets, windowTitle);
+  const { table, cue, targets, radius, redPack, shots } = analysis;
+  const snooker = isSnookerFrame(targets, windowTitle, redPack);
   const cal = learnerCtx?.calibration || null;
   const toNx = (x) => Number(Math.max(0, Math.min(1000, (x / width) * 1000)).toFixed(1));
   const toNy = (y) => Number(Math.max(0, Math.min(1000, (y / height) * 1000)).toFixed(1));

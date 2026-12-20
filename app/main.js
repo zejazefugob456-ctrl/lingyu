@@ -2083,7 +2083,7 @@ function connect() {
         const prof = getGameProfileById("billiards", driver.activeTitle?.() || "2D桌球", true);
         activeGameRef = prof;
         const title = driver.activeTitle?.() || "2D桌球";
-        const snooker = isSnookerFrame(analysis.targets, title);
+        const snooker = isSnookerFrame(analysis.targets, title, analysis.redPack);
         learner.observeFrame(analysis, raw.width, raw.height, title, snooker);
         const telemetry = formatBilliardsTelemetryForLLM(
           analysis,
@@ -2166,7 +2166,7 @@ function connect() {
           writeDiag({ status: "NO_TABLE_DETECTED", capSrc, title, rawSize: `${raw.width}x${raw.height}` });
           return "";
         }
-        const snooker = isSnookerFrame(analysis.targets, title);
+        const snooker = isSnookerFrame(analysis.targets, title, analysis.redPack);
         learner.observeFrame(analysis, raw.width, raw.height, title, snooker);
         writeDiag({
           status: "OK",
@@ -2223,26 +2223,37 @@ function connect() {
         const verifiedLegal = legalShots.filter((sh) => sh.physicsVerified);
         const bestPool = verifiedLegal.length ? verifiedLegal : (legalShots.length ? legalShots : analysis.shots || []);
 
-        execSteps = steps.map((s) => {
-          if (!s || s.action !== "click" || !inTable(s)) return s;
-          // 1. D-Zone / Ball-in-Hand placement snap when cue ball is not yet on the table
+        execSteps = [];
+        for (const s of steps) {
+          if (!s || s.action !== "click" || !inTable(s)) {
+            execSteps.push(s);
+            continue;
+          }
+          // 1. D-Zone / Ball-in-Hand placement snap when cue ball is not yet on the table:
+          // Expand into 3-step [move, wait, click] so QQ 2D Billiards moves the white ball into the D-zone before dropping!
           if (!analysis.cue && !s.hold_ms) {
             const place = solveBestCuePlacement(t, analysis.targets, analysis.radius, width, height, {
               snookerD: snooker,
               color: snooker ? "red" : null,
             });
             if (place) {
-              return { ...s, x: place.placeNorm.x, y: place.placeNorm.y };
+              execSteps.push(
+                { action: "move", x: place.placeNorm.x, y: place.placeNorm.y, effect: "none" },
+                { action: "wait", effect: "none" },
+                { ...s, x: place.placeNorm.x, y: place.placeNorm.y },
+              );
+              continue;
             }
           }
           // 2. Strike snap: snap any hold_ms strike inside the table to the exact 1px physics-verified legal shot!
           if (Number(s.hold_ms || 0) >= 80 && bestPool.length) {
             const chosen = bestPool[0];
             const actCfg = computeShootAction(chosen, t, width, height, "auto", cal);
-            return { ...s, x: actCfg.shootHold.x, y: actCfg.shootHold.y, hold_ms: actCfg.holdMs };
+            execSteps.push({ ...s, x: actCfg.shootHold.x, y: actCfg.shootHold.y, hold_ms: actCfg.holdMs });
+            continue;
           }
-          return s;
-        });
+          execSteps.push(s);
+        }
       }
       billiardsLearner?.recordExecutedShot(execSteps);
       if (activeGameRef) {
