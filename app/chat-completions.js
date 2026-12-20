@@ -12,6 +12,7 @@ const {
 const {
   expectsVisualTransition,
   smartPostActionCapture,
+  needsGoalContinuation,
 } = require("./lingyu/hyperflow");
 const {
   isStrictExecutionStop,
@@ -269,6 +270,7 @@ class ChatCompletions {
       let initialUrl = "";
       let totalSteps = 0;
       let singleStep = null;
+      let autoContinueCount = 0;
       const ledger = [];
       if (longTask) this.longTask?.startTask(text);
       const seen = new Set();
@@ -390,6 +392,35 @@ class ChatCompletions {
         if (!message.tool_calls?.length) {
           if (typeof message.content !== "string" || !message.content.trim())
             throw Error("No answer from this model.");
+          const cont = !dialogue
+            ? needsGoalContinuation({
+                queryText: typeof text === "string" ? text : "",
+                reply: message.content,
+                longTask,
+                gameProfile,
+                stepCount: totalSteps,
+                autoContinueCount,
+              })
+            : { continueTask: false };
+          if (cont.continueTask && i + 1 < maxRounds) {
+            autoContinueCount++;
+            stuckGuard.reset();
+            messages.push({ role: "assistant", content: message.content });
+            const freshUrl = await this.frame(false, Boolean(cont.forceHd || gameProfile?.hd)).catch(() => "");
+            const billiardsInfo =
+              gameProfile?.id === "billiards" && this.billiardsTelemetry
+                ? await this.billiardsTelemetry().catch(() => "")
+                : "";
+            messages.push({
+              role: "user",
+              content: [
+                ...(freshUrl ? [{ type: "image_url", image_url: { url: freshUrl } }] : []),
+                { type: "text", text: [billiardsInfo, cont.prompt].filter(Boolean).join("\n") },
+              ],
+            });
+            this.status("⚡ 本局未结束，自动继续推进…");
+            continue;
+          }
           this.history = [
             ...this.history,
             { role: "user", content: text || "Previous spoken request" },
@@ -428,7 +459,7 @@ class ChatCompletions {
         let result, toolOk = true;
         const rawSteps = parsed?.steps;
         const isPureWait = Array.isArray(rawSteps) && rawSteps.length === 1 && rawSteps[0]?.action === "wait";
-        const redundantWait = isPureWait && (i === 0 || lastWasWait);
+        const redundantWait = isPureWait && !gameProfile && (i === 0 || lastWasWait);
         lastWasWait = isPureWait;
         let validSteps = null;
         try {

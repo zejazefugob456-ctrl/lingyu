@@ -660,21 +660,27 @@ class Subscription {
     const g = this.generation;
     this.status("⚡ 继续完成剩余目标…");
     const semMapPromise = this.semanticMap ? this.semanticMap(true, 45).catch(() => "") : Promise.resolve("");
+    const wantHd = Boolean(forceHd || prevActive.gameProfile?.hd);
     const url =
-      (forceHd ? await this.frame(false, true).catch(() => "") : "") ||
+      (wantHd ? await this.frame(false, true).catch(() => "") : "") ||
       (await this.frame().catch(() => "")) ||
       prevActive.lastFrameUrl ||
       "";
     if (this.closed || g !== this.generation || !url) return false;
-    const [hint, semMap] = await Promise.all([
+    const [hint, semMap, billiardsInfo] = await Promise.all([
       this.observe ? this.observe(url) : Promise.resolve(""),
       semMapPromise,
+      prevActive.gameProfile?.id === "billiards" && this.billiardsTelemetry
+        ? this.billiardsTelemetry().catch(() => "")
+        : Promise.resolve(""),
     ]);
     if (this.closed || g !== this.generation) return false;
+    prevActive.stuckGuard?.reset?.();
     const input = [
       { type: "image", url },
       ...(hint ? [{ type: "text", text: hint, text_elements: [] }] : []),
       ...(semMap ? [{ type: "text", text: semMap, text_elements: [] }] : []),
+      ...(billiardsInfo ? [{ type: "text", text: billiardsInfo, text_elements: [] }] : []),
       { type: "text", text: promptText, text_elements: [] },
     ];
     const nextTurn = {
@@ -1176,7 +1182,7 @@ class Subscription {
       active.pending = true;
       let result, toolOk = true;
       const isPureWait = Array.isArray(steps) && steps.length === 1 && steps[0]?.action === "wait";
-      const redundantWait = isPureWait && (active.rounds === 1 || active.lastWasWait);
+      const redundantWait = isPureWait && !active.gameProfile && (active.rounds === 1 || active.lastWasWait);
       active.lastWasWait = isPureWait;
       try {
         if (redundantWait) {

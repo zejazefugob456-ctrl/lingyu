@@ -248,7 +248,10 @@ const USER_BLOCKED_RE =
   /(?:验证码|扫码|支付|付款|银行卡|人脸识别|指纹|手动登录|输入密码|captcha|payment|password)/i;
 
 const HALFWAY_FAIL_RE =
-  /(?:未能完成|无法完成|没能完成|没有完成|未完成|找不到|没找到|无法定位|无法找到|未能找到|未找到|做不到|操作失败|执行失败|无法点击|无法打开|发(?:送|给我)?截图|提供截图|给我(?:看|发)截图|最新截图|couldn't complete|unable to complete|could not complete|failed to complete|cannot find|can't find|send.*screenshot|provide.*screenshot)/i;
+  /(?:未能完成|无法完成|没能完成|没有完成|未完成|没打完|还没打完|尚未打完|未打完|还没结束|尚未结束|没有结束|未结束|还在进行|尚未分出胜负|还未分出胜负|轮到对手|对手回合|对方回合|待继续|找不到|没找到|无法定位|无法找到|未能找到|未找到|做不到|操作失败|执行失败|无法点击|无法打开|发(?:送|给我)?截图|提供截图|给我(?:看|发)截图|最新截图|couldn't complete|unable to complete|could not complete|failed to complete|cannot find|can't find|not finished|still in progress|opponent'?s turn|send.*screenshot|provide.*screenshot)/i;
+
+const GAME_FINISHED_RE =
+  /(?:赢了|获胜|胜利|已赢|拿下了|输了|落败|失败|对局结束|本局结束|比赛结束|游戏结束|已打完|打完了|通关|过关|结算界面|已结算|再来一局|退出房间|victory|you win|you lose|game over|match ended)/i;
 
 /**
  * Anti-Premature-Stop & Anti-Give-Up Gate:
@@ -331,7 +334,10 @@ function createGoalAnchor(goalText, interval = 3) {
 const PARTIAL_DONE_RE = /(?:全部完成|已完成全部|都已经|已经全部|搞定了|操作完成|done|completed all)/i;
 
 function needsGoalContinuation(active) {
-  const maxContinues = active?.longTask ? 8 : 3;
+  const isContinuousGame = Boolean(
+    active?.gameProfile?.continuous || (active?.gameProfile && active?.longTask),
+  );
+  const maxContinues = isContinuousGame ? 30 : active?.longTask ? 15 : 3;
   if (!active || !active.queryText || (active.autoContinueCount || 0) >= maxContinues) {
     return { continueTask: false, forceHd: false, prompt: "" };
   }
@@ -339,11 +345,18 @@ function needsGoalContinuation(active) {
   if (USER_BLOCKED_RE.test(reply)) {
     return { continueTask: false, forceHd: false, prompt: "" };
   }
+  if (isContinuousGame && !GAME_FINISHED_RE.test(reply)) {
+    return {
+      continueTask: true,
+      forceHd: Boolean(active.gameProfile?.hd),
+      prompt: `本局尚未分出胜负，严禁中途汇报或停止！请直接看最新高清截图与实时坐标，轮到你操作就立即调用 desktop 工具执行下一步，轮到对手或动画/球滚动中就调用 wait 等待，一直打到本局真正结束（出现获胜/失败/结算界面）为止！总目标：「${active.queryText}」。`,
+    };
+  }
   if (HALFWAY_FAIL_RE.test(reply)) {
     return {
       continueTask: true,
       forceHd: true,
-      prompt: `任务还未完成，请不要放弃。请仔细查看最新高清截图，换一种有效方式（如键盘快捷键、滚动页面、菜单入口或搜索框）继续把用户的完整目标做到位：「${active.queryText}」。`,
+      prompt: `任务还未完成，请不要放弃或中途汇报。请仔细查看最新高清截图，换一种有效方式（如键盘快捷键、滚动页面、菜单入口或搜索框）继续把用户的完整目标做到位：「${active.queryText}」。`,
     };
   }
   const milestones = active.milestones || extractMilestones(active.queryText);
