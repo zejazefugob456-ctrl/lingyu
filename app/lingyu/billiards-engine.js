@@ -1053,6 +1053,14 @@ function optimizeShotsWithPhysicsRollout(table, cue, targets, radius, shots) {
         const ang = baseAng + (degOff * Math.PI) / 180;
         const center = rolloutShotPhysics(table, cue, targets, s.target, radius, ang, spd);
         if (!center.ok) continue;
+        // Hard anti-scratch guard: NEVER allow cue ball to scratch at 0.75x or 1.30x speed or ±1.2° aim drift!
+        const fastCheck = rolloutShotPhysics(table, cue, targets, s.target, radius, ang, Math.min(36, spd * 1.30));
+        if (fastCheck.cueScratched || fastCheck.illegalPotted) continue;
+        const slowCheck = rolloutShotPhysics(table, cue, targets, s.target, radius, ang, Math.max(9, spd * 0.75));
+        if (slowCheck.cueScratched) continue;
+        const driftL = rolloutShotPhysics(table, cue, targets, s.target, radius, ang - (1.2 * Math.PI) / 180, spd);
+        const driftR = rolloutShotPhysics(table, cue, targets, s.target, radius, ang + (1.2 * Math.PI) / 180, spd);
+        if (driftL.cueScratched || driftR.cueScratched) continue;
         // Robustness envelope check: ±0.45° & ±0.90°!
         let margin = 1;
         if (rolloutShotPhysics(table, cue, targets, s.target, radius, ang - (0.45 * Math.PI) / 180, spd).ok) margin++;
@@ -1062,7 +1070,7 @@ function optimizeShotsWithPhysicsRollout(table, cue, targets, radius, shots) {
           if (rolloutShotPhysics(table, cue, targets, s.target, radius, ang + (0.90 * Math.PI) / 180, spd).ok) margin++;
         }
         // Also verify shot still pots cleanly at 0.78x speed (immune to slower cue sticks!)
-        if (margin >= 3 && rolloutShotPhysics(table, cue, targets, s.target, radius, ang, spd * 0.78).ok) margin++;
+        if (margin >= 3 && slowCheck.ok) margin++;
         const rank = margin * 12 - Math.abs(degOff) * 2 - Math.abs(spdMul - 1.08) * 1.5;
         if (rank > bestRobust) {
           bestRobust = rank;
@@ -1541,11 +1549,44 @@ function detectTurnSide(bmp, width, height, table) {
 }
 
 /**
- * Measure exact moving-pixel count strictly inside the table felt between two frames (<1ms).
- * Unlike whole-table averaging (where 1 rolling ball is only 0.1% of 700k pixels!), counting
- * changed 4px grid samples (|dB|+|dG|+|dR| > 36) detects even a single ball moving 1px (~25+ pts)
- * while completely still tables return <= 4 pts!
+ * Extract an independent ~130KB 4px-grid RGB snapshot strictly inside the table felt (<0.5ms).
+ * CRITICAL: driver.capture(0) reuses a single mutable GDI bitmap buffer in-place, so comparing
+ * raw bitmap references would compare a buffer to itself (always 0)! This standalone copy is 100% immune.
  */
+function captureTableMotionSample(bmp, width, table) {
+  if (!bmp || !table) return null;
+  const x0 = Math.max(0, (table.x0 + 8) | 0);
+  const y0 = Math.max(0, (table.y0 + 8) | 0);
+  const x1 = Math.min(width - 1, (table.x1 - 8) | 0);
+  const y1 = Math.min((bmp.length / (width * 4)) - 1, (table.y1 - 8) | 0);
+  const cols = Math.floor((x1 - x0) / 4) + 1;
+  const rows = Math.floor((y1 - y0) / 4) + 1;
+  if (cols <= 0 || rows <= 0) return null;
+  const data = new Uint8Array(cols * rows * 3);
+  let k = 0;
+  for (let y = y0; y <= y1; y += 4) {
+    const row = y * width * 4;
+    for (let x = x0; x <= x1; x += 4) {
+      const o = row + x * 4;
+      data[k++] = bmp[o];
+      data[k++] = bmp[o + 1];
+      data[k++] = bmp[o + 2];
+    }
+  }
+  return { x0, y0, cols, rows, data };
+}
+
+function diffTableMotionSamples(a, b) {
+  if (!a || !b || a.data.length !== b.data.length || a.x0 !== b.x0 || a.y0 !== b.y0) return 9999;
+  const da = a.data, db = b.data;
+  let changed = 0;
+  for (let i = 0; i < da.length; i += 3) {
+    const d = Math.abs(da[i] - db[i]) + Math.abs(da[i + 1] - db[i + 1]) + Math.abs(da[i + 2] - db[i + 2]);
+    if (d > 36) changed++;
+  }
+  return changed;
+}
+
 function computeTableMotionDiff(bmpA, bmpB, width, table) {
   if (!bmpA || !bmpB || bmpA.length !== bmpB.length || !table) return 9999;
   const x0 = Math.max(0, (table.x0 + 8) | 0);
@@ -1746,6 +1787,8 @@ module.exports = {
   detectBalls,
   detectTargetBallIcon,
   detectTurnSide,
+  captureTableMotionSample,
+  diffTableMotionSamples,
   computeTableMotionDiff,
   computeSafetyShot,
   solveBestShots,

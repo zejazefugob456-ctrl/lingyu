@@ -14,7 +14,8 @@ const {
   isSnookerFrame,
   detectTargetBallIcon,
   detectTurnSide,
-  computeTableMotionDiff,
+  captureTableMotionSample,
+  diffTableMotionSamples,
   computeSafetyShot,
   COLOR_CN,
 } = require("./billiards-engine");
@@ -86,7 +87,7 @@ async function runBilliardsAutopilot({
   let shotsFired = 0;
   let placements = 0;
   let noTableStreak = 0;
-  let prevBmp = null;
+  let prevSample = null;
   let settledStreak = 0;
   let seenTurnArrow = false;
   let unknownTurnStreak = 0;
@@ -174,18 +175,21 @@ async function runBilliardsAutopilot({
     }
     noTableStreak = 0;
 
-    // 1. HARD 2-FRAME MOTION SETTLING GATE (changed-pixel count):
-    // Even 1 ball rolling 1px causes >=25 changed 4px samples; completely still felt is <=4.
-    // NEVER aim, count a shot, or shoot while ANY ball is still moving!
-    if (!prevBmp || prevBmp.length !== raw.bitmap.length) {
-      prevBmp = raw.bitmap;
+    // 1. HARD 2-FRAME INDEPENDENT-MEMORY MOTION SETTLING GATE:
+    // Uses standalone ~130KB table RGB snapshot so driver.capture(0)'s mutable GDI buffer can NEVER overwrite prevSample!
+    const curSample = captureTableMotionSample(raw.bitmap, raw.width, analysis.table);
+    if (!prevSample) {
+      prevSample = curSample;
       settledStreak = 0;
       await delay(360);
       continue;
     }
-    const motion = computeTableMotionDiff(prevBmp, raw.bitmap, raw.width, analysis.table);
-    prevBmp = raw.bitmap;
+    const motion = diffTableMotionSamples(prevSample, curSample);
+    prevSample = curSample;
     if (motion > 8) {
+      if (settledStreak === 0 && cycle % 4 === 0) {
+        trace("balls_rolling", { cycle, motionPx: motion });
+      }
       settledStreak = 0;
       onStatus?.(`🎱 球体滚动中，等待完全停稳…`);
       await delay(380);
@@ -299,7 +303,7 @@ async function runBilliardsAutopilot({
           return { done: true, message: `🎱 已停止自动驾驶（共击球 ${shotsFired} 杆 · 进袋 ${learner.hits}/${learner.hits + learner.misses}）` };
         }
         await delay(450);
-        prevBmp = null;
+        prevSample = null;
         settledStreak = 0;
         continue;
       }
@@ -392,8 +396,8 @@ async function runBilliardsAutopilot({
     }
 
     // Force full motion settling wait after every shot: wait 650ms for strike launch,
-    // then monitor changedPx until all balls come to a dead stop for 2 consecutive frames!
-    prevBmp = null;
+    // then monitor independent table snapshots until ALL balls come to a dead stop for 2 consecutive frames!
+    prevSample = null;
     settledStreak = 0;
     unknownTurnStreak = 0;
     await delay(650);
