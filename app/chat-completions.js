@@ -328,8 +328,8 @@ class ChatCompletions {
               : prompt,
             ...(hint ? [{ type: "text", text: hint }] : []),
             ...(semMap ? [{ type: "text", text: semMap }] : []),
-            // Skip re-uploading identical base64 image when screen didn't change (saves ~1500 vision tokens & ~400ms!)
-            ...(!unchanged || i === 0 ? [{ type: "image_url", image_url: { url } }] : []),
+            // Always attach fresh screenshot so the model never asks the user to send screenshots
+            ...(url ? [{ type: "image_url", image_url: { url } }] : []),
           ];
           messages.push({ role: "user", content });
           // Sliding-window context compaction for long tasks: keep system + initial goal + latest 14 messages

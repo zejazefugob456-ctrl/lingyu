@@ -248,7 +248,7 @@ const USER_BLOCKED_RE =
   /(?:验证码|扫码|支付|付款|银行卡|人脸识别|指纹|手动登录|输入密码|captcha|payment|password)/i;
 
 const HALFWAY_FAIL_RE =
-  /(?:未能完成|无法完成|没能完成|没有完成|未完成|找不到|没找到|无法定位|无法找到|未能找到|未找到|做不到|操作失败|执行失败|无法点击|无法打开|couldn't complete|unable to complete|could not complete|failed to complete|cannot find|can't find)/i;
+  /(?:未能完成|无法完成|没能完成|没有完成|未完成|找不到|没找到|无法定位|无法找到|未能找到|未找到|做不到|操作失败|执行失败|无法点击|无法打开|发(?:送|给我)?截图|提供截图|给我(?:看|发)截图|最新截图|couldn't complete|unable to complete|could not complete|failed to complete|cannot find|can't find|send.*screenshot|provide.*screenshot)/i;
 
 /**
  * Anti-Premature-Stop & Anti-Give-Up Gate:

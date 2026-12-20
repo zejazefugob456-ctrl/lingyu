@@ -1531,24 +1531,14 @@ class Subscription {
         throw Error("Paused · " + stopReason);
       }
       const goalHint = active.goalAnchor?.hint(active.rounds, Boolean(cycle?.loop || stuck?.directive)) || "";
-      // A wait immediately after a screen transition can leave the model
-      // referring to the old target. Show the settled view once. Later waits
-      // on the same screen still get just the result and fresh control hints.
-      const repeatForWait =
-        unchanged &&
-        active.frameChanged &&
-        steps.every((step) => step.action === "wait");
       const contentItems = [
         {
           type: "inputText",
           text: [
             result || "Executed",
             !unchanged && delta?.regionHint,
-            repeatForWait &&
-              "The screen stayed the same while waiting. Use the attached image.",
             unchanged &&
-              !repeatForWait &&
-              "Fresh screenshot is unchanged. Refer to the last image in this turn.",
+              "Fresh screenshot is attached below (screen pixels look similar; inspect carefully and use an alternative click/hotkey/scroll if needed).",
             stuck?.directive,
             cycle?.directive,
             goalHint,
@@ -1564,8 +1554,8 @@ class Subscription {
             .join("\n"),
         },
       ];
-      if (!unchanged || repeatForWait)
-        contentItems.push({ type: "inputImage", imageUrl });
+      // ALWAYS attach fresh screenshot so the model never asks the user to send screenshots!
+      if (imageUrl) contentItems.push({ type: "inputImage", imageUrl });
       const nowMs = performance.now();
       if (!toolOk || this.isUnverified?.()) active.seqDirty = true;
       if (!active.seqDirty && Array.isArray(steps)) {
