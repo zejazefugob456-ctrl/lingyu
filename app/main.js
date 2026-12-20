@@ -2006,6 +2006,7 @@ function broadcastPet(snap) {
   const s = snap || catSanctuary.snapshot();
   if (petOverlayWin && !petOverlayWin.isDestroyed()) petOverlayWin.webContents.send("pet:update", s);
   if (petSanctuaryWin && !petSanctuaryWin.isDestroyed()) petSanctuaryWin.webContents.send("pet:update", s);
+  if (petRunesWin && !petRunesWin.isDestroyed()) petRunesWin.webContents.send("pet:update", s);
 }
 
 let _lastPetCheerAt = 0;
@@ -2108,6 +2109,39 @@ function openPetSanctuary(tab = "care") {
   petSanctuaryWin.on("closed", () => { petSanctuaryWin = null; });
 }
 
+let petRunesWin = null;
+function openPetRunes() {
+  if (waylandOnly) return;
+  if (petRunesWin && !petRunesWin.isDestroyed()) {
+    petRunesWin.show();
+    petRunesWin.focus();
+    broadcastPet();
+    return;
+  }
+  petRunesWin = new BrowserWindow({
+    width: 1120,
+    height: 700,
+    frame: false,
+    transparent: true,
+    resizable: false,
+    center: true,
+    show: false,
+    webPreferences: {
+      preload: path.join(__dirname, "pet-preload.js"),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+  petRunesWin.loadFile(path.join(__dirname, "pet-runes.html"));
+  petRunesWin.once("ready-to-show", () => {
+    if (!petRunesWin || petRunesWin.isDestroyed()) return;
+    petRunesWin.show();
+    broadcastPet();
+  });
+  petRunesWin.on("closed", () => { petRunesWin = null; });
+}
+
 handle("openPet", (tab = "care") => {
   openPetSanctuary(tab);
   return { ok: true };
@@ -2137,12 +2171,21 @@ if (!waylandOnly) {
   ipcMain.handle("pet:rlToggleAuto", (_, enabled) => { const r = catSanctuary.roguelikeToggleAutoAdvance(enabled); broadcastPet(r.snapshot); return r; });
   ipcMain.handle("pet:rlOpenChest", (_, tierId, count) => { const r = catSanctuary.roguelikeOpenChest(tierId, count); broadcastPet(r.snapshot); return r; });
   ipcMain.handle("pet:rlEquipHeroGear", (_, heroId, uid) => { const r = catSanctuary.roguelikeEquipHeroGear(heroId, uid); broadcastPet(r.snapshot); return r; });
+  ipcMain.handle("pet:rlEnhanceGear", (_, uid) => { const r = catSanctuary.roguelikeEnhanceGear(uid); broadcastPet(r.snapshot); return r; });
+  ipcMain.handle("pet:rlReforgeGear", (_, uid) => { const r = catSanctuary.roguelikeReforgeGear(uid); broadcastPet(r.snapshot); return r; });
+  ipcMain.handle("pet:rlToggleLockGear", (_, uid) => { const r = catSanctuary.roguelikeToggleLockGear(uid); broadcastPet(r.snapshot); return r; });
+  ipcMain.handle("pet:rlAutoEquip", (_, heroId) => { const r = catSanctuary.roguelikeAutoEquip(heroId); broadcastPet(r.snapshot); return r; });
   ipcMain.handle("pet:rlDismantleLow", (_, maxIdx) => { const r = catSanctuary.roguelikeDismantleLow(maxIdx); broadcastPet(r.snapshot); return r; });
   ipcMain.handle("pet:rlSetHeroSquad", (_, ids) => { const r = catSanctuary.roguelikeSetHeroSquad(ids); broadcastPet(r.snapshot); return r; });
   ipcMain.handle("pet:rlPickRelic", (_, id) => { const r = catSanctuary.roguelikePickRelic(id); broadcastPet(r.snapshot); return r; });
   ipcMain.handle("pet:rlSetSquad", (_, ids) => { const r = catSanctuary.roguelikeSetSquad(ids); broadcastPet(r.snapshot); return r; });
   ipcMain.handle("pet:rlUpgradeRune", (_, id) => { const r = catSanctuary.roguelikeUpgradeRune(id); broadcastPet(r.snapshot); return r; });
   ipcMain.handle("pet:rlResetRunes", () => { const r = catSanctuary.roguelikeResetRunes(); broadcastPet(r.snapshot); return r; });
+  ipcMain.handle("pet:rlSavePreset", (_, slot) => { const r = catSanctuary.roguelikeSavePreset(slot); broadcastPet(r.snapshot); return r; });
+  ipcMain.handle("pet:rlLoadPreset", (_, slot) => { const r = catSanctuary.roguelikeLoadPreset(slot); broadcastPet(r.snapshot); return r; });
+  ipcMain.handle("pet:rlClaimAchievement", (_, achId) => { const r = catSanctuary.roguelikeClaimAchievement(achId); broadcastPet(r.snapshot); return r; });
+  ipcMain.handle("pet:rlToggleSound", () => { const r = catSanctuary.roguelikeToggleSound(); broadcastPet(r.snapshot); return r; });
+  ipcMain.handle("pet:rlMiniOverclock", () => { const s = catSanctuary.roguelikeTriggerMiniOverclock(); broadcastPet(s); return s; });
   ipcMain.handle("pet:rlResetRun", () => { const r = catSanctuary.roguelikeResetRun(); broadcastPet(r.snapshot); return r; });
   ipcMain.handle("pet:rlClaimOffline", () => { const r = catSanctuary.roguelikeClaimOffline(); broadcastPet(r.snapshot); return r; });
   ipcMain.handle("pet:rlSetMode", (_, mode) => {
@@ -2153,6 +2196,8 @@ if (!waylandOnly) {
   });
   ipcMain.handle("pet:openSanctuary", (_, tab) => { openPetSanctuary(tab); return { ok: true }; });
   ipcMain.handle("pet:closeSanctuary", () => { petSanctuaryWin?.close(); return { ok: true }; });
+  ipcMain.handle("pet:openRunes", () => { openPetRunes(); return { ok: true }; });
+  ipcMain.handle("pet:closeRunes", () => { petRunesWin?.close(); return { ok: true }; });
   ipcMain.handle("pet:toggleDesktop", () => {
     catSanctuary.state.desktopVisible = !catSanctuary.state.desktopVisible;
     catSanctuary.save();

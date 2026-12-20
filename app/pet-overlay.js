@@ -39,11 +39,55 @@
   let sparks = [];
   let pillars = [];
   let lightnings = [];
+  let orbitalBeams = [];
+  let shockwaves = [];
   let floatNums = [];
+  let ultEnergy = 0;
+  let attackCounter = 0;
   let lootToast = "";
   let lootToastUntil = 0;
   let lastAttackAt = 0;
   let lastEnemyActAt = 0;
+
+  // Zero-dependency procedural Web Audio SFX
+  let audioCtx = null;
+  function playSfx(type) {
+    if (snap?.roguelike?.soundEnabled === false) return;
+    try {
+      audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+      const now = audioCtx.currentTime;
+      const osc = audioCtx.createOscillator();
+      const g = audioCtx.createGain();
+      if (type === "crit") {
+        osc.type = "triangle";
+        osc.frequency.setValueAtTime(740, now);
+        osc.frequency.exponentialRampToValueAtTime(1180, now + 0.08);
+        g.gain.setValueAtTime(0.035, now);
+        g.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
+      } else if (type === "zap") {
+        osc.type = "sawtooth";
+        osc.frequency.setValueAtTime(520, now);
+        osc.frequency.exponentialRampToValueAtTime(140, now + 0.14);
+        g.gain.setValueAtTime(0.055, now);
+        g.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+      } else if (type === "ult") {
+        osc.type = "sine";
+        osc.frequency.setValueAtTime(280, now);
+        osc.frequency.exponentialRampToValueAtTime(880, now + 0.28);
+        g.gain.setValueAtTime(0.08, now);
+        g.gain.exponentialRampToValueAtTime(0.001, now + 0.30);
+      } else if (type === "chest") {
+        osc.type = "triangle";
+        osc.frequency.setValueAtTime(587, now);
+        osc.frequency.setValueAtTime(784, now + 0.07);
+        osc.frequency.setValueAtTime(1046, now + 0.14);
+        g.gain.setValueAtTime(0.06, now);
+        g.gain.exponentialRampToValueAtTime(0.001, now + 0.26);
+      }
+      osc.connect(g); g.connect(audioCtx.destination);
+      osc.start(now); osc.stop(now + 0.32);
+    } catch {}
+  }
 
   // Single-cat state
   const stage = document.getElementById("stage");
@@ -109,6 +153,7 @@
     chestBtn.classList.toggle("chest-hot", totalChests > 0);
 
     document.getElementById("tb-endless").textContent = rl.playMode === "endless" ? "🗺️推关" : "♾️无尽";
+    document.getElementById("tb-sound").textContent = rl.soundEnabled === false ? "🔇" : "🔊";
     const ocEl = document.getElementById("tb-oc");
     const ocOn = !!sq.overclockActive;
     ocEl.hidden = !ocOn;
@@ -308,21 +353,41 @@
       tctx.beginPath(); tctx.arc(b.x, b.y, 5, 0, Math.PI * 2); tctx.fill();
     }
 
-    // Squad auto-fire with class-colored projectiles & attack lunge
+    // Squad auto-fire with class-colored projectiles, Ultimate Energy Bar & Orbital Laser Capstone
     const interval = Math.max(200, Math.round(680 / (sq.spdMult || 1) / (sq.overclockActive ? 1.55 : 1)));
     if (alive.length && !clearing && !(rl.pendingRelicObjs?.length) && now - lastAttackAt > interval) {
       lastAttackAt = now;
+      attackCounter++;
       const shooterIdx = Math.floor(Math.random() * count);
       const shooter = members[shooterIdx];
       heroLungeUntil[shooterIdx] = now + 130;
       const target = alive[0];
       const isCrit = Math.random() * 100 < (sq.critChance || 15);
       const dmg = Math.max(16, Math.round((sq.dps || 120) * (isCrit ? 1.75 : 1.0) * (0.9 + Math.random() * 0.2)));
+      if (isCrit) playSfx("crit");
       projectiles.push({
         x: 96 + shooterIdx * 90, y: H - 66, vx: 20,
         targetId: target.id, dmg, isCrit,
         color: sq.overclockActive ? "#fbbf24" : (shooter?.projColor || mapTheme.accent),
       });
+
+      // Capstone: 星穹轨道炮 (every 5th attack)
+      if (sq.orbitalLaser && attackCounter % 5 === 0) {
+        orbitalBeams.push({ x: target.x, alpha: 1 });
+        damageEnemy(target, Math.round((sq.dps || 120) * 2.8), true, now);
+      }
+
+      // Charge Squad Ultimate Energy Bar (0 -> 100%)
+      ultEnergy = Math.min(100, ultEnergy + 9 * (sq.ultChargeMult || 1));
+      if (ultEnergy >= 100) {
+        ultEnergy = 0;
+        playSfx("ult");
+        shockwaves.push({ x: 180, alpha: 1 });
+        const ultDmg = Math.round((sq.dps || 120) * 3.4);
+        for (const en of alive) damageEnemy(en, ultDmg, true, now);
+        lootToast = "⚡ 终极奥义 · 星穹猫神连携斩！";
+        lootToastUntil = now + 1700;
+      }
     }
 
     const nextProj = [];
@@ -347,12 +412,53 @@
     if (enemies.length && !enemies.some((e) => e.hp > 0) && !clearing) {
       clearing = true;
       window.pet.invoke("pet:rlWaveClear", { hadGoblin: hadGoblinInWave }).then((res) => {
-        if (res?.droppedChest) spawnLootPillar(W - 220, res.droppedChest.color);
+        if (res?.droppedChest) { spawnLootPillar(W - 220, res.droppedChest.color); playSfx("chest"); }
         if (res?.note) { lootToast = res.note; lootToastUntil = performance.now() + 3000; }
         if (res?.snapshot) applySnapshot(res.snapshot);
         clearing = false;
       }).catch(() => { clearing = false; });
     }
+
+    // Orbital Laser Beams (Capstone VFX)
+    orbitalBeams = orbitalBeams.filter((b) => b.alpha > 0.04);
+    for (const b of orbitalBeams) {
+      b.alpha -= 0.055;
+      tctx.save();
+      tctx.globalAlpha = b.alpha;
+      const og = tctx.createLinearGradient(b.x - 18, 0, b.x + 18, 0);
+      og.addColorStop(0, "transparent");
+      og.addColorStop(0.5, "#fb7185");
+      og.addColorStop(1, "transparent");
+      tctx.fillStyle = og;
+      tctx.fillRect(b.x - 18, 0, 36, H - 18);
+      tctx.fillStyle = "#fef08a";
+      tctx.fillRect(b.x - 4, 0, 8, H - 18);
+      tctx.restore();
+    }
+
+    // Team Ultimate Shockwave Sweep
+    shockwaves = shockwaves.filter((w) => w.alpha > 0.04);
+    for (const w of shockwaves) {
+      w.x += 34; w.alpha -= 0.045;
+      tctx.save();
+      tctx.globalAlpha = w.alpha;
+      const sg = tctx.createLinearGradient(w.x - 60, 0, w.x + 16, 0);
+      sg.addColorStop(0, "transparent");
+      sg.addColorStop(0.7, "#38d9b5");
+      sg.addColorStop(1, "#fef08a");
+      tctx.fillStyle = sg;
+      tctx.fillRect(w.x - 60, 0, 76, H);
+      tctx.restore();
+    }
+
+    // Ultimate Energy Progress Bar along bottom edge
+    tctx.fillStyle = "rgba(0,0,0,0.5)";
+    tctx.fillRect(0, H - 4, W, 4);
+    const ug = tctx.createLinearGradient(0, 0, W, 0);
+    ug.addColorStop(0, "#38d9b5");
+    ug.addColorStop(1, "#fbbf24");
+    tctx.fillStyle = ug;
+    tctx.fillRect(0, H - 4, W * (ultEnergy / 100), 4);
 
     // Click lightning VFX
     lightnings = lightnings.filter((l) => l.alpha > 0.05);
@@ -402,16 +508,20 @@
     }
   }
 
-  // Click anywhere on battlefield to drop Cyber-Lightning AoE Strike!
+  // Click anywhere on battlefield to drop Cyber-Lightning AoE Strike (Capstone: all enemies + 3s mini-overclock!)
   tbCanvas.addEventListener("click", () => {
     const alive = enemies.filter((e) => e.hp > 0);
     if (!alive.length || clearing) return;
     const sq = snap?.roguelike?.squad || { dps: 120 };
-    const tgt = alive[0];
-    lightnings.push({ x: tgt.x, alpha: 1 });
+    playSfx("zap");
     const now = performance.now();
-    for (const en of alive.slice(0, 2)) {
-      damageEnemy(en, Math.round((sq.dps || 120) * 0.78), true, now);
+    const targets = sq.aoeLightning ? alive : alive.slice(0, 2);
+    for (const en of targets) {
+      lightnings.push({ x: en.x, alpha: 1 });
+      damageEnemy(en, Math.round((sq.dps || 120) * (sq.aoeLightning ? 1.1 : 0.78)), true, now);
+    }
+    if (sq.aoeLightning) {
+      window.pet.invoke("pet:rlMiniOverclock").catch(() => {});
     }
   });
 
@@ -459,8 +569,11 @@
 
   // Clicking 🗺️选图 opens the 7x12 Chapter & Stage Selector Modal in Sanctuary!
   document.getElementById("tb-map").onclick = () => window.pet.invoke("pet:openSanctuary", "roguelike:map");
+  // Clicking ✨符文 opens the standalone Constellation Rune Tree Window!
+  document.getElementById("tb-runes").onclick = () => window.pet.invoke("pet:openRunes");
   // Clicking 🎁箱 opens the Chest Opener in Sanctuary!
   document.getElementById("tb-chests").onclick = () => window.pet.invoke("pet:openSanctuary", "roguelike:chests");
+  document.getElementById("tb-sound").onclick = () => window.pet.invoke("pet:rlToggleSound");
   document.getElementById("tb-endless").onclick = async () => {
     const isEndless = snap?.roguelike?.playMode === "endless";
     const ch = snap?.roguelike?.chapter || 1;

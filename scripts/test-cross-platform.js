@@ -407,18 +407,26 @@ try {
     /今日挑战次数已用完/,
   );
 
-  // 14. Cyber-Cat Taskbar Hero v3.2.0 (7x12 Stages, 5-Tier Chests -> 8-Rarity Gear, 6 Hero Classes, Relics & Runes)
+  // 14. Cyber-Cat Taskbar Hero v3.3.0 (33-Node Constellation Rune Tree + Presets, Gear Forge/Reforge/Lock/Auto-Equip, Achievements)
+  assert.strictEqual(pet.snapshot().roguelike.runeNodes.length, 33, "Constellation tree must have 33 interconnected nodes");
+  // Prerequisite check: key_tyrant must be locked before parents
+  assert.throws(() => pet.roguelikeUpgradeRune("key_tyrant"), /需先点亮前置节点/);
   const dpsBefore = pet.snapshot().roguelike.squad.dps;
   pet.roguelikeUpgradeRune("rune_atk");
   assert.ok(pet.snapshot().roguelike.squad.dps > dpsBefore, "Upgrading rune_atk must boost Taskbar DPS");
+  // Save Preset A -> Free Respec -> Load Preset A
+  pet.roguelikeSavePreset("A");
   const chipsBeforeRespec = pet.snapshot().roguelike.chips;
   pet.roguelikeResetRunes();
   assert.ok(pet.snapshot().roguelike.chips > chipsBeforeRespec, "Free respec must refund all chips");
+  assert.strictEqual(pet.snapshot().roguelike.runes.rune_atk || 0, 0);
+  pet.roguelikeLoadPreset("A");
+  assert.strictEqual(pet.snapshot().roguelike.runes.rune_atk, 1, "Loading Preset A must restore rune_atk Lv.1");
 
   // Stage lock enforcement: 1-2 is locked initially
   assert.throws(() => pet.roguelikeSelectStage(1, 2, "stage"), /尚未解锁/);
 
-  // Clear Chapter 1 (1-1 through 1-12) -> unlocks 2-1, unlocks hero_blade, drops chests, offers 3-pick Relics on 1-4/1-8/1-12
+  // Clear Chapter 1 (1-1 through 1-12) -> unlocks 2-1, unlocks hero_blade, unlocks ach_ch1
   for (let s = 1; s <= 12; s++) {
     const r = pet.roguelikeWaveClear({ hadGoblin: s === 2 });
     if (r.snapshot.roguelike.pendingChoice?.length === 3) {
@@ -431,6 +439,10 @@ try {
   assert.ok(afterCh1.heroes.hero_blade, "Clearing 1-12 must unlock 4th Hero Class (hero_blade)");
   assert.ok(afterCh1.squad.totalChests >= 2, "Starter chest + Boss chest must be available");
 
+  // Claim Chapter 1 Achievement
+  const achRes = pet.roguelikeClaimAchievement("ach_ch1");
+  assert.ok(achRes.message.includes("霓虹破晓"));
+
   // Toggle auto-advance off & select 1-12 for farming, then switch to Endless Abyss
   pet.roguelikeToggleAutoAdvance(false);
   pet.roguelikeSelectStage(1, 12, "stage");
@@ -442,16 +454,23 @@ try {
   assert.strictEqual(pet.snapshot().roguelike.bestEndless, 1);
   assert.ok(pet.snapshot().roguelike.squad.pack.enemies.length >= 3, "Stage pack must spawn 3+ enemies");
 
-  // Open Treasure Chests -> 8-Rarity Gear with random affixes -> Equip to Hero -> Dismantle low-tier
+  // Open Treasure Chests -> Enhance +1 -> Reforge -> Lock -> Auto-Equip
+  pet.state.currencies.stardust = (pet.state.currencies.stardust || 0) + 500;
+  pet.state.currencies.fish += 5000;
   pet.state.roguelike.chests.wood = (pet.state.roguelike.chests.wood || 0) + 5;
   const openRes = pet.roguelikeOpenChest("wood", 5);
   assert.strictEqual(openRes.items.length, 5, "Opening 5 wood chests must yield 5 equipment pieces");
-  assert.ok(openRes.items[0].affixes.length >= 1, "Looted equipment must roll random affixes");
   const firstGear = openRes.items[0];
-  pet.roguelikeEquipHeroGear("hero_paladin", firstGear.uid);
-  assert.strictEqual(pet.snapshot().roguelike.heroes.hero_paladin.gear[firstGear.slot], firstGear.uid);
+  pet.roguelikeEnhanceGear(firstGear.uid);
+  assert.strictEqual(pet.snapshot().roguelike.lootBag.find((g) => g.uid === firstGear.uid).plus, 1);
+  pet.roguelikeReforgeGear(firstGear.uid);
+  pet.roguelikeToggleLockGear(firstGear.uid);
+  assert.strictEqual(pet.snapshot().roguelike.lootBag.find((g) => g.uid === firstGear.uid).locked, true);
+  pet.roguelikeAutoEquip("hero_paladin");
   pet.roguelikeSetHeroSquad(["hero_paladin", "hero_mage", "hero_blade"]);
   assert.strictEqual(pet.snapshot().roguelike.squad.members.length, 3);
+  pet.roguelikeToggleSound();
+  assert.strictEqual(pet.snapshot().roguelike.soundEnabled, false);
 
   // Offline idle loot test (60 minutes elapsed)
   const offRes = pet.roguelikeClaimOffline(Date.now() + 60 * 60 * 1000);

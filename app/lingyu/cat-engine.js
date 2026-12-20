@@ -37,13 +37,19 @@ const {
   CHEST_TIERS,
   ROGUE_RELICS,
   RUNE_TREE,
+  RL_ACHIEVEMENTS,
   stageIndex,
   defaultRoguelikeState,
   runeCost,
+  isRuneUnlocked,
   heroExpNext,
+  gearScore,
   computeRuneBonuses,
   computeHeroStats,
   openTreasureChest,
+  enhanceHeroGear,
+  reforgeHeroGear,
+  autoEquipHero,
   resolveStageClear,
   computeSquadStats,
 } = require("./taskbar-roguelike");
@@ -242,12 +248,16 @@ class CatSanctuary {
     const def = this.defaultState();
     const rlDef = defaultRoguelikeState();
     const rlRaw = raw.roguelike || {};
+    const rlRunes = { ...rlDef.runes, ...(rlRaw.runes || {}) };
+    if (!rlRunes.rune_origin) rlRunes.rune_origin = 1;
     const roguelike = {
       ...rlDef,
       ...rlRaw,
       chests: { ...rlDef.chests, ...(rlRaw.chests || {}) },
       heroes: { ...rlDef.heroes, ...(rlRaw.heroes || {}) },
-      runes: { ...rlDef.runes, ...(rlRaw.runes || {}) },
+      runes: rlRunes,
+      runePresets: { ...rlDef.runePresets, ...(rlRaw.runePresets || {}) },
+      achievementsClaimed: { ...(rlRaw.achievementsClaimed || {}) },
       lootBag: Array.isArray(rlRaw.lootBag) ? rlRaw.lootBag : rlDef.lootBag,
       squadHeroIds: Array.isArray(rlRaw.squadHeroIds) && rlRaw.squadHeroIds.length ? rlRaw.squadHeroIds : rlDef.squadHeroIds,
     };
@@ -1317,11 +1327,37 @@ class CatSanctuary {
     for (const h of Object.values(rl.heroes)) {
       if (h.gear?.[gear.slot] === gearUid) h.gear[gear.slot] = null;
     }
-    hero.gear = hero.gear || { weapon: null, armor: null, accessory: null };
+    hero.gear = hero.gear || { weapon: null, armor: null, charm: null };
     hero.gear[gear.slot] = gearUid;
     const tpl = HERO_CLASSES.find((x) => x.id === heroId);
     this.save();
     return { message: `⚔️ ${tpl?.name || heroId} 穿戴了 [${gear.rarityName}] ${gear.name}！`, snapshot: this.snapshot() };
+  }
+
+  roguelikeEnhanceGear(gearUid) {
+    const res = enhanceHeroGear(this, gearUid);
+    this.save();
+    return { ...res, snapshot: this.snapshot() };
+  }
+
+  roguelikeReforgeGear(gearUid, rng = Math.random) {
+    const res = reforgeHeroGear(this, gearUid, rng);
+    this.save();
+    return { ...res, snapshot: this.snapshot() };
+  }
+
+  roguelikeToggleLockGear(gearUid) {
+    const g = (this.state.roguelike.lootBag || []).find((x) => x.uid === gearUid);
+    if (!g) throw Error("未找到该装备");
+    g.locked = !g.locked;
+    this.save();
+    return { message: g.locked ? `🔒 已锁定 [${g.rarityName}] ${g.name}（防误分解）` : `🔓 已解锁 [${g.rarityName}] ${g.name}`, snapshot: this.snapshot() };
+  }
+
+  roguelikeAutoEquip(heroId) {
+    const res = autoEquipHero(this.state.roguelike, heroId);
+    this.save();
+    return { ...res, snapshot: this.snapshot() };
   }
 
   roguelikeDismantleLow(maxRarityIdx = 2) {
@@ -1332,23 +1368,25 @@ class CatSanctuary {
         if (uid) equipped.add(uid);
       }
     }
+    const rBonus = computeRuneBonuses(rl.runes);
+    const dustMult = 1 + (rBonus.dustPct || 0) / 100;
     const rarityOrder = EQUIP_RARITIES.map((r) => r.id);
     const keep = [];
     let count = 0;
     let dustGain = 0;
     let fishGain = 0;
     for (const g of rl.lootBag || []) {
-      const rIdx = rarityOrder.indexOf(g.rarity);
-      if (!equipped.has(g.uid) && rIdx >= 0 && rIdx <= maxRarityIdx) {
+      const rIdx = rarityOrder.indexOf(g.rarity || g.rarityId);
+      if (!equipped.has(g.uid) && !g.locked && rIdx >= 0 && rIdx <= maxRarityIdx) {
         const rObj = EQUIP_RARITIES[rIdx];
         count++;
-        dustGain += rObj.dust;
+        dustGain += Math.round(rObj.dust * dustMult);
         fishGain += Math.round(rObj.dust * 1.5);
       } else {
         keep.push(g);
       }
     }
-    if (count === 0) throw Error("没有可分解的未穿戴低阶装备");
+    if (count === 0) throw Error("没有可分解的未穿戴且未锁定低阶装备");
     rl.lootBag = keep;
     this.state.currencies.stardust = (this.state.currencies.stardust || 0) + dustGain;
     this.state.currencies.fish += fishGain;
@@ -1390,6 +1428,10 @@ class CatSanctuary {
     const rune = RUNE_TREE.find((r) => r.id === runeId);
     if (!rune) throw Error("符文节点不存在");
     const rl = this.state.roguelike;
+    if (!isRuneUnlocked(rl.runes, runeId)) {
+      const reqNames = (rune.requires || []).map((id) => RUNE_TREE.find((x) => x.id === id)?.name || id).join(" 与 ");
+      throw Error(`需先点亮前置节点「${reqNames}」才能激活【${rune.name}】`);
+    }
     const lv = rl.runes[runeId] || 0;
     if (lv >= rune.maxLv) throw Error(`「${rune.name}」已满级 Lv.${rune.maxLv}`);
     const cost = runeCost(rune, lv);
@@ -1397,7 +1439,7 @@ class CatSanctuary {
     rl.chips -= cost;
     rl.runes[runeId] = lv + 1;
     this.save();
-    return { message: `🧩 「${rune.name}」升级至 Lv.${lv + 1}！`, snapshot: this.snapshot() };
+    return { message: `✨ 「${rune.name}」升至 Lv.${lv + 1}/${rune.maxLv}！`, snapshot: this.snapshot() };
   }
 
   roguelikeResetRunes() {
@@ -1405,23 +1447,96 @@ class CatSanctuary {
     let refund = 0;
     for (const r of RUNE_TREE) {
       const lv = rl.runes[r.id] || 0;
-      for (let i = 0; i < lv; i++) refund += runeCost(r, i);
+      const start = r.id === "rune_origin" ? 1 : 0;
+      for (let i = start; i < lv; i++) refund += runeCost(r, i);
     }
-    rl.runes = {};
+    rl.runes = { rune_origin: 1 };
     rl.chips = (rl.chips || 0) + refund;
     this.save();
-    return { message: `♻️ 免费洗点成功！已全额返还 ${refund} 🧩 赛博芯片`, snapshot: this.snapshot() };
+    return { message: `♻️ 星图免费洗点成功！已全额返还 ${refund} 🧩 赛博芯片`, snapshot: this.snapshot() };
+  }
+
+  roguelikeSavePreset(slot) {
+    const rl = this.state.roguelike;
+    if (!["A", "B", "C"].includes(slot)) throw Error("无效构筑方案");
+    rl.runePresets = rl.runePresets || {};
+    const curName = rl.runePresets[slot]?.name || `方案${slot}`;
+    rl.runePresets[slot] = { name: curName, runes: { ...(rl.runes || { rune_origin: 1 }) } };
+    this.save();
+    return { message: `💾 已将当前星图保存至【方案 ${slot} · ${curName}】`, snapshot: this.snapshot() };
+  }
+
+  roguelikeLoadPreset(slot) {
+    const rl = this.state.roguelike;
+    const preset = rl.runePresets?.[slot];
+    if (!preset || !preset.runes) throw Error(`方案 ${slot} 尚未保存过星图配置`);
+    // Refund current runes first
+    let totalPool = rl.chips || 0;
+    for (const r of RUNE_TREE) {
+      const lv = rl.runes[r.id] || 0;
+      const start = r.id === "rune_origin" ? 1 : 0;
+      for (let i = start; i < lv; i++) totalPool += runeCost(r, i);
+    }
+    // Allocate target preset greedily within totalPool
+    const nextRunes = { rune_origin: 1 };
+    for (const r of RUNE_TREE) {
+      const targetLv = Math.min(r.maxLv, preset.runes[r.id] || 0);
+      const start = r.id === "rune_origin" ? 1 : 0;
+      for (let i = start; i < targetLv; i++) {
+        const c = runeCost(r, i);
+        if (totalPool >= c) {
+          totalPool -= c;
+          nextRunes[r.id] = i + 1;
+        }
+      }
+    }
+    rl.runes = nextRunes;
+    rl.chips = totalPool;
+    this.save();
+    return { message: `⚡ 已一键切换至星图构筑【方案 ${slot} · ${preset.name}】！`, snapshot: this.snapshot() };
+  }
+
+  roguelikeClaimAchievement(achId) {
+    const rl = this.state.roguelike;
+    const ach = RL_ACHIEVEMENTS.find((a) => a.id === achId);
+    if (!ach) throw Error("成就不存在");
+    rl.achievementsClaimed = rl.achievementsClaimed || {};
+    if (rl.achievementsClaimed[achId]) throw Error("该成就奖励已领取");
+    if (!ach.check(rl)) throw Error(`尚未达成「${ach.name}」条件`);
+    rl.achievementsClaimed[achId] = true;
+    this.state.currencies.gem += ach.gem;
+    rl.chips = (rl.chips || 0) + ach.chips;
+    this.save();
+    return { message: `🏆 领取成就【${ach.name}】：+${ach.gem}💎 +${ach.chips}🧩！`, snapshot: this.snapshot() };
+  }
+
+  roguelikeToggleSound() {
+    const rl = this.state.roguelike;
+    rl.soundEnabled = rl.soundEnabled === false;
+    this.save();
+    return { message: rl.soundEnabled ? "🔊 赛博战斗音效已开启" : "🔇 赛博战斗音效已静音", snapshot: this.snapshot() };
+  }
+
+  roguelikeTriggerMiniOverclock() {
+    const rl = this.state.roguelike;
+    const rBonus = computeRuneBonuses(rl.runes);
+    if (rBonus.aoeLightning > 0) {
+      rl.overclockUntil = Math.max(Date.now() + 3000, rl.overclockUntil || 0);
+      this.save();
+    }
+    return this.snapshot();
   }
 
   roguelikeResetRun() {
     const rl = this.state.roguelike;
-    const bonusChips = Math.max(5, Math.floor((rl.wave || 1) * 3.5));
+    const prog = Math.max(rl.maxStageIdx || 1, rl.endlessWave || 1);
+    const bonusChips = Math.max(12, Math.floor(prog * 3.5));
     rl.chips = (rl.chips || 0) + bonusChips;
-    rl.wave = 1;
+    rl.endlessWave = 1;
     rl.relics = [];
     rl.pendingChoice = null;
     this.save();
-    return { message: `🔄 已开启新一轮肉鸽征程，结算转生奖励 +${bonusChips} 🧩 赛博芯片！`, snapshot: this.snapshot() };
+    return { message: `🔄 已结算转生奖励 +${bonusChips} 🧩 赛博芯片（已解锁关卡与装备永久保留）！`, snapshot: this.snapshot() };
   }
 
   roguelikeClaimOffline(now = Date.now()) {
@@ -1430,10 +1545,11 @@ class CatSanctuary {
     if (mins < 2) throw Error("离线不足 2 分钟，再挂一会儿来收菜吧~");
     const rBonus = computeRuneBonuses(rl.runes);
     const eff = 1 + (rBonus.offlinePct || 0) / 100;
+    const prog = Math.max(1, rl.maxStageIdx || 1);
     const wavesEst = Math.max(1, Math.floor(mins * 0.45 * eff));
-    const fish = Math.round(wavesEst * (18 + (rl.bestWave || 1) * 2.5));
-    const chips = Math.round(wavesEst * (4 + (rl.bestWave || 1) * 0.5));
-    const dust = Math.round(wavesEst * 3);
+    const fish = Math.round(wavesEst * (20 + prog * 3.2));
+    const chips = Math.round(wavesEst * (5 + prog * 0.65));
+    const dust = Math.round(wavesEst * 3.5);
     this.state.currencies.fish += fish;
     this.state.currencies.stardust = (this.state.currencies.stardust || 0) + dust;
     rl.chips = (rl.chips || 0) + chips;
@@ -1531,16 +1647,24 @@ class CatSanctuary {
             lv: inst?.lv || 1,
             exp: inst?.exp || 0,
             expNext: heroExpNext(inst?.lv || 1),
-            gear: inst?.gear || { weapon: null, armor: null, accessory: null },
+            gear: inst?.gear || { weapon: null, armor: null, charm: null },
             stats: inst ? computeHeroStats(this.state.roguelike, tpl.id, sanctuaryBoost) : { ...tpl.base, power: Math.round(tpl.base.hp * 0.25 + tpl.base.atk * 5 + tpl.base.def * 3) },
           };
         }),
+        lootBag: (this.state.roguelike.lootBag || []).map((g) => ({ ...g, score: gearScore(g) })),
+        runeBonuses: computeRuneBonuses(this.state.roguelike.runes),
         pendingRelicObjs: (this.state.roguelike.pendingChoice || []).map((id) => ROGUE_RELICS.find((r) => r.id === id)).filter(Boolean),
         relicObjs: (this.state.roguelike.relics || []).map((id) => ROGUE_RELICS.find((r) => r.id === id)).filter(Boolean),
         runeNodes: RUNE_TREE.map((r) => ({
           ...r,
           lv: this.state.roguelike.runes?.[r.id] || 0,
+          unlocked: isRuneUnlocked(this.state.roguelike.runes, r.id),
           nextCost: runeCost(r, this.state.roguelike.runes?.[r.id] || 0),
+        })),
+        achievements: RL_ACHIEVEMENTS.map((a) => ({
+          id: a.id, name: a.name, desc: a.desc, gem: a.gem, chips: a.chips,
+          unlocked: a.check(this.state.roguelike),
+          claimed: !!this.state.roguelike.achievementsClaimed?.[a.id],
         })),
       },
       catalog: {

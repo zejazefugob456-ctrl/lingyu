@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'" />
+    <title>灵驭 · 星穹符文殿堂</title>
+    <style>
+      * { box-sizing: border-box; user-select: none; margin: 0; padding: 0; }
+      html, body {
+        width: 100%; height: 100%; overflow: hidden; background: transparent;
+        font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; color: #eef2ff;
+      }
+      #shell {
+        width: 1120px; height: 700px; border-radius: 18px; overflow: hidden;
+        background: radial-gradient(circle at 38% 52%, #131c33 0%, #090d19 62%, #05070e 100%);
+        border: 1px solid rgba(56, 217, 181, 0.42);
+        box-shadow: 0 22px 60px rgba(0, 0, 0, 0.78), inset 0 1px 0 rgba(246, 211, 139, 0.28);
+        display: flex; flex-direction: column; position: relative;
+      }
+      #topbar {
+        height: 54px; padding: 0 16px; display: flex; align-items: center; justify-content: space-between;
+        background: rgba(7, 11, 22, 0.88); border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+        -webkit-app-region: drag; z-index: 5;
+      }
+      .title-wrap { display: flex; align-items: center; gap: 10px; }
+      .title-wrap h1 {
+        font-size: 16px; font-weight: 800; letter-spacing: 0.5px;
+        background: linear-gradient(90deg, #5ef5d3, #f6d38b, #c084fc);
+        -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+      }
+      .pill-row { display: flex; align-items: center; gap: 8px; -webkit-app-region: no-drag; }
+      .pill {
+        padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 700;
+        background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(255, 255, 255, 0.12);
+      }
+      .btn {
+        border: 1px solid rgba(232, 199, 130, 0.42); background: rgba(255, 255, 255, 0.06);
+        color: #f6e0ae; border-radius: 8px; padding: 5px 11px; font-size: 12px; font-weight: 700;
+        cursor: pointer; transition: all 0.15s ease;
+      }
+      .btn:hover:not(:disabled) { background: rgba(56, 217, 181, 0.22); border-color: #38d9b5; color: #8efbe2; }
+      .btn:disabled { opacity: 0.4; cursor: not-allowed; }
+      .btn-gold {
+        background: linear-gradient(135deg, rgba(251, 191, 36, 0.28), rgba(245, 158, 11, 0.16));
+        border-color: #fbbf24; color: #fef08a;
+      }
+      .btn-gold:hover:not(:disabled) { background: rgba(251, 191, 36, 0.36); color: #ffffff; }
+      .btn-close {
+        width: 30px; height: 30px; border-radius: 8px; border: 1px solid rgba(255, 255, 255, 0.14);
+        background: rgba(255, 255, 255, 0.05); color: #cbd5e1; cursor: pointer; font-size: 14px;
+      }
+      .btn-close:hover { background: rgba(244, 63, 94, 0.28); border-color: #fb7185; color: #fff; }
+
+      #main { flex: 1; display: flex; position: relative; overflow: hidden; }
+      #board-wrap {
+        flex: 1; position: relative; overflow: hidden;
+        background: radial-gradient(circle at 50% 50%, rgba(56, 217, 181, 0.06), transparent 65%);
+      }
+      #starfield { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+      #constellation-svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+      #nodes-layer { position: absolute; inset: 0; }
+
+      .quad-label {
+        position: absolute; font-size: 12px; font-weight: 800; letter-spacing: 1px;
+        opacity: 0.65; pointer-events: none; padding: 3px 9px; border-radius: 999px;
+        background: rgba(6, 10, 20, 0.55); border: 1px solid rgba(255, 255, 255, 0.08);
+      }
+
+      .rnode {
+        position: absolute; transform: translate(-50%, -50%);
+        border-radius: 50%; display: flex; flex-direction: column; align-items: center; justify-content: center;
+        cursor: pointer; transition: transform 0.16s ease, box-shadow 0.2s ease, border-color 0.2s ease;
+        background: radial-gradient(circle at 35% 30%, #1c2845, #0b1120);
+        border: 2px solid rgba(148, 163, 184, 0.28);
+      }
+      .rnode:hover { transform: translate(-50%, -50%) scale(1.12); z-index: 8; }
+      .rnode.selected { transform: translate(-50%, -50%) scale(1.16); z-index: 9; box-shadow: 0 0 26px var(--nc); border-color: #ffffff !important; }
+      .rnode.locked { opacity: 0.42; filter: grayscale(0.75); }
+      .rnode.available { border-color: var(--nc); box-shadow: 0 0 12px color-mix(in srgb, var(--nc) 45%, transparent); }
+      .rnode.lit {
+        border-color: var(--nc);
+        background: radial-gradient(circle at 35% 30%, color-mix(in srgb, var(--nc) 38%, #1e293b), #0c1426);
+        box-shadow: 0 0 18px color-mix(in srgb, var(--nc) 70%, transparent), inset 0 0 10px color-mix(in srgb, var(--nc) 40%, transparent);
+      }
+      .rnode.tier-0 { width: 58px; height: 58px; font-size: 24px; }
+      .rnode.tier-1 { width: 42px; height: 42px; font-size: 18px; }
+      .rnode.tier-2 { width: 46px; height: 46px; font-size: 19px; }
+      .rnode.tier-3 { width: 52px; height: 52px; font-size: 21px; border-radius: 14px; }
+      .rnode.tier-4 { width: 58px; height: 58px; font-size: 23px; border-width: 2.5px; }
+      .rnode-lv {
+        position: absolute; bottom: -16px; white-space: nowrap;
+        font-size: 10px; font-weight: 800; padding: 1px 6px; border-radius: 999px;
+        background: rgba(6, 10, 20, 0.92); border: 1px solid rgba(255, 255, 255, 0.14); color: #e2e8f0;
+      }
+      .rnode.lit .rnode-lv { border-color: var(--nc); color: #fff; }
+
+      #sidebar {
+        width: 316px; background: rgba(8, 12, 24, 0.94);
+        border-left: 1px solid rgba(255, 255, 255, 0.08);
+        padding: 14px; display: flex; flex-direction: column; gap: 12px; overflow-y: auto; z-index: 4;
+      }
+      .panel {
+        background: rgba(255, 255, 255, 0.035); border: 1px solid rgba(255, 255, 255, 0.09);
+        border-radius: 12px; padding: 11px;
+      }
+      .panel-title { font-size: 12px; font-weight: 800; color: #f6d38b; margin-bottom: 8px; display: flex; justify-content: space-between; align-items: center; }
+      .preset-row { display: grid; grid-template-columns: 1fr auto auto; gap: 5px; align-items: center; margin-bottom: 6px; font-size: 11.5px; }
+      .stat-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+      .stat-chip {
+        background: rgba(0, 0, 0, 0.28); border: 1px solid rgba(255, 255, 255, 0.07);
+        border-radius: 8px; padding: 5px 8px; font-size: 11px; display: flex; justify-content: space-between;
+      }
+      .stat-chip b { color: #5ef5d3; }
+
+      #toast {
+        position: absolute; bottom: 16px; left: 50%; transform: translateX(-50%);
+        background: rgba(8, 14, 28, 0.96); border: 1px solid #38d9b5; color: #8efbe2;
+        padding: 7px 16px; border-radius: 999px; font-size: 12px; font-weight: 700;
+        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.6); z-index: 20;
+      }
+      [hidden] { display: none !important; }
+    </style>
+  </head>
+  <body>
+    <div id="shell">
+      <div id="topbar">
+        <div class="title-wrap">
+          <h1>✨ 星穹符文殿堂 · 33节点前置星轨</h1>
+          <span style="font-size:11px;color:#94a3b8">单击查看详情 · 双击直接点亮升级</span>
+        </div>
+        <div class="pill-row">
+          <span class="pill" style="border-color:rgba(192,132,252,0.5);color:#e9d5ff" id="chip-pill">🧩 0 芯片</span>
+          <span class="pill" style="border-color:rgba(251,191,36,0.45);color:#fde047" id="dps-pill">⚔️ DPS 0</span>
+          <span class="pill" style="border-color:rgba(56,217,181,0.45);color:#5ef5d3" id="pts-pill">✨ 已点 1 级</span>
+          <button class="btn" id="btn-respec" type="button">♻️ 免费洗点</button>
+          <button class="btn-close" id="btn-close" type="button" title="关闭">✕</button>
+        </div>
+      </div>
+
+      <div id="main">
+        <div id="board-wrap">
+          <canvas id="starfield" width="804" height="646"></canvas>
+          <svg id="constellation-svg" viewBox="0 0 960 560" preserveAspectRatio="none"></svg>
+          <div id="nodes-layer"></div>
+          <div class="quad-label" style="top:12px;left:14px;color:#fb7185;border-color:rgba(251,113,133,0.35)">⚔️ 锋刃星轨 · 暴击与终极伤害</div>
+          <div class="quad-label" style="bottom:12px;left:14px;color:#fbbf24;border-color:rgba(251,191,36,0.35)">🛡️ 铁壁星轨 · 防御转攻与锻造</div>
+          <div class="quad-label" style="top:12px;right:14px;color:#c084fc;border-color:rgba(192,132,252,0.35)">🎁 秘宝星轨 · 宝箱升华与星穹词条</div>
+          <div class="quad-label" style="bottom:12px;right:14px;color:#38d9b5;border-color:rgba(56,217,181,0.35)">⚡ 灵驭星轨 · 语音超频与经济奇点</div>
+        </div>
+
+        <div id="sidebar">
+          <div class="panel" id="inspector"></div>
+          <div class="panel" id="presets-box"></div>
+          <div class="panel" id="summary-box"></div>
+        </div>
+      </div>
+      <div id="toast" hidden></div>
+    </div>
+
+    <script src="pet-runes.js"></script>
+  </body>
+</html>

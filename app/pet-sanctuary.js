@@ -517,13 +517,15 @@
     const curSt = rl.stage || 1;
     if (!rlChap || rlChap < 1 || rlChap > 7) rlChap = curCh;
 
+    const achReady = (rl.achievements || []).filter((a) => a.unlocked && !a.claimed).length;
     const subBar = `
       <div class="sub-tabs" style="margin-bottom:10px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px">
         <div style="display:flex;gap:6px;flex-wrap:wrap">
           <button class="sub-btn ${rlSub === "map" ? "active" : ""}" data-rlsub="map">🗺️ 7×12 章节选图</button>
-          <button class="sub-btn ${rlSub === "chests" ? "active" : ""}" data-rlsub="chests" style="${totalChests > 0 ? "border-color:#fbbf24;color:#fde047" : ""}">🎁 宝箱与装备 (${totalChests})</button>
+          <button class="sub-btn ${rlSub === "chests" ? "active" : ""}" data-rlsub="chests" style="${totalChests > 0 ? "border-color:#fbbf24;color:#fde047" : ""}">🎁 宝箱锻造 (${totalChests})</button>
           <button class="sub-btn ${rlSub === "heroes" ? "active" : ""}" data-rlsub="heroes">🐱 6大猫猫职业</button>
-          <button class="sub-btn ${rlSub === "runes" ? "active" : ""}" data-rlsub="runes">🧩 符文天赋 (${rl.chips || 0}🧩)</button>
+          <button class="sub-btn ${rlSub === "ach" ? "active" : ""}" data-rlsub="ach" style="${achReady > 0 ? "border-color:#5ef5d3;color:#5ef5d3" : ""}">🏆 成就${achReady > 0 ? `(${achReady})` : ""}</button>
+          <button class="gold-btn" id="btn-open-runes-win" style="padding:4px 10px;font-size:11px">✨ 独立星穹符文窗 (${rl.chips || 0}🧩)</button>
         </div>
         <div style="display:flex;gap:5px">
           <button class="${rl.autoAdvance !== false ? "gold-btn" : "sm-btn"}" id="btn-rl-auto" style="padding:4px 9px;font-size:11px">${rl.autoAdvance !== false ? "🚀 自动推关" : "🔁 循环刷本"}</button>
@@ -603,7 +605,8 @@
       if (!unlockedHeroes.some((h) => h.id === selectedHeroId) && unlockedHeroes.length) {
         selectedHeroId = unlockedHeroes[0].id;
       }
-      const slotName = { weapon: "⚔️武器", armor: "🛡️护甲", accessory: "💍饰品" };
+      const slotName = { weapon: "⚔️武器", armor: "🛡️护甲", charm: "💍饰品" };
+      const sortedBag = [...lootBag].sort((a, b) => (b.score || 0) - (a.score || 0));
       return `
         <div style="display:flex;flex-direction:column;gap:10px">
           <div class="card">
@@ -643,8 +646,11 @@
 
           <div class="card">
             <div class="card-title">
-              <span>🎒 装备背包（${lootBag.length}/60 · 8阶品级：普通→优秀→精良→史诗→传说→神话→不朽→星穹）</span>
-              <button class="sm-btn" id="btn-rl-dismantle">♻️ 一键分解低阶(普通~精良)</button>
+              <span>🔨 装备锻造与背包（${lootBag.length}/80 · 支持强化 +15 / 洗练词条 / 锁定防误删）</span>
+              <div style="display:flex;gap:6px">
+                <button class="gold-btn" style="padding:4px 9px;font-size:11px" id="btn-rl-auto-equip">⚡ 一键最强穿装</button>
+                <button class="sm-btn" id="btn-rl-dismantle">♻️ 分解未锁低阶</button>
+              </div>
             </div>
             <div style="display:flex;gap:6px;align-items:center;margin-bottom:8px;flex-wrap:wrap">
               <span style="font-size:11px;color:#a7b4cc">穿戴目标英雄：</span>
@@ -652,18 +658,27 @@
                 <button class="sub-btn ${selectedHeroId === h.id ? "active" : ""}" data-pick-hero="${h.id}" style="padding:3px 8px;font-size:11px">${h.roleIcon} ${h.name.split("·")[1] || h.name}</button>
               `).join("")}
             </div>
-            ${lootBag.length ? `
+            ${sortedBag.length ? `
               <div class="list-grid">
-                ${lootBag.slice(0, 30).map((g) => {
+                ${sortedBag.slice(0, 32).map((g) => {
                   const wornBy = equippedMap[g.uid];
+                  const plusTxt = g.plus ? ` +${g.plus}` : "";
                   return `
-                    <div class="item-row" style="border-color:${g.rarityColor}88;padding:7px 9px">
-                      <div>
-                        <h4 style="color:${g.rarityColor}">[${g.rarityName}] ${g.name} <small>iLv.${g.ilv}</small></h4>
-                        <p>${slotName[g.slot] || g.slot} · ${Object.entries(g.base).map(([k, v]) => `${k.toUpperCase()}+${v}`).join(" ")} ${g.affixes?.length ? `| ${g.affixes.map((a) => `${a.name}+${a.val}${a.unit}`).join(" ")}` : ""}</p>
-                        ${wornBy ? `<p style="color:#5ef5d3">已装备：${wornBy.roleIcon} ${wornBy.name}</p>` : ""}
+                    <div class="item-row" style="border-color:${g.rarityColor}88;padding:8px 9px;flex-direction:column;align-items:stretch;gap:6px">
+                      <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:6px">
+                        <div>
+                          <h4 style="color:${g.rarityColor}">[${g.rarityName}] ${g.name}${plusTxt} <small style="color:#cbd5e1">iLv.${g.ilv} · 评分${g.score || 0}</small></h4>
+                          <p>${slotName[g.slot] || g.slot} · ATK+${g.atk} HP+${g.hp} DEF+${g.def}</p>
+                          <p style="color:#93c5fd">${(g.affixes || []).map((a) => `${a.name}+${a.val}${a.unit}`).join(" · ")}</p>
+                          ${wornBy ? `<p style="color:#5ef5d3">已装备：${wornBy.roleIcon} ${wornBy.name}</p>` : ""}
+                        </div>
+                        <button class="sm-btn" style="padding:2px 6px" data-lock-gear="${g.uid}" title="锁定防止误分解">${g.locked ? "🔒" : "🔓"}</button>
                       </div>
-                      <button class="sm-btn" data-equip-hero-gear="${g.uid}">${wornBy?.id === selectedHeroId ? "已穿戴" : "装备"}</button>
+                      <div style="display:flex;gap:5px;justify-content:flex-end">
+                        <button class="sm-btn" data-enhance-hero-gear="${g.uid}" ${(g.plus || 0) >= 15 ? "disabled" : ""}>🔨 强化</button>
+                        <button class="sm-btn" data-reforge-hero-gear="${g.uid}">🎲 洗练</button>
+                        <button class="gold-btn" style="padding:3px 9px;font-size:11px" data-equip-hero-gear="${g.uid}">${wornBy?.id === selectedHeroId ? "已穿戴" : "穿戴"}</button>
+                      </div>
                     </div>`;
                 }).join("")}
               </div>` : `<p style="font-size:12px;color:#94a3b8;padding:12px 0">背包空空如也~ 在任务栏挂机刷关掉落宝箱，开箱即可获得 8 阶随机词条神装！</p>`}
@@ -676,7 +691,7 @@
       const curHero = heroList.find((h) => h.id === selectedHeroId) || heroList[0];
       const st = curHero?.stats || {};
       const bagByUid = Object.fromEntries(lootBag.map((g) => [g.uid, g]));
-      const slotLabels = [["weapon", "⚔️ 武器"], ["armor", "🛡️ 护甲"], ["accessory", "💍 饰品"]];
+      const slotLabels = [["weapon", "⚔️ 武器"], ["armor", "🛡️ 护甲"], ["charm", "💍 饰品"]];
       return `
         <div class="card">
           ${subBar}
@@ -705,6 +720,7 @@
                     <div style="font-size:15px;font-weight:800;color:#f6d38b">${curHero.roleIcon} ${curHero.name}</div>
                     <div style="font-size:11px;color:#5ef5d3;margin:2px 0">职业：${curHero.role} · Lv.${curHero.lv} · 战力 ⚔️ ${st.power || 0}</div>
                     <div style="font-size:11px;color:#cfd8ea">技能【${curHero.skillName}】：${curHero.skillDesc}</div>
+                    ${st.setResonance ? `<div style="font-size:11px;color:#fde047;margin-top:3px">✨ ${st.setResonance}</div>` : ""}
                   </div>
                 </div>
                 <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-bottom:10px">
@@ -715,13 +731,16 @@
                   <div class="stat-box">💥 暴击 <b>${st.crit || 0}%</b></div>
                   <div class="stat-box">🔥 爆伤 <b>${st.cdmg || 150}%</b></div>
                 </div>
-                <div style="font-size:11px;color:#f6d38b;font-weight:700;margin-bottom:5px">当前穿戴装备（前往「🎁 宝箱与装备」更换）：</div>
+                <div style="font-size:11px;color:#f6d38b;font-weight:700;margin-bottom:5px;display:flex;justify-content:space-between;align-items:center">
+                  <span>当前穿戴装备：</span>
+                  <button class="sm-btn" id="btn-rl-auto-equip" ${curHero.unlocked ? "" : "disabled"}>⚡ 一键最强穿装</button>
+                </div>
                 <div style="display:flex;flex-direction:column;gap:5px;margin-bottom:10px">
                   ${slotLabels.map(([slot, label]) => {
                     const g = bagByUid[curHero.gear?.[slot]];
                     return `<div class="item-row" style="padding:5px 8px;border-color:${g ? g.rarityColor : "rgba(255,255,255,0.08)"}">
                       <span style="font-size:11px;color:#a7b4cc">${label}</span>
-                      <span style="font-size:11px;color:${g ? g.rarityColor : "#64748b"}">${g ? `[${g.rarityName}] ${g.name} (iLv.${g.ilv})` : "空槽位"}</span>
+                      <span style="font-size:11px;color:${g ? g.rarityColor : "#64748b"}">${g ? `[${g.rarityName}] ${g.name}${g.plus ? ` +${g.plus}` : ""} (iLv.${g.ilv})` : "空槽位"}</span>
                     </div>`;
                   }).join("")}
                 </div>
@@ -733,40 +752,23 @@
         </div>`;
     }
 
-    // --- SUB 4: 12-Node 4-Branch Rune Tree & Relics ---
-    const branches = [
-      { id: "combat", title: "⚔️ 战斗分支" },
-      { id: "econ", title: "💰 经济分支" },
-      { id: "loot", title: "🎁 刷宝分支" },
-      { id: "lingyu", title: "⚡ 灵驭共振分支" },
-    ];
+    // --- SUB 4: Achievements & Stats Hall ---
+    const achs = rl.achievements || [];
     return `
       <div class="card">
         ${subBar}
         <div class="card-title">
-          <span>🧩 局外符文科技树（消耗赛博芯片 🧩 ${rl.chips || 0} 永久变强 · 免费洗点永不卡关）</span>
-          <div style="display:flex;gap:6px">
-            <button class="sm-btn" id="btn-rl-respec">♻️ 免费洗点</button>
-            <button class="sm-btn" id="btn-rl-reset-run">🔄 转生领芯片</button>
-          </div>
+          <span>🏆 赛博猫域成就里程碑（累计击杀 ${rl.totalKills || 0} · 已开箱 ${rl.chestsOpened || 0} · 最高强化 +${rl.maxGearPlus || 0}）</span>
+          <button class="sm-btn" id="btn-rl-reset-run">🔄 转生领芯片</button>
         </div>
-        ${(rl.relicObjs || []).length ? `
-          <div style="margin-bottom:10px;display:flex;gap:5px;flex-wrap:wrap">
-            ${rl.relicObjs.map((r) => `<span class="res-pill" style="font-size:11px">${r.icon} ${r.name}</span>`).join("")}
-          </div>` : ""}
         <div class="list-grid">
-          ${branches.map((br) => `
-            <div style="background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.08);border-radius:10px;padding:8px">
-              <div style="font-size:12px;font-weight:700;color:#f6d38b;margin-bottom:6px">${br.title}</div>
-              ${(rl.runeNodes || []).filter((n) => n.branch === br.id).map((n) => `
-                <div class="item-row" style="margin-bottom:6px;padding:7px">
-                  <div>
-                    <h4>${n.icon} ${n.name} <small style="color:#5ef5d3">Lv.${n.lv}/${n.maxLv}</small></h4>
-                    <p>${n.desc}</p>
-                  </div>
-                  <button class="sm-btn" data-upgrade-rune="${n.id}" ${n.lv >= n.maxLv ? "disabled" : ""}>${n.lv >= n.maxLv ? "满级" : `${n.nextCost}🧩`}</button>
-                </div>
-              `).join("")}
+          ${achs.map((a) => `
+            <div class="item-row" style="border-color:${a.unlocked && !a.claimed ? "#38d9b5" : "rgba(255,255,255,0.08)"}">
+              <div>
+                <h4 style="color:${a.claimed ? "#94a3b8" : a.unlocked ? "#fde047" : "#eef2ff"}">${a.claimed ? "✅" : a.unlocked ? "🏆" : "🔒"} ${a.name}</h4>
+                <p>${a.desc} · 奖励：<b>+${a.gem}💎 +${a.chips}🧩</b></p>
+              </div>
+              <button class="${a.unlocked && !a.claimed ? "gold-btn" : "sm-btn"}" data-claim-ach="${a.id}" ${a.claimed || !a.unlocked ? "disabled" : ""}>${a.claimed ? "已领取" : a.unlocked ? "领取" : "未达成"}</button>
             </div>
           `).join("")}
         </div>
@@ -889,6 +891,20 @@
     document.querySelectorAll("[data-equip-hero-gear]").forEach((el) => {
       el.onclick = () => call("pet:rlEquipHeroGear", selectedHeroId, el.dataset.equipHeroGear);
     });
+    document.querySelectorAll("[data-enhance-hero-gear]").forEach((el) => {
+      el.onclick = () => call("pet:rlEnhanceGear", el.dataset.enhanceHeroGear);
+    });
+    document.querySelectorAll("[data-reforge-hero-gear]").forEach((el) => {
+      el.onclick = () => call("pet:rlReforgeGear", el.dataset.reforgeHeroGear);
+    });
+    document.querySelectorAll("[data-lock-gear]").forEach((el) => {
+      el.onclick = () => call("pet:rlToggleLockGear", el.dataset.lockGear);
+    });
+    document.querySelectorAll("[data-claim-ach]").forEach((el) => {
+      el.onclick = () => call("pet:rlClaimAchievement", el.dataset.claimAch);
+    });
+    if ($("btn-rl-auto-equip")) $("btn-rl-auto-equip").onclick = () => call("pet:rlAutoEquip", selectedHeroId);
+    if ($("btn-open-runes-win")) $("btn-open-runes-win").onclick = () => window.pet.invoke("pet:openRunes");
     document.querySelectorAll("[data-toggle-hero-squad]").forEach((el) => {
       el.onclick = () => {
         const id = el.dataset.toggleHeroSquad;
