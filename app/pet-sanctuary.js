@@ -58,19 +58,173 @@
     return String(Math.round(v));
   }
 
+  // Complete Resource Acquisition Guide with 1-click navigation to every earning screen!
+  const RESOURCE_GUIDES = {
+    trainer: {
+      icon: "🎖️", name: "铲屎官等级",
+      use: "每升级 +50💎 +1🔮，并永久提升语音共振收益与全队上限。",
+      sources: [
+        { text: "每日签到与活跃度任务", label: "去签到", action: { tab: "welfare" } },
+        { text: "任务栏挂机推关与灵猫互动", label: "去推关", action: { tab: "roguelike", sub: "map" } },
+      ],
+    },
+    spirit: {
+      icon: "⚡", name: "灵气",
+      use: "用于灵猫特训（永久增加生命/攻击/防御/速度）与深度养成。",
+      sources: [
+        { text: "使用灵驭语音/文字控电脑（核心来源，每次 +14~22⚡）", label: "去领里程碑", action: { tab: "welfare" } },
+        { text: "每日活跃度与语音任务", label: "去福利", action: { tab: "welfare" } },
+      ],
+    },
+    fish: {
+      icon: "🐟", name: "小鱼干",
+      use: "装备强化（+1~+15）、灵猫喂食/特训/突破、商城道具与鱼干扭蛋。",
+      sources: [
+        { text: "任务栏挂机刷关 & 领取离线挂机收益", label: "去挂机", action: { tab: "roguelike", sub: "map" } },
+        { text: "分解背包中多余的低阶装备", label: "去分解", action: { tab: "roguelike", sub: "chests" } },
+        { text: "派遣灵猫打工赚取稳定鱼干", label: "去打工", action: { tab: "welfare" } },
+      ],
+    },
+    gem: {
+      icon: "💎", name: "星灵晶",
+      use: "高级灵猫扭蛋、灵猫进化突破与稀有商城道具。",
+      sources: [
+        { text: "首通精英关 / 章节 Boss 获取高额首通💎", label: "去推关", action: { tab: "roguelike", sub: "map" } },
+        { text: "领取赛博猫域生涯成就奖励", label: "去成就", action: { tab: "roguelike", sub: "ach" } },
+        { text: "每日签到、活跃宝箱与语音里程碑", label: "去福利", action: { tab: "welfare" } },
+      ],
+    },
+    stardust: {
+      icon: "🌟", name: "星尘",
+      use: "装备强化（+1~+15）、装备洗练词条、星尘商店兑换 SSR 与扭蛋券。",
+      sources: [
+        { text: "分解背包多余装备（最核心稳定来源！）", label: "去背包", action: { tab: "roguelike", sub: "chests" } },
+        { text: "领取离线挂机收益产出星尘", label: "去领离线", action: { tab: "roguelike", sub: "map" } },
+        { text: "星穹符文「星尘熔炼」大幅提升分解产出", label: "去符文窗", action: { openRunes: true } },
+      ],
+    },
+    cores: {
+      icon: "🔮", name: "灵核",
+      use: "灵猫突破等级上限（20→40→60→80→100级）的珍贵核心。",
+      sources: [
+        { text: "击杀精英与章节 Boss 概率掉落（可用符文增幅）", label: "去打Boss", action: { tab: "roguelike", sub: "map" } },
+        { text: "点亮「灵核探测」符文提升 Boss 爆率", label: "去符文窗", action: { openRunes: true } },
+        { text: "活跃度宝箱与星尘商店兑换", label: "去兑换", action: { tab: "welfare" } },
+      ],
+    },
+    tickets: {
+      icon: "🎫", name: "扭蛋券",
+      use: "免费抽取高级灵猫池（1 张等价 160💎）。",
+      sources: [
+        { text: "每日 7 日签到与活跃度 100 宝箱", label: "去福利", action: { tab: "welfare" } },
+        { text: "使用灵驭语音里程碑奖励 & 星尘商店兑换", label: "去兑换", action: { tab: "welfare" } },
+        { text: "前往扭蛋商店十连抽 SSR/UR 灵猫", label: "去抽卡", action: { tab: "gacha" } },
+      ],
+    },
+    chips: {
+      icon: "🧩", name: "赛博芯片",
+      use: "在「独立星穹符文殿堂」点亮 33 节点星轨，永久倍增战力、爆率与收益。",
+      sources: [
+        { text: "刷关首通 + 每日首胜 5 关双倍芯片奖励", label: "去刷关", action: { tab: "roguelike", sub: "map" } },
+        { text: "领取成就里程碑大额芯片奖励", label: "去成就", action: { tab: "roguelike", sub: "ach" } },
+        { text: "打开独立星穹符文窗点亮「芯片超采」", label: "开符文窗", action: { openRunes: true } },
+      ],
+    },
+  };
+
+  let activeGuideKey = null;
+  let guideHoverTimer = null;
+  let guideHideTimer = null;
+
+  function closeResourceGuide() {
+    activeGuideKey = null;
+    const pop = document.getElementById("res-guide-pop");
+    if (pop) pop.remove();
+  }
+
+  function showResourceGuide(key, anchorEl) {
+    const info = RESOURCE_GUIDES[key];
+    if (!info) return;
+    activeGuideKey = key;
+    clearTimeout(guideHideTimer);
+    let pop = document.getElementById("res-guide-pop");
+    if (!pop) {
+      pop = document.createElement("div");
+      pop.id = "res-guide-pop";
+      pop.className = "res-guide-pop";
+      pop.addEventListener("mouseenter", () => clearTimeout(guideHideTimer));
+      pop.addEventListener("mouseleave", () => { guideHideTimer = setTimeout(closeResourceGuide, 260); });
+      document.body.appendChild(pop);
+    }
+    if (anchorEl) {
+      const r = anchorEl.getBoundingClientRect();
+      const left = Math.max(12, Math.min(window.innerWidth - 356, r.left - 80));
+      pop.style.left = `${left}px`;
+      pop.style.right = "auto";
+      pop.style.top = `${Math.round(r.bottom + 6)}px`;
+    }
+    pop.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:5px">
+        <b style="font-size:13.5px;color:#f6d38b">${info.icon} ${info.name} · 获取指引</b>
+        <button class="sm-btn" id="close-res-guide" style="padding:1px 6px;font-size:10px">✕</button>
+      </div>
+      <div style="font-size:11px;color:#a7b4cc;margin-bottom:6px;line-height:1.4">用途：${info.use}</div>
+      ${info.sources.map((s, idx) => `
+        <div class="res-guide-src">
+          <span style="color:#eef2ff;line-height:1.35">${idx + 1}. ${s.text}</span>
+          <button class="gold-btn" style="padding:3px 8px;font-size:10.5px;white-space:nowrap;flex-shrink:0" data-guide-go="${idx}">${s.label} →</button>
+        </div>
+      `).join("")}`;
+    pop.querySelector("#close-res-guide").onclick = closeResourceGuide;
+    pop.querySelectorAll("[data-guide-go]").forEach((btn) => {
+      btn.onclick = () => {
+        const act = info.sources[Number(btn.dataset.guideGo)]?.action;
+        closeResourceGuide();
+        if (!act) return;
+        if (act.openRunes) {
+          window.pet.invoke("pet:openRunes");
+        } else {
+          if (act.tab) tab = act.tab;
+          if (act.sub) rlSub = act.sub;
+          render();
+          toast(`✨ 已为你引导至「${info.name}」获取界面！`);
+        }
+      };
+    });
+  }
+
   function renderHeader() {
     if (!snap) return;
     window.petAudio?.sync({ bgm: false, sfx: snap.roguelike?.soundEnabled !== false, intense: false });
     const c = snap.currencies;
+    const chips = snap.roguelike?.chips || 0;
     $("res-strip").innerHTML = `
-      <span class="res-pill" style="border-color:rgba(56,217,181,0.45)">🎖️ 铲屎官 <b>Lv.${snap.trainerLv || 1}</b></span>
-      <span class="res-pill" title="使用灵驭语音/文字控电脑获得">⚡ <b>${c.spirit || 0}</b></span>
-      <span class="res-pill">🐟 <b>${c.fish}</b></span>
-      <span class="res-pill">💎 <b>${c.gem}</b></span>
-      <span class="res-pill">🌟 <b>${c.stardust || 0}</b></span>
-      <span class="res-pill">🔮 <b>${c.cores || 0}</b></span>
-      <span class="res-pill">🎫 <b>${c.tickets}</b></span>
+      <span class="res-pill" data-res-key="trainer" style="border-color:rgba(56,217,181,0.45)" title="点击或悬停查看获取途径">🎖️ <b>Lv.${snap.trainerLv || 1}</b></span>
+      <span class="res-pill" data-res-key="spirit" title="点击或悬停查看获取途径">⚡ <b>${formatNum(c.spirit || 0)}</b></span>
+      <span class="res-pill" data-res-key="fish" title="点击或悬停查看获取途径">🐟 <b>${formatNum(c.fish)}</b></span>
+      <span class="res-pill" data-res-key="gem" title="点击或悬停查看获取途径">💎 <b>${formatNum(c.gem)}</b></span>
+      <span class="res-pill" data-res-key="stardust" title="点击或悬停查看获取途径">🌟 <b>${formatNum(c.stardust || 0)}</b></span>
+      <span class="res-pill" data-res-key="cores" title="点击或悬停查看获取途径">🔮 <b>${formatNum(c.cores || 0)}</b></span>
+      <span class="res-pill" data-res-key="tickets" title="点击或悬停查看获取途径">🎫 <b>${c.tickets}</b></span>
+      <span class="res-pill" data-res-key="chips" style="border-color:rgba(192,132,252,0.45)" title="点击或悬停查看获取途径">🧩 <b>${formatNum(chips)}</b></span>
     `;
+    $("res-strip").querySelectorAll("[data-res-key]").forEach((el) => {
+      el.onclick = (e) => {
+        e.stopPropagation();
+        clearTimeout(guideHoverTimer);
+        if (activeGuideKey === el.dataset.resKey) closeResourceGuide();
+        else showResourceGuide(el.dataset.resKey, el);
+      };
+      el.onmouseenter = () => {
+        clearTimeout(guideHideTimer);
+        clearTimeout(guideHoverTimer);
+        guideHoverTimer = setTimeout(() => showResourceGuide(el.dataset.resKey, el), 380);
+      };
+      el.onmouseleave = () => {
+        clearTimeout(guideHoverTimer);
+        guideHideTimer = setTimeout(closeResourceGuide, 280);
+      };
+    });
     $("toggle-desktop").textContent = snap.desktopVisible ? "桌面小猫：开" : "桌面小猫：关";
   }
 
@@ -1090,6 +1244,9 @@
   });
   $("close-win").onclick = () => window.pet.invoke("pet:closeSanctuary");
   $("toggle-desktop").onclick = () => call("pet:toggleDesktop");
+  document.addEventListener("click", (e) => {
+    if (!e.target.closest("#res-guide-pop") && !e.target.closest("[data-res-key]")) closeResourceGuide();
+  });
 
   window.pet.on("pet:update", (s) => { snap = s; render(); });
   window.pet.on("pet:tab", (nextTab) => {

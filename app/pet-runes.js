@@ -271,6 +271,15 @@
     const res = await call("pet:rlResetRunes");
     if (res) playChime(440, 0.18);
   };
+  const chipPill = $("chip-pill");
+  if (chipPill) {
+    chipPill.style.cursor = "pointer";
+    chipPill.title = "点击查看如何快速获取赛博芯片并前往对应界面";
+    chipPill.onclick = () => {
+      toast("🧩 赛博芯片来源：刷关首通 / 每日5关双倍 / 成就里程碑 / 离线收益 → 已为你打开选图界面！");
+      window.pet.invoke("pet:openSanctuary", "roguelike:map");
+    };
+  }
   $("btn-close").onclick = () => window.pet.invoke("pet:closeRunes");
   window.pet.on("pet:update", (s) => { snap = s; render(); });
   call("pet:state");
