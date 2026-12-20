@@ -21,22 +21,7 @@ const {
   createStuckGuard,
   summarizeSteps,
 } = require("./lingyu/workflow-engine");
-const {
-  isInstantCommitCommand,
-  expectsVisualTransition,
-  smartPostActionCapture,
-  createCycleGuard,
-  createGoalAnchor,
-  extractMilestones,
-  checkLongTaskCompletion,
-  stripCompletionTag,
-} = require("./lingyu/hyperflow");
-const {
-  isPreflightMatch,
-  createPreFlightGate,
-  shouldEscalateToDeepBrain,
-} = require("./lingyu/precognition");
-const { isSemanticIntentCandidate } = require("./lingyu/semantic-radar");
+const { smartPostActionCapture } = require("./lingyu/hyperflow");
 const { cleanVoiceTranscript } = require("./lingyu/voice-optimizer");
 const { takeProviderEnvironment } = require("./providers");
 const { connectorPath } = require("./connector");
@@ -391,10 +376,6 @@ class Subscription {
     this._preemptSeq = 0;
     this._preemptCtrls = new Set();
     this._preheatTurns = new Map(); // threadId -> turnId (silent prompt-cache pre-heat)
-    this.fastThreadId = null;
-    this.fastModelId = null;
-    this.fastTier = null;
-    this.fastTurns = 0;
     if (this._ear) { const fn = this._ear.resolve; this._ear = null; fn(""); }
     this.speech = new Speech(
       () => {
@@ -407,8 +388,7 @@ class Subscription {
       (url, pending) => {
         if (this.closed) return;
         const g = this.generation;
-        const isSpeculating = this.current?.preFlightGate?.state === "speculating";
-        if ((this.current && !isSpeculating) || this.asking) {
+        if (this.current || this.asking) {
           if (this.localVoice) {
             const ctrl = pending?.controller ?? new AbortController();
             const seq = ++this._preemptSeq;
@@ -489,9 +469,6 @@ class Subscription {
           }
         },
       );
-      this.speech.onSpeculative = (specText) => {
-        this._startPreFlight(specText).catch(() => {});
-      };
       ready("whisper", this.request).catch(() => {});
     }
     this.ready = this.start();
@@ -525,9 +502,6 @@ class Subscription {
           }
         },
       );
-      this.speech.onSpeculative = (specText) => {
-        this._startPreFlight(specText).catch(() => {});
-      };
       ready("whisper", this.request).catch(() => {});
     }
     // Recheck the live account catalog before requesting higher usage.
@@ -536,22 +510,8 @@ class Subscription {
     this.selected?.(model.id);
     this.modelId = model.id;
     this.turns = 0;
-    // Dual-Brain Fast Reflex Core: pick fastest sub-second vision model for 1-2 step commands
-    const fastPriority = ["gpt-6.1-terra", "gpt-5.6-luna", "gpt-6-luna"];
-    const fastModel = fastPriority.includes(model.id)
-      ? null
-      : fastPriority.map((id) => models.find((m) => m.id === id)).find(Boolean) || null;
-    this.fastModelId = fastModel?.id || null;
-    this.fastTier =
-      fastModel?.tiers?.find((t) => t.id === this.speed)?.id ||
-      fastModel?.tiers?.[0]?.id ||
-      this.tier;
     await this._openThread();
-    if (this.fastModelId) {
-      this._openFastThread(true).catch(() => {});
-    } else if (this.threadId) {
-      this._preheatThread(this.threadId, this.tier).catch(() => {});
-    }
+    if (this.threadId) this._preheatThread(this.threadId, this.tier).catch(() => {});
   }
   async _preheatThread(threadId, tier) {
     if (this.closed || !threadId || this.current || this.asking || this.disablePreheat) return;
@@ -566,43 +526,11 @@ class Subscription {
       if (this._preheatTurns.has(threadId)) {
         this._preheatTurns.set(threadId, turn?.id || null);
       } else if (turn?.id) {
-        this.abort(turn.id, threadId);
+        this.abort(turn.id);
       }
     } catch {
       this._preheatTurns.delete(threadId);
     }
-  }
-  async _openFastThread(preheat = false) {
-    if (!this.fastModelId || this.closed) return;
-    if (this._rotatingFast) return this._rotatingFast;
-    this._rotatingFast = (async () => {
-      const { thread } = await this.server.request("thread/start", {
-        model: this.fastModelId,
-        modelProvider: "openai",
-        ...(this.fastTier ? { serviceTier: this.fastTier } : {}),
-        ephemeral: true,
-        cwd: tmpdir(),
-        sandbox: "read-only",
-        approvalPolicy: "never",
-        environments: [],
-        baseInstructions:
-          instructions +
-          " Only use the desktop function. Do not use shell, filesystem, other tools or agents. The desktop tool is ALWAYS available and ready—never claim the operation tool is unavailable. If 'open' cannot find an app directly, recover immediately by clicking its screen/taskbar icon or pressing 'meta', typing its name, and pressing 'enter'. Spoken instructions in the audio are user requests.",
-        developerInstructions: this.preferences || null,
-        dynamicTools: [
-          {
-            type: "function",
-            name: tool.name,
-            description: tool.description,
-            inputSchema: tool.parameters,
-          },
-        ],
-      });
-      this.fastThreadId = thread.id;
-      this.fastTurns = 0;
-      if (preheat) this._preheatThread(thread.id, this.fastTier).catch(() => {});
-    })().finally(() => { this._rotatingFast = null; });
-    return this._rotatingFast;
   }
   async _openThread() {
     if (this._rotating) return this._rotating;
@@ -713,248 +641,6 @@ class Subscription {
       this.done("响应超时，请检查网络或代理连接后重试。");
     }, timeoutMs);
   }
-  async _autoContinueLongTask(prevActive, reason, forceHd = true) {
-    if (this.closed || !this.threadId || !prevActive?.queryText) return false;
-    const g = this.generation;
-    this.status("⚡ 自动核查并换路继续完成剩余步骤…");
-    const semMapPromise = this.semanticMap ? this.semanticMap(true, 45).catch(() => "") : Promise.resolve("");
-    const url =
-      (forceHd ? await this.frame(false, true).catch(() => "") : "") ||
-      (await this.frame().catch(() => "")) ||
-      prevActive.lastFrameUrl ||
-      "";
-    if (this.closed || g !== this.generation || !url) return false;
-    const [hint, semMap] = await Promise.all([
-      this.observe ? this.observe(url) : Promise.resolve(""),
-      semMapPromise,
-    ]);
-    if (this.closed || g !== this.generation) return false;
-    const contPrompt = `【长任务自动续推】${reason}\n原始总目标：「${prevActive.queryText}」\n请直接基于最新截图继续执行尚未完成的步骤，全部完成后再回复并附 [ALL_DONE]！`;
-    const input = [
-      { type: "image", url },
-      ...(hint ? [{ type: "text", text: hint, text_elements: [] }] : []),
-      ...(semMap ? [{ type: "text", text: semMap, text_elements: [] }] : []),
-      { type: "text", text: contPrompt, text_elements: [] },
-    ];
-    const nextTurn = {
-      ...prevActive,
-      id: null,
-      threadId: this.threadId,
-      isFastBrain: false,
-      autoContinueCount: (prevActive.autoContinueCount || 0) + 1,
-      reply: "",
-      pending: false,
-      lastFrame: frameHash(url),
-      lastFrameUrl: url,
-      stepFrameUrl: url,
-      lastStepAt: performance.now(),
-    };
-    this.current = nextTurn;
-    this._armTurnWatchdog(nextTurn, this.turnTimeoutMs || 45000);
-    try {
-      const { turn } = await this.server.request("turn/start", {
-        threadId: this.threadId,
-        input,
-        effort: "low",
-        ...(this.tier ? { serviceTierForTurn: this.tier } : {}),
-      });
-      if (this.closed || g !== this.generation || this.current !== nextTurn) {
-        this._clearTurnWatchdog(nextTurn);
-        if (this.current === nextTurn) this.current = null;
-        if (turn?.id) this.abort(turn.id, this.threadId);
-        return false;
-      }
-      nextTurn.id = turn.id;
-      return true;
-    } catch {
-      this._clearTurnWatchdog(nextTurn);
-      if (this.current === nextTurn) this.current = null;
-      return false;
-    }
-  }
-  async _escalateToDeepBrain(failedActive, reason) {
-    if (this.closed || !this.threadId || !failedActive?.queryText) return false;
-    const g = this.generation;
-    if (failedActive.id) this.abort(failedActive.id, failedActive.threadId);
-    this._clearTurnWatchdog(failedActive);
-    this.current = null;
-    this.status("🧠 旗舰大脑高清精准接管…");
-    if (this._rotating) await this._rotating.catch(() => {});
-    if (this.closed || g !== this.generation) return false;
-    if (this._preheatTurns.has(this.threadId)) {
-      const preTid = this._preheatTurns.get(this.threadId);
-      this._preheatTurns.delete(this.threadId);
-      if (preTid) this.abort(preTid, this.threadId);
-    }
-    const semMapPromise = this.semanticMap ? this.semanticMap(true, 45).catch(() => "") : Promise.resolve("");
-    const hdUrl =
-      (await this.frame(false, true).catch(() => "")) ||
-      (await this.frame().catch(() => "")) ||
-      failedActive.lastFrameUrl ||
-      "";
-    if (this.closed || g !== this.generation || !hdUrl) return false;
-    const [hint, semMap] = await Promise.all([
-      this.observe ? this.observe(hdUrl) : Promise.resolve(""),
-      semMapPromise,
-    ]);
-    if (this.closed || g !== this.generation) return false;
-    const promptText = `${failedActive.queryText}\n（【旗舰高清精准接管】${reason} 请务必仔细核对高清截图并彻底完成任务！）`;
-    const input = [
-      { type: "image", url: hdUrl },
-      ...(hint ? [{ type: "text", text: hint, text_elements: [] }] : []),
-      ...(semMap
-        ? [{ type: "text", text: semMap + "\n优先直接照抄上面活体控件精确(x,y)一次性完成；连续步骤单次打包发完！", text_elements: [] }]
-        : []),
-      { type: "text", text: promptText, text_elements: [] },
-    ];
-    const deepTurn = {
-      id: null,
-      threadId: this.threadId,
-      isFastBrain: false,
-      escalated: true,
-      everChangedScreen: false,
-      lastStepsExpectedChange: false,
-      reply: "",
-      rounds: 0,
-      maxRounds: 60,
-      longTask: Boolean(failedActive.longTask),
-      stuckGuard: createStuckGuard(longTask ? 6 : 5),
-      cycleGuard: createCycleGuard(longTask ? 5 : 3),
-      goalAnchor: createGoalAnchor(failedActive.queryText, 3),
-      lastFrame: frameHash(hdUrl),
-      lastFrameUrl: hdUrl,
-      frameChanged: false,
-      queryText: failedActive.queryText,
-      initialUrl: hdUrl,
-      stepCount: 0,
-      singleStep: null,
-      isCombo: Boolean(failedActive.isCombo),
-      seqSteps: [],
-      seqDirty: true,
-      stepFrameUrl: hdUrl,
-      lastStepAt: performance.now(),
-    };
-    this.current = deepTurn;
-    this._armTurnWatchdog(deepTurn, this.turnTimeoutMs || 45000);
-    try {
-      const { turn } = await this.server.request("turn/start", {
-        threadId: this.threadId,
-        input,
-        effort: "low",
-        ...(this.tier ? { serviceTierForTurn: this.tier } : {}),
-      });
-      if (this.closed || g !== this.generation || this.current !== deepTurn) {
-        this._clearTurnWatchdog(deepTurn);
-        if (this.current === deepTurn) this.current = null;
-        if (turn?.id) this.abort(turn.id, this.threadId);
-        return false;
-      }
-      deepTurn.id = turn.id;
-      return true;
-    } catch {
-      this._clearTurnWatchdog(deepTurn);
-      if (this.current === deepTurn) this.current = null;
-      return false;
-    }
-  }
-  _abortPreFlight() {
-    const pf = this.current;
-    if (!pf?.preFlightGate) return;
-    pf.preFlightGate.abort();
-    this._clearTurnWatchdog(pf);
-    if (pf.id) this.abort(pf.id, pf.threadId);
-    this.current = null;
-  }
-  async _startPreFlight(specText) {
-    if (
-      this.closed ||
-      this.current ||
-      this.asking ||
-      this.disablePreFlight ||
-      !this.fastThreadId ||
-      this._preheatTurns.has(this.fastThreadId)
-    ) {
-      return;
-    }
-    const clean = String(specText || "").trim();
-    if (clean.length < 4 || clean.length > 48) return;
-    if (
-      isInstantCommitCommand(clean) ||
-      isLongTask(clean) ||
-      isCardCommand(clean) ||
-      isSemanticIntentCandidate(clean) ||
-      this.shortcuts?.match(clean, this.language) ||
-      this.hasSequence?.(clean)
-    ) {
-      return;
-    }
-    const g = this.generation;
-    const ps = this._preShot;
-    const url =
-      (ps && performance.now() - ps.at < 900 ? await ps.promise.catch(() => "") : "") ||
-      (await this.frame().catch(() => ""));
-    if (this.closed || g !== this.generation || this.current || this.asking || !url) return;
-    const semMap = this.semanticMap ? await this.semanticMap(false, 35).catch(() => "") : "";
-    if (this.closed || g !== this.generation || this.current || this.asking) return;
-    const gate = createPreFlightGate();
-    const activeThreadId = this.fastThreadId;
-    const pendingTurn = {
-      id: null,
-      threadId: activeThreadId,
-      isFastBrain: true,
-      escalated: false,
-      everChangedScreen: false,
-      lastStepsExpectedChange: false,
-      preFlightGate: gate,
-      preFlightText: clean,
-      reply: "",
-      rounds: 0,
-      maxRounds: 20,
-      longTask: false,
-      stuckGuard: createStuckGuard(longTask ? 6 : 5),
-      cycleGuard: createCycleGuard(longTask ? 5 : 3),
-      goalAnchor: null,
-      lastFrame: frameHash(url),
-      lastFrameUrl: url,
-      frameChanged: false,
-      queryText: clean,
-      initialUrl: url,
-      stepCount: 0,
-      singleStep: null,
-      isCombo: false,
-      seqSteps: [],
-      seqDirty: false,
-      stepFrameUrl: url,
-      lastStepAt: performance.now(),
-    };
-    this.current = pendingTurn;
-    this._armTurnWatchdog(pendingTurn, this.turnTimeoutMs || 45000);
-    try {
-      const { turn } = await this.server.request("turn/start", {
-        threadId: activeThreadId,
-        input: [
-          { type: "image", url },
-          ...(semMap
-        ? [{ type: "text", text: semMap + "\n优先直接照抄上面活体控件精确(x,y)一次性完成；连续步骤单次打包发完！", text_elements: [] }]
-        : []),
-          { type: "text", text: clean, text_elements: [] },
-        ],
-        effort: "low",
-        ...(this.fastTier ? { serviceTierForTurn: this.fastTier } : {}),
-      });
-      if (this.closed || g !== this.generation || this.current !== pendingTurn || gate.state === "aborted") {
-        this._clearTurnWatchdog(pendingTurn);
-        if (this.current === pendingTurn) this.current = null;
-        if (turn?.id) this.abort(turn.id, activeThreadId);
-        return;
-      }
-      pendingTurn.id = turn.id;
-    } catch {
-      gate.abort();
-      this._clearTurnWatchdog(pendingTurn);
-      if (this.current === pendingTurn) this.current = null;
-    }
-  }
   _runAsk(text, url, pending, g) {
     this.asking = true;
     this.ask(text, url, pending)
@@ -1031,22 +717,9 @@ class Subscription {
       );
       if (this.closed || g !== this.generation) return;
       this.voiceTurn = null;
-      if (!text) {
-        this._abortPreFlight();
-        return noTranscript(this);
-      }
+      if (!text) return noTranscript(this);
       this.partial?.(text);
       audio = null;
-    }
-    // Pre-Cognition Commit Gate: if speculative Fast-Brain turn is already in flight
-    // for this EXACT confirmed utterance, commit immediately -> 0.4s-0.75s perceived latency!
-    if (this.current?.preFlightGate) {
-      if (!audio && typeof text === "string" && isPreflightMatch(this.current.preFlightText, text)) {
-        this.status("Thinking…");
-        this.current.preFlightGate.commit();
-        return;
-      }
-      this._abortPreFlight();
     }
     if (!audio && typeof text === "string" && text.trim()) {
       // STRICT FASTEST-FIRST ORDER: 0.01ms shortcuts -> 3ms window focus -> 0.05ms workflow -> 0.18ms cache -> UIA/OCR
@@ -1162,7 +835,6 @@ class Subscription {
             return this.done(`连放完成 (${seq.steps.length}步) · ` + text);
           }
           this.reportSequence?.(seq.key, false);
-          // Seamless self-healing handoff to cloud from the exact failed step!
           if (failedAt > 0) {
             text = `${text}（续接：本地已自动完成前 ${failedAt}/${seq.steps.length} 步：${doneDesc.join(" → ")}；第 ${failedAt + 1} 步界面未匹配，请直接基于当前最新截图继续完成剩余部分，切勿重复已完成步骤！）`;
           }
@@ -1253,9 +925,7 @@ class Subscription {
     const input = [
       { type: "image", url },
       ...(hint ? [{ type: "text", text: hint, text_elements: [] }] : []),
-      ...(semMap
-        ? [{ type: "text", text: semMap + "\n优先直接照抄上面活体控件精确(x,y)一次性完成；连续步骤单次打包发完！", text_elements: [] }]
-        : []),
+      ...(semMap ? [{ type: "text", text: semMap, text_elements: [] }] : []),
       audio
         ? { type: "audio", url: audio }
         : {
@@ -1269,8 +939,7 @@ class Subscription {
                   : `（底部0-1000标尺：黄字=x，青字=y。直读牌左上角黄字x点击，勿估算！${playHint ? `「出牌」按钮约(${playHint.x},${playHint.y})。` : ""}若见「取消托管」先点掉再出牌。）`;
               }
               if (longTask && !isCardCmd) {
-                const ga0 = createGoalAnchor(text, 3);
-                t += ga0.checklistPrompt();
+                t += "（长任务/工作流模式：请分步稳健推进直至目标全部完成；确定连续动作可单次打包最多4步以减少等待。）";
               }
               if (!isCardCmd && this.listMinimized) {
                 const mins = this.listMinimized();
@@ -1283,40 +952,19 @@ class Subscription {
     ];
     if (this._rotating) await this._rotating.catch(() => {});
     if (this.closed || g !== this.generation) return;
-    // Dual-Brain Routing: use sub-second Fast Reflex Brain (gpt-6.1-terra / gpt-5.6-luna)
-    // for ordinary 1-2 step commands when preheated & idle; keep Deep Brain for long tasks & card games!
-    const useFastBrain = Boolean(
-      this.fastThreadId &&
-        !this._preheatTurns.has(this.fastThreadId) &&
-        !longTask &&
-        !isCardCmd &&
-        !audio,
-    );
-    const activeThreadId = useFastBrain ? this.fastThreadId : this.threadId;
-    const activeTier = useFastBrain ? this.fastTier : this.tier;
-    // If primary thread is still finishing a silent preheat ping, abort it cleanly before user turn
-    if (this._preheatTurns.has(activeThreadId)) {
-      const preTid = this._preheatTurns.get(activeThreadId);
-      this._preheatTurns.delete(activeThreadId);
-      if (preTid) this.abort(preTid, activeThreadId);
+    if (this._preheatTurns.has(this.threadId)) {
+      const preTid = this._preheatTurns.get(this.threadId);
+      this._preheatTurns.delete(this.threadId);
+      if (preTid) this.abort(preTid);
     }
     // Pre-arm this.current BEFORE turn/start resolves so fast item/tool/call events never race & get rejected!
     const pendingTurn = {
       id: null,
-      threadId: activeThreadId,
-      isFastBrain: useFastBrain,
-      escalated: false,
-      everChangedScreen: false,
-      lastStepsExpectedChange: false,
       reply: "",
       rounds: 0,
       maxRounds: longTask ? 120 : 50,
       longTask,
-      milestones: longTask ? extractMilestones(text) : [],
-      autoContinueCount: 0,
-      stuckGuard: createStuckGuard(longTask ? 6 : 5),
-      cycleGuard: createCycleGuard(longTask ? 5 : 3),
-      goalAnchor: longTask ? createGoalAnchor(text, 3) : null,
+      stuckGuard: createStuckGuard(5),
       lastFrame: frameHash(url),
       lastFrameUrl: url,
       frameChanged: false,
@@ -1335,10 +983,10 @@ class Subscription {
     let turn;
     try {
       ({ turn } = await this.server.request("turn/start", {
-        threadId: activeThreadId,
+        threadId: this.threadId,
         input,
         effort: "low",
-        ...(activeTier ? { serviceTierForTurn: activeTier } : {}),
+        ...(this.tier ? { serviceTierForTurn: this.tier } : {}),
       }));
     } catch (e) {
       this._clearTurnWatchdog(pendingTurn);
@@ -1348,7 +996,7 @@ class Subscription {
     if (g !== this.generation || this.closed) {
       this._clearTurnWatchdog(pendingTurn);
       if (this.current === pendingTurn) this.current = null;
-      this.abort(turn.id, activeThreadId);
+      this.abort(turn.id);
       return;
     }
     pendingTurn.id = turn.id;
@@ -1368,35 +1016,21 @@ class Subscription {
       }
       return;
     }
-    // Silently consume background prompt-cache pre-heat events
     if (p?.threadId && this._preheatTurns.has(p.threadId)) {
       if (id != null) this.server.send({ id, result: { success: false, contentItems: [] } });
       if (method === "turn/completed" || method === "turn/failed") {
         this._preheatTurns.delete(p.threadId);
-        // Once Fast Brain is pre-heated, silently pre-heat Deep Brain too so long tasks also have 0 cold start!
-        if (
-          p.threadId === this.fastThreadId &&
-          this.threadId &&
-          !this._deepPreheated &&
-          !this.current &&
-          !this.asking &&
-          !this.closed
-        ) {
-          this._deepPreheated = true;
-          this._preheatThread(this.threadId, this.tier).catch(() => {});
-        }
       }
       return;
     }
     const active = this.current;
-    const activeThreadId = active?.threadId || this.threadId;
     const incomingTurnId = p?.turnId || p?.turn?.id;
-    if (active && active.id === null && p?.threadId === activeThreadId && incomingTurnId) {
+    if (active && active.id === null && p?.threadId === this.threadId && incomingTurnId) {
       active.id = incomingTurnId;
     }
     if (
       !active ||
-      p?.threadId !== activeThreadId ||
+      p?.threadId !== this.threadId ||
       (active.id && incomingTurnId && incomingTurnId !== active.id)
     ) {
       if (id != null)
@@ -1424,13 +1058,6 @@ class Subscription {
       this._armTurnWatchdog(active, this.turnTimeoutMs || 45000);
     }
     if (method === "item/tool/call") {
-      if (active.preFlightGate && active.preFlightGate.state !== "committed") {
-        const committed = await active.preFlightGate.waitForCommit();
-        if (!committed || this.current !== active || this.closed) {
-          if (id != null) this.server.send({ id, result: { success: false, contentItems: [] } });
-          return;
-        }
-      }
       this._clearTurnWatchdog(active);
       if (active.pending || id == null || active.seen?.has(id))
         throw Error("Paused · Duplicate or overlapping tool request.");
@@ -1474,9 +1101,7 @@ class Subscription {
           result = await this.act(validate(snapped));
         }
         this.recordWorkflowAction?.(steps);
-        const stepSummary = summarizeSteps(steps);
-        active.goalAnchor?.record(stepSummary);
-        if (active.longTask) this.longTask?.recordRound(active.rounds, stepSummary);
+        if (active.longTask) this.longTask?.recordRound(active.rounds, summarizeSteps(steps));
       } catch (e) {
         if (this.current !== active) return;
         const msg = e?.message || "Action failed.";
@@ -1507,30 +1132,12 @@ class Subscription {
       const hash = frameHash(imageUrl);
       const delta = this.frameDelta?.(active.lastFrameUrl, imageUrl);
       const unchanged = Boolean((hash && hash === active.lastFrame) || delta?.unchanged);
-      if (!unchanged && imageUrl) active.everChangedScreen = true;
-      active.lastStepsExpectedChange = expectsVisualTransition(steps);
       const stuck = active.stuckGuard?.observe(Boolean(unchanged));
-      const cycle = active.cycleGuard?.observe(steps, hash || (unchanged ? active.lastFrame : ""));
-      if (
-        active.isFastBrain &&
-        !active.escalated &&
-        (stuck?.abort || cycle?.abort || (cycle?.loop && active.rounds >= 2))
-      ) {
+      if (stuck?.abort) {
+        if (active.longTask) this.longTask?.pauseTask(stuck.directive);
         active.pending = false;
-        if (id != null) this.server.send({ id, result: { success: false, contentItems: [] } });
-        const escalated = await this._escalateToDeepBrain(
-          active,
-          cycle?.directive || stuck?.directive || "快速通道遇到障碍或循环，切换高清视觉精准确认",
-        );
-        if (escalated) return;
+        throw Error("Paused · " + stuck.directive);
       }
-      if (stuck?.abort || cycle?.abort) {
-        const stopReason = cycle?.abort ? cycle.directive : stuck.directive;
-        if (active.longTask) this.longTask?.pauseTask(stopReason);
-        active.pending = false;
-        throw Error("Paused · " + stopReason);
-      }
-      const goalHint = active.goalAnchor?.hint(active.rounds, Boolean(cycle?.loop || stuck?.directive)) || "";
       const contentItems = [
         {
           type: "inputText",
@@ -1538,10 +1145,8 @@ class Subscription {
             result || "Executed",
             !unchanged && delta?.regionHint,
             unchanged &&
-              "Fresh screenshot is attached below (screen pixels look similar; inspect carefully and use an alternative click/hotkey/scroll if needed).",
+              "Fresh screenshot is attached below. Inspect carefully and try an alternative step if needed.",
             stuck?.directive,
-            cycle?.directive,
-            goalHint,
             hint,
             semMap,
             active.isCombo && (() => {
@@ -1554,7 +1159,6 @@ class Subscription {
             .join("\n"),
         },
       ];
-      // ALWAYS attach fresh screenshot so the model never asks the user to send screenshots!
       if (imageUrl) contentItems.push({ type: "inputImage", imageUrl });
       const nowMs = performance.now();
       if (!toolOk || this.isUnverified?.()) active.seqDirty = true;
@@ -1594,12 +1198,8 @@ class Subscription {
       if (imageUrl) active.lastFrameUrl = imageUrl;
       this.status(active.longTask ? `⚡ 长任务推进中 · 第 ${active.rounds} 轮…` : "Checking…");
     }
-    if (method === "item/agentMessage/delta" && typeof p.delta === "string") {
-      active.reply += p.delta;
-      if (!active.preFlightGate || active.preFlightGate.state === "committed") {
-        this.status(active.reply);
-      }
-    }
+    if (method === "item/agentMessage/delta" && typeof p.delta === "string")
+      this.status((active.reply += p.delta));
     if (
       method === "item/completed" &&
       p.item?.type === "agentMessage" &&
@@ -1607,23 +1207,13 @@ class Subscription {
     )
       active.reply = p.item.text;
     if (method === "turn/completed") {
-      if (active.preFlightGate && active.preFlightGate.state !== "committed") {
-        const committed = await active.preFlightGate.waitForCommit();
-        if (!committed || this.current !== active || this.closed) return;
-      }
       this._clearTurnWatchdog(active);
       if (active.pending)
         throw Error("ChatGPT ended the turn during an action.");
       this.current = null;
-      if (active.isFastBrain) {
-        this.fastTurns = (this.fastTurns || 0) + 1;
-        if (this.fastTurns >= 10 && !this.queue.length && !this.closed && !this.asking)
-          this._openFastThread(true).catch(() => { this.fastTurns = 8; });
-      } else {
-        this.turns = (this.turns || 0) + 1;
-        if (this.turns >= 10 && !this.queue.length && !this.closed && !this.asking)
-          this._openThread().catch(() => { this.turns = 8; });
-      }
+      this.turns = (this.turns || 0) + 1;
+      if (this.turns >= 10 && !this.queue.length && !this.closed && !this.asking)
+        this._openThread().catch(() => { this.turns = 8; });
       if (this.queue.length && !this.closed) {
         const next = this.queue.shift();
         this._runAsk(next.text, next.url, next.pending, this.generation);
@@ -1635,32 +1225,17 @@ class Subscription {
         this.done(msg);
         return;
       }
-      // Post-Action Visual Completion Guard: if Fast Brain missed silently or gave up,
-      // auto-escalate once to flagship Deep Brain with HD 1600px screenshot!
-      const esc = shouldEscalateToDeepBrain(active);
-      if (esc.escalate && !this.closed && this.threadId) {
-        const ok = await this._escalateToDeepBrain(active, esc.reason);
-        if (ok) return;
-      }
-      // Anti-Premature-Stop & Anti-Give-Up Gate: never stop halfway or say "未能完成"!
-      const ltCheck = checkLongTaskCompletion(active);
-      if (!ltCheck.complete && !this.closed && this.threadId) {
-        const contOk = await this._autoContinueLongTask(active, ltCheck.reason, Boolean(ltCheck.forceHd));
-        if (contOk) return;
-      }
       if (active.longTask) this.longTask?.completeTask();
       if (active.stepCount === 1 && active.singleStep && active.queryText && active.initialUrl)
         this.remember?.(active.queryText, active.singleStep, active.initialUrl);
       else if (!active.seqDirty && active.seqSteps?.length >= 2 && active.queryText)
         this.rememberSequence?.(active.queryText, active.seqSteps);
-      this.done(stripCompletionTag(active.reply) || "Done");
+      this.done(active.reply || "Done");
     }
   }
-  abort(turnId, threadId = null) {
-    const tid = threadId || this.current?.threadId || this.threadId;
-    if (!tid || !turnId) return;
+  abort(turnId) {
     this.server
-      .request("turn/interrupt", { threadId: tid, turnId })
+      .request("turn/interrupt", { threadId: this.threadId, turnId })
       .catch(() => {});
   }
   interrupt() {
@@ -1677,7 +1252,6 @@ class Subscription {
     this.voiceTurn = null;
     this.speech.reset();
     if (this.current) {
-      this.current.preFlightGate?.abort();
       this._clearTurnWatchdog(this.current);
       this.abort(this.current.id);
     }
@@ -1698,10 +1272,7 @@ class Subscription {
     this.voiceTurn?.abort();
     this.voiceTurn = null;
     this.speech.reset();
-    if (this.current) {
-      this.current.preFlightGate?.abort();
-      this._clearTurnWatchdog(this.current);
-    }
+    if (this.current) this._clearTurnWatchdog(this.current);
     this._preheatTurns.clear();
     this.current = null;
     this.server.close();

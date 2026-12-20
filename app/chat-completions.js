@@ -9,11 +9,7 @@ const {
   createStuckGuard,
   summarizeSteps,
 } = require("./lingyu/workflow-engine");
-const {
-  smartPostActionCapture,
-  createCycleGuard,
-  createGoalAnchor,
-} = require("./lingyu/hyperflow");
+const { smartPostActionCapture } = require("./lingyu/hyperflow");
 const { isEmergencyStop } = require("./lingyu/voice-optimizer");
 
 // This check only adds a hint to the displayed answer. Some gateways leave
@@ -262,8 +258,6 @@ class ChatCompletions {
       const longTask = typeof text === "string" && isLongTask(text);
       const maxRounds = longTask ? 80 : 30;
       const stuckGuard = createStuckGuard(5);
-      const cycleGuard = createCycleGuard(3);
-      const goalAnchor = longTask ? createGoalAnchor(text, 3) : null;
       let lastFrameHash = "";
       let lastFrameUrl = "";
       let lastSteps = null;
@@ -301,15 +295,12 @@ class ChatCompletions {
           lastFrameHash = curHash;
           if (url) lastFrameUrl = url;
           const stuck = i > 0 ? stuckGuard.observe(unchanged) : { abort: false, directive: "" };
-          const cycle = i > 0 ? cycleGuard.observe(lastSteps, curHash || (unchanged ? lastFrameHash : "")) : { loop: false, abort: false, directive: "" };
-          if (stuck.abort || cycle.abort) {
-            const stopReason = cycle.abort ? cycle.directive : stuck.directive;
-            if (longTask) this.longTask?.pauseTask(stopReason);
-            this.done("Paused · " + stopReason);
+          if (stuck.abort) {
+            if (longTask) this.longTask?.pauseTask(stuck.directive);
+            this.done("Paused · " + stuck.directive);
             return;
           }
-          const goalHint = goalAnchor?.hint(i, Boolean(cycle.loop || stuck.directive)) || "";
-          const ledgerHint = longTask && !goalHint && ledger.length >= 4 ? `【已执行账本】${ledger.slice(-6).join(" → ")}` : "";
+          const ledgerHint = longTask && ledger.length >= 4 ? `【已执行账本】${ledger.slice(-6).join(" → ")}` : "";
           const content = [
             i
               ? {
@@ -317,9 +308,7 @@ class ChatCompletions {
                   text: [
                     unchanged ? "Fresh screenshot is unchanged. Refer to the last image." : "Updated screen after your actions.",
                     !unchanged && delta?.regionHint,
-                    goalHint,
                     ledgerHint,
-                    cycle.directive,
                     stuck.directive,
                   ]
                     .filter(Boolean)
@@ -328,7 +317,7 @@ class ChatCompletions {
               : prompt,
             ...(hint ? [{ type: "text", text: hint }] : []),
             ...(semMap ? [{ type: "text", text: semMap }] : []),
-            // Always attach fresh screenshot so the model never asks the user to send screenshots
+            // Always attach fresh screenshot so the model never asks the user for screenshots
             ...(url ? [{ type: "image_url", image_url: { url } }] : []),
           ];
           messages.push({ role: "user", content });
@@ -436,7 +425,6 @@ class ChatCompletions {
           singleStep = totalSteps === 1 && validSteps.length === 1 ? validSteps[0] : null;
           this.recordWorkflowAction?.(snapped);
           const sum = summarizeSteps(snapped);
-          goalAnchor?.record(sum);
           if (sum) {
             ledger.push(sum);
             if (ledger.length > 20) ledger.shift();

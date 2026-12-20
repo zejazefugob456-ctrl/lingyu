@@ -4,7 +4,6 @@ const {
   computeAdaptivePauseBlocks,
   isEmergencyStop,
 } = require("./lingyu/voice-optimizer");
-const { isInstantCommitCommand } = require("./lingyu/hyperflow");
 let speechGuard = null;
 function setSpeechGuard(fn) {
   speechGuard = typeof fn === "function" ? fn : null;
@@ -144,16 +143,11 @@ class Speech {
       }
       if (loud) this.voicedBlocks++;
       this.quiet = loud ? 0 : this.quiet + 1;
-      let pauseLimit = this.recognize
+      const pauseLimit = this.recognize
         ? computeAdaptivePauseBlocks(this.voicedBlocks, this.lastPartial, this.pauseBlocks)
         : this.pauseBlocks;
-      // HyperFlow Instant-Commit EOU: once speculative ASR has resolved an unambiguous
-      // standalone command, commit at 100ms tail silence instead of waiting 140-180ms!
-      if (this.pending?.resolved && isInstantCommitCommand(this.lastPartial)) {
-        pauseLimit = Math.min(pauseLimit, 5);
-      }
       const specAt = this.recognize
-        ? Math.min(pauseLimit - 2, (this.voicedBlocks || 0) <= 35 ? 3 : 6)
+        ? Math.min(pauseLimit - 2, (this.voicedBlocks || 0) <= 35 ? 5 : 7)
         : Math.max(4, pauseLimit - 4);
       // Hide the bar while waiting for the end of speech. Pre-transcribe &
       // pre-capture start here so both finish before pauseLimit.
@@ -171,16 +165,9 @@ class Speech {
           const pending = { controller };
           pending.result = this.recognize(clip, controller.signal)
             .then((txt) => {
-              pending.resolved = true;
               if (txt) {
                 const cleaned = cleanVoiceTranscript(txt);
-                if (cleaned) {
-                  this.lastPartial = cleaned;
-                  pending.text = cleaned;
-                  if (this.pending === pending && !controller.signal.aborted) {
-                    this.onSpeculative?.(cleaned);
-                  }
-                }
+                if (cleaned) this.lastPartial = cleaned;
               }
               return txt;
             })
@@ -218,9 +205,7 @@ class Speech {
             return;
           }
         }
-        // Zero-reencode fast commit: if speculative ASR already resolved clean text
-        // with no new speech since specAt, skip redundant WAV base64 encoding!
-        const audio = pending?.resolved && pending?.text ? "data:audio/wav;base64," : wave(rawPcm, this.rate);
+        const audio = wave(rawPcm, this.rate);
         this.reset();
         this.submit(audio, pending);
       }
