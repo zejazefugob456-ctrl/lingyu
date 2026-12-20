@@ -13,8 +13,7 @@ async function catalog(request = fetch) {
 
 // Short answers matter more than long thinking for one click at a time.
 const quick = (model) =>
-  ["google/gemini-3.5-flash", "google/gemini-4-neon"].includes(model) ||
-  model.startsWith("openai/gpt-6")
+  /^google\/gemini-(?:2\.5|3|4)|^openai\/(?:o[134]|gpt-[56])/i.test(model || "")
     ? { reasoning: { effort: "low" } }
     : {};
 

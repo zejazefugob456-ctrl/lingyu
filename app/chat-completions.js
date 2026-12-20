@@ -284,15 +284,24 @@ class ChatCompletions {
         }).catch((e) => {
           throw Error(this.failure(e));
         });
-        if (!res.ok)
+        if (!res.ok) {
+          let detail = "";
+          try {
+            const errJson = await res.json();
+            const rawMsg = errJson?.error?.message || errJson?.message || "";
+            if (typeof rawMsg === "string" && rawMsg.trim()) {
+              detail = " (" + rawMsg.replace(/(?:sk-|AIza|vck_)[A-Za-z0-9_-]{8,}/g, "[key]").trim().slice(0, 120) + ")";
+            }
+          } catch {}
           throw Error(
-            {
+            ({
               401: "Check your " + label + " API key.",
               402: label + " needs more credits.",
               429: label + " rate limit reached. Try again shortly.",
             }[res.status] ||
-              label + " returned " + res.status + ". Check model availability.",
+              label + " returned " + res.status + ". Check model availability.") + detail,
           );
+        }
         const message = await this.read(
           res,
           requestSignal,

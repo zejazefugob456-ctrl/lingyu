@@ -80,12 +80,13 @@ class OpenAI extends WhisperGateway {
   static endpoint = "https://api.openai.com/v1/responses";
   payload(messages, dialogue) {
     const { name, description, parameters } = tool;
+    const isReasoning = /^(?:o[134]|gpt-5|gpt-6)/i.test(this.model || "");
     return {
       model: this.model,
       stream: true,
       // Ask OpenAI not to keep the screenshots and replies.
       store: false,
-      reasoning: { effort: "low" },
+      ...(isReasoning ? { reasoning: { effort: "low" } } : {}),
       parallel_tool_calls: false,
       instructions: messages.find(({ role }) => role === "system")?.content,
       input: input(messages),
@@ -106,7 +107,10 @@ class Google extends WhisperGateway {
   static endpoint =
     "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions";
   options() {
-    return { reasoning_effort: "low" };
+    // Only send reasoning_effort to Gemini 2.5+ thinking models (gemini-2.0-flash rejects it)
+    return /^gemini-(?:2\.5|3|4)/i.test(this.model || "")
+      ? { reasoning_effort: "low" }
+      : {};
   }
 }
 module.exports = { OpenAI, Google, input, readResponse };

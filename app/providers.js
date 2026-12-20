@@ -71,18 +71,18 @@ function takeProviderEnvironment(env) {
   return settings;
 }
 const liveModels = {
-  gemini: ["gemini-4-live", "gemini-3.8-live"],
-  routerlive: ["google/gemini-3.8-live"],
+  gemini: ["gemini-2.5-flash-native-audio-preview-09-2025", "gemini-2.0-flash-live-001"],
+  routerlive: ["google/gemini-2.5-flash"],
 };
 const defaults = {
-  openai: "gpt-6.1-terra",
-  google: "gemini-4-neon",
-  api: "gpt-realtime-2.1",
-  vercel: "openai/gpt-6.1-terra",
-  deepseek: "deepseek-flash",
+  openai: "gpt-4.1-mini",
+  google: "gemini-2.5-flash",
+  api: "gpt-4o-realtime-preview",
+  vercel: "openai/gpt-4o-mini",
+  deepseek: "deepseek-chat",
   custom: "",
-  openrouter: "openai/gpt-6.1-terra",
-  trustedrouter: "anthropic/claude-haiku-5.5",
+  openrouter: "openai/gpt-4o-mini",
+  trustedrouter: "anthropic/claude-sonnet-4",
   gemini: liveModels.gemini[0],
   routerlive: liveModels.routerlive[0],
   here: "qwen3-vl-2b",
@@ -90,6 +90,22 @@ const defaults = {
   studio: "",
   minicpm: "MiniCPM-o 4.5",
   chatgpt: "",
+};
+
+// Auto-migrate legacy fictional upstream model IDs saved in old preferences.json
+// to real official API model IDs (never touches ChatGPT Codex subscription models).
+const LEGACY_API_MODEL_MAP = {
+  "gpt-6.1-terra": "gpt-4.1-mini",
+  "gpt-6.2-sol": "gpt-4.1",
+  "gpt-realtime-2.1": "gpt-4o-realtime-preview",
+  "gemini-4-neon": "gemini-2.5-flash",
+  "gemini-4-live": "gemini-2.5-flash-native-audio-preview-09-2025",
+  "gemini-3.8-live": "gemini-2.0-flash-live-001",
+  "openai/gpt-6.1-terra": "openai/gpt-4o-mini",
+  "anthropic/claude-haiku-5.5": "anthropic/claude-sonnet-4",
+  "google/gemini-4-neon": "google/gemini-2.5-flash",
+  "google/gemini-3.8-live": "google/gemini-2.5-flash",
+  "deepseek-flash": "deepseek-chat",
 };
 
 // Keep existing fallback priority so adding another key does not reroute requests.
@@ -104,12 +120,18 @@ function availableKey(config, env = process.env) {
   ].find((id) => env[variables[id]] || config[slots[id]]);
 }
 function modelSettings(config, env = process.env) {
-  return {
+  const merged = {
     ...defaults,
     ollama: config.model || defaults.ollama,
     api: env.OPENSKY_MODEL || defaults.api,
     ...config.models,
   };
+  for (const k of ["openai", "google", "api", "vercel", "deepseek", "openrouter", "trustedrouter", "gemini", "routerlive"]) {
+    if (merged[k] && Object.hasOwn(LEGACY_API_MODEL_MAP, merged[k])) {
+      merged[k] = LEGACY_API_MODEL_MAP[merged[k]];
+    }
+  }
+  return merged;
 }
 // A custom key only applies to its configured root, including any tenant path.
 function customEnvRoot(env) {
@@ -164,7 +186,8 @@ function validModel(id, model) {
   return /^[~a-zA-Z0-9._:/-]{1,160}$/.test(model);
 }
 function saveConfig(config, prefs, storage, env = process.env) {
-  const { provider: id, model, key, remove } = prefs;
+  const { provider: id, model, remove } = prefs;
+  const key = typeof prefs.key === "string" ? prefs.key.trim() : prefs.key;
   if (!Object.hasOwn(defaults, id)) throw Error("Unknown connection.");
   if (!validModel(id, model)) throw Error("Choose a model first.");
   if (id === "ollama" && !localModel(model))
