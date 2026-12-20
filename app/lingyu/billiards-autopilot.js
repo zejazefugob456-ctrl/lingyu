@@ -12,6 +12,7 @@ const {
   solveBestCuePlacement,
   isSnookerFrame,
   detectTargetBallIcon,
+  detectTurnSide,
   computeTableMotionDiff,
   computeSafetyShot,
   COLOR_CN,
@@ -66,14 +67,22 @@ async function runBilliardsAutopilot({
     // 1. Motion settling gate: wait until all balls on the felt are completely stationary
     if (prevBmp && prevBmp.length === raw.bitmap.length) {
       const motion = computeTableMotionDiff(prevBmp, raw.bitmap, raw.width, analysis.table);
-      if (motion > 1.8) {
+      if (motion > 1.35) {
         prevBmp = raw.bitmap;
-        onStatus?.("🎱 等待球体停稳…");
+        onStatus?.("🎱 等待球体完全停稳…");
         await delay(420);
         continue;
       }
     }
     prevBmp = raw.bitmap;
+
+    // 1b. Opponent-turn gate (1v1): if right-side yellow turn arrow is lit, wait patiently!
+    const turnSide = detectTurnSide(raw.bitmap, raw.width, raw.height, analysis.table);
+    if (turnSide === "right") {
+      onStatus?.("🎱 对手回合，静候对手出杆…");
+      await delay(650);
+      continue;
+    }
 
     const title = getTitle?.() || "2D桌球";
     const snooker = isSnookerFrame(analysis.targets, title, analysis.redPack);

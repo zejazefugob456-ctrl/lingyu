@@ -3128,17 +3128,25 @@ function tryLingyuSkillOrCompound(input) {
       }
       if (poolCmd.kind === "autopilot") {
         const myEpoch = epoch;
+        let useNative4k = null;
         const captureHdForBilliards = async () => {
           // Prefer native 1:1 full-resolution physical screen capture (3840x2160 -> R=15.7px, 8x sharper aiming!)
-          // and fall back automatically to Chromium frame_hd if GDI doesn't see the table.
-          if (process.platform === "win32" && typeof driver.capture === "function") {
+          // Probe once and cache for the session so we never run analyzeBilliardsFrame twice per frame!
+          if (useNative4k !== false && process.platform === "win32" && typeof driver.capture === "function") {
             try {
               const full = driver.capture(0);
               if (full?.bitmap && full.width >= 1600) {
+                if (useNative4k === true) return full;
                 const probe = analyzeBilliardsFrame(full.bitmap, full.width, full.height, {});
-                if (probe?.table) return full;
+                if (probe?.table) {
+                  useNative4k = true;
+                  return full;
+                }
+                useNative4k = false;
               }
-            } catch {}
+            } catch {
+              useNative4k = false;
+            }
           }
           try {
             const url = await media(winGdi || mac ? "frame_hd" : "frame");

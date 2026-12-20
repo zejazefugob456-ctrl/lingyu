@@ -1451,6 +1451,7 @@ function detectTargetBallIcon(bmp, width, height, table) {
   const rad = Math.max(8, Math.round(table.th * 0.026));
   if (cy + rad >= height || cx + rad >= width) return null;
   let sr = 0, sg = 0, sb = 0, n = 0;
+  let redPx = 0, nonRedColorPx = 0;
   for (let y = Math.max(0, cy - rad); y <= Math.min(height - 1, cy + rad); y += 2) {
     const row = y * width * 4;
     for (let x = Math.max(0, cx - rad); x <= Math.min(width - 1, cx + rad); x += 2) {
@@ -1460,12 +1461,46 @@ function detectTargetBallIcon(bmp, width, height, table) {
       const mx = Math.max(r, g, b), mn = Math.min(r, g, b);
       if (mx < 70 || mx - mn < 25) continue;
       sr += r; sg += g; sb += b; n++;
+      if (r >= 135 && r >= g + 55 && r >= b + 55) redPx++;
+      else if (g >= 110 || b >= 110) nonRedColorPx++;
     }
   }
   if (n < 5) return null;
+  // Multi-color "any color ball" icon contains BOTH red and green/blue/yellow pixels!
+  if (redPx >= 4 && nonRedColorPx >= 6) return "color_any";
   const rawColor = classifyBallColor(sr / n, sg / n, sb / n, 0);
   const c = rawColor === "orange" ? "red" : rawColor; // Snooker has no orange ball; warm highlight on red icon reads as orange-red
   return ["red", "yellow", "green", "brown", "blue", "pink", "black"].includes(c) ? c : null;
+}
+
+/**
+ * Detect active turn arrow in QQ 2D Snooker 1v1 (Ver 1403):
+ * Left player arrow at (rx=0.092, ry=1.061), right player arrow mirrored at (rx=0.908, ry=1.061).
+ * Returns "left" (your turn), "right" (opponent's turn), or "unknown" (practice/8-ball).
+ */
+function detectTurnSide(bmp, width, height, table) {
+  if (!bmp || !table) return "unknown";
+  const cy = Math.round(table.y0 + table.th * 1.061);
+  const radX = Math.max(12, Math.round(table.tw * 0.045));
+  const radY = Math.max(8, Math.round(table.th * 0.045));
+  if (cy + radY >= height) return "unknown";
+  const countYellow = (cx) => {
+    let n = 0;
+    for (let y = Math.max(0, cy - radY); y <= Math.min(height - 1, cy + radY); y += 2) {
+      const row = y * width * 4;
+      for (let x = Math.max(0, cx - radX); x <= Math.min(width - 1, cx + radX); x += 2) {
+        const o = row + x * 4;
+        const b = bmp[o], g = bmp[o + 1], r = bmp[o + 2];
+        if (r >= 200 && g >= 180 && b <= 110) n++;
+      }
+    }
+    return n;
+  };
+  const leftN = countYellow(Math.round(table.x0 + table.tw * 0.092));
+  const rightN = countYellow(Math.round(table.x0 + table.tw * 0.908));
+  if (leftN >= 25 && leftN > rightN * 3) return "left";
+  if (rightN >= 25 && rightN > leftN * 3) return "right";
+  return "unknown";
 }
 
 /**
@@ -1553,6 +1588,7 @@ module.exports = {
   detectTableFelt,
   detectBalls,
   detectTargetBallIcon,
+  detectTurnSide,
   computeTableMotionDiff,
   computeSafetyShot,
   solveBestShots,
