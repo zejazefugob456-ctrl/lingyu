@@ -418,6 +418,8 @@ function refineBall1px(bmp, width, height, approxX, approxY, approxR, feltHsv) {
   const ag = sg / coreN;
   const ab = sb / coreN;
   const color = classifyBallColor(ar, ag, ab, coreWhiteFrac);
+  // Reject green-felt glare / shadow false-positives masquerading as a "green" ball!
+  if (color === "green" && matchesFelt(ar, ag, ab, feltHsv)) return null;
 
   // For 8-ball stripe detection, check bright white ratio across the full ball disk
   if (color !== "white" && color !== "black") {

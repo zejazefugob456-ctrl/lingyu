@@ -380,9 +380,9 @@ async function runBilliardsAutopilot({
       : legalShots.filter(
           (s) =>
             s.physicsVerified &&
-            s.cutAngleDeg <= 38 &&
-            (s.robustMargin || 0) >= 3 &&
-            (s.probability || 0) >= 82,
+            s.cutAngleDeg <= 46 &&
+            (s.robustMargin || 0) >= 2 &&
+            (s.probability || 0) >= 72,
         );
     let chosen = tier1[0] || tier2[0] || null;
     if (!chosen) {

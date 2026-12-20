@@ -3244,6 +3244,40 @@ function tryLingyuSkillOrCompound(input) {
               await driver.move(pt);
               await delay(s.hold_ms > 0 ? 160 : 80);
               if (epoch !== myEpoch) throw Error("Cancelled");
+              if (s.hold_ms > 0) {
+                try {
+                  const curDip = screen.getCursorScreenPoint();
+                  const curPhys = process.platform === "win32" ? screen.dipToScreenPoint(curDip) : curDip;
+                  fs.appendFileSync(
+                    autopilotLogPath,
+                    JSON.stringify({ at: new Date().toISOString(), event: "cursor_verify", wantedPhys: pt, curDip, curPhys, physRect }) + "\n",
+                    "utf8",
+                  );
+                  const snap = driver.capture?.(0);
+                  if (snap?.bitmap && snap.width > 0 && snap.height > 0) {
+                    const cw = Math.min(1400, snap.width), ch = Math.min(900, snap.height);
+                    const ox = Math.max(0, Math.min(snap.width - cw, Math.round(pt.x - cw / 2)));
+                    const oy = Math.max(0, Math.min(snap.height - ch, Math.round(pt.y - ch / 2)));
+                    const crop = Buffer.allocUnsafe(cw * ch * 4);
+                    for (let y = 0; y < ch; y++) {
+                      const srcOff = ((oy + y) * snap.width + ox) * 4;
+                      const dstOff = y * cw * 4;
+                      snap.bitmap.copy(crop, dstOff, srcOff, srcOff + cw * 4);
+                      for (let x = 3; x < cw * 4; x += 4) crop[dstOff + x] = 255;
+                    }
+                    // Draw a bright red 15px crosshair at exact mouse pt inside crop
+                    const mx = Math.max(0, Math.min(cw - 1, pt.x - ox));
+                    const my = Math.max(0, Math.min(ch - 1, pt.y - oy));
+                    for (let d = -12; d <= 12; d++) {
+                      const x1 = mx + d, y1 = my + d;
+                      if (x1 >= 0 && x1 < cw) { const o = (my * cw + x1) * 4; crop[o] = 0; crop[o + 1] = 0; crop[o + 2] = 255; crop[o + 3] = 255; }
+                      if (y1 >= 0 && y1 < ch) { const o = (y1 * cw + mx) * 4; crop[o] = 0; crop[o + 1] = 0; crop[o + 2] = 255; crop[o + 3] = 255; }
+                    }
+                    const proofPng = nativeImage.createFromBitmap(crop, { width: cw, height: ch }).toPNG();
+                    fs.writeFileSync(path.join(app.getPath("userData"), "last_shot_aim_proof.png"), proofPng);
+                  }
+                } catch {}
+              }
               await driver.click(pt, "left", 1, s.hold_ms || 0);
             }
           }
