@@ -3197,21 +3197,46 @@ function tryLingyuSkillOrCompound(input) {
         };
         const learner = getBilliardsLearner();
         const autopilotLogPath = path.join(app.getPath("userData"), "billiards-autopilot.log");
-        const res = await runBilliardsAutopilot({
-          captureFrame: captureHdForBilliards,
-          act: (steps) => act(steps, true),
-          learner,
-          getTitle: () => driver.activeTitle?.() || "2D桌球",
-          onStatus: (msg) => ui("status", msg),
-          isCancelled: () => epoch !== myEpoch,
-          delay,
-          log: (entry) => {
-            try {
-              fs.appendFileSync(autopilotLogPath, JSON.stringify(entry) + "\n", "utf8");
-            } catch {}
-          },
-          maxShots: 80,
-        });
+        const setAutopilotBadge = (msg) => {
+          try {
+            if (!overlay || overlay.isDestroyed()) return;
+            if (!msg) {
+              overlay.webContents.send("mark", { action: "autopilot_badge", text: "" });
+              if (!pointing) {
+                overlay.setContentProtection(false);
+                overlay.hide();
+              }
+              return;
+            }
+            if (!overlay.isVisible()) overlay.setBounds(shared().bounds);
+            overlay.setContentProtection(true);
+            overlay.showInactive();
+            overlay.webContents.send("mark", { action: "autopilot_badge", text: msg });
+          } catch {}
+        };
+        let res;
+        try {
+          res = await runBilliardsAutopilot({
+            captureFrame: captureHdForBilliards,
+            act: (steps) => act(steps, true),
+            learner,
+            getTitle: () => driver.activeTitle?.() || "2D桌球",
+            onStatus: (msg) => {
+              ui("status", msg);
+              setAutopilotBadge(msg);
+            },
+            isCancelled: () => epoch !== myEpoch,
+            delay,
+            log: (entry) => {
+              try {
+                fs.appendFileSync(autopilotLogPath, JSON.stringify(entry) + "\n", "utf8");
+              } catch {}
+            },
+            maxShots: 80,
+          });
+        } finally {
+          setAutopilotBadge("");
+        }
         if (res?.handoffToCloud) {
           return { handoffText: input };
         }

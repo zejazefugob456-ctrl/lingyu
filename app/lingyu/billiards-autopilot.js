@@ -9,6 +9,7 @@
 const {
   analyzeBilliardsFrame,
   computeShootAction,
+  computeHighLeverageAimPoint,
   solveBestCuePlacement,
   isSnookerFrame,
   detectTargetBallIcon,
@@ -17,6 +18,58 @@ const {
   computeSafetyShot,
   COLOR_CN,
 } = require("./billiards-engine");
+
+const SNOOKER_CLEAR_ORDER = ["yellow", "green", "brown", "blue", "pink", "black"];
+
+function buildEmergencyEscapeShot(table, cue, targets, reqColor, width, height) {
+  if (!table || !cue || !targets?.length) return null;
+  const legal = targets.filter((b) => {
+    if (!reqColor) return true;
+    if (reqColor === "red") return b.color === "red";
+    if (reqColor === "color_any") return b.color !== "red";
+    return b.color === reqColor;
+  });
+  const pool = legal.length ? legal : targets;
+  const nearest = [...pool].sort(
+    (a, b) => Math.hypot(a.x - cue.x, a.y - cue.y) - Math.hypot(b.x - cue.x, b.y - cue.y),
+  )[0];
+  if (!nearest) return null;
+  const dx = nearest.x - cue.x;
+  const dy = nearest.y - cue.y;
+  const dist = Math.max(1, Math.hypot(dx, dy));
+  const vx = dx / dist;
+  const vy = dy / dist;
+  const shot = {
+    target: nearest,
+    pocket: { idx: 0, name: "防超时解球", x: nearest.x, y: nearest.y },
+    bankWall: "防守",
+    ghost: { x: Number(nearest.x.toFixed(1)), y: Number(nearest.y.toFixed(1)) },
+    cueVec: { x: Number(vx.toFixed(4)), y: Number(vy.toFixed(4)) },
+    cutAngleDeg: 0,
+    distCG: Math.round(dist),
+    distTP: Math.round(table.tw * 0.2),
+    probability: 80,
+    physicsVerified: true,
+    recommendedSpeedMul: 0.92,
+  };
+  const aimPt = computeHighLeverageAimPoint(cue, shot, table);
+  return {
+    ...shot,
+    aimPt,
+    aimNorm: {
+      x: Number(Math.max(0, Math.min(1000, (aimPt.x / width) * 1000)).toFixed(1)),
+      y: Number(Math.max(0, Math.min(1000, (aimPt.y / height) * 1000)).toFixed(1)),
+    },
+    ghostNorm: {
+      x: Number(Math.max(0, Math.min(1000, (nearest.x / width) * 1000)).toFixed(1)),
+      y: Number(Math.max(0, Math.min(1000, (nearest.y / height) * 1000)).toFixed(1)),
+    },
+    cueNorm: {
+      x: Number(Math.max(0, Math.min(1000, (cue.x / width) * 1000)).toFixed(1)),
+      y: Number(Math.max(0, Math.min(1000, (cue.y / height) * 1000)).toFixed(1)),
+    },
+  };
+}
 
 async function runBilliardsAutopilot({
   captureFrame,
@@ -33,6 +86,10 @@ async function runBilliardsAutopilot({
   let placements = 0;
   let noTableStreak = 0;
   let prevBmp = null;
+  let settledStreak = 0;
+  let seenTurnArrow = false;
+  let unknownTurnStreak = 0;
+  let noShotStreak = 0;
 
   const trace = (event, data = {}) => {
     try {
@@ -77,7 +134,7 @@ async function runBilliardsAutopilot({
     targets: firstAnalysis.targets.length,
     hasCue: Boolean(firstAnalysis.cue),
   });
-  onStatus?.("🎱 灵杆纯视觉自动驾驶已接管（按 Esc 或说「停止」随时退出）");
+  onStatus?.("🎱 灵杆自动驾驶已启动 · 正在确认台面静止…");
 
   // Auto-focus PocketRPG window if user clicked the Lingyu bar or another window right before starting
   const initTitle = getTitle?.() || "";
@@ -92,7 +149,7 @@ async function runBilliardsAutopilot({
     await delay(180);
   }
 
-  for (let cycle = 0; cycle < maxShots * 4; cycle++) {
+  for (let cycle = 0; cycle < maxShots * 12; cycle++) {
     if (isCancelled?.()) {
       trace("cancelled", { cycle });
       return { done: true, message: `🎱 已停止自动驾驶（共击球 ${shotsFired} 杆 · 进袋 ${learner.hits}/${learner.hits + learner.misses}）` };
@@ -116,25 +173,49 @@ async function runBilliardsAutopilot({
     }
     noTableStreak = 0;
 
-    // 1. Motion settling gate: wait until all balls on the felt are completely stationary
-    if (prevBmp && prevBmp.length === raw.bitmap.length) {
-      const motion = computeTableMotionDiff(prevBmp, raw.bitmap, raw.width, analysis.table);
-      if (motion > 1.35) {
-        prevBmp = raw.bitmap;
-        onStatus?.("🎱 等待球体完全停稳…");
-        await delay(420);
-        continue;
-      }
+    // 1. HARD 2-FRAME MOTION SETTLING GATE:
+    // NEVER aim or shoot while balls are still rolling! Require 2 consecutive frames with motion <= 0.75.
+    if (!prevBmp || prevBmp.length !== raw.bitmap.length) {
+      prevBmp = raw.bitmap;
+      settledStreak = 0;
+      await delay(350);
+      continue;
     }
+    const motion = computeTableMotionDiff(prevBmp, raw.bitmap, raw.width, analysis.table);
     prevBmp = raw.bitmap;
+    if (motion > 0.75) {
+      settledStreak = 0;
+      onStatus?.(`🎱 球体滚动中，等待完全停稳…`);
+      await delay(420);
+      continue;
+    }
+    if (++settledStreak < 2) {
+      await delay(320);
+      continue;
+    }
 
-    // 1b. Opponent-turn gate (1v1): if right-side yellow turn arrow is lit, wait patiently!
+    // 1b. STRICT 1v1 TURN GATE:
     const turnSide = detectTurnSide(raw.bitmap, raw.width, raw.height, analysis.table);
+    if (turnSide === "left" || turnSide === "right") {
+      seenTurnArrow = true;
+      unknownTurnStreak = 0;
+    }
     if (turnSide === "right") {
-      if (cycle % 5 === 0) trace("wait_opponent", { cycle });
-      onStatus?.("🎱 对手回合，静候对手出杆…");
+      if (cycle % 6 === 0) trace("wait_opponent", { cycle });
+      onStatus?.("🎱 对手回合 · 静候对手出杆…");
       await delay(650);
       continue;
+    }
+    if (turnSide === "unknown" && seenTurnArrow) {
+      unknownTurnStreak++;
+      if (unknownTurnStreak < 12) {
+        if (unknownTurnStreak === 1 || unknownTurnStreak % 4 === 0) {
+          trace("wait_turn_transition", { cycle, unknownTurnStreak });
+        }
+        onStatus?.("🎱 等待回合切换确认…");
+        await delay(500);
+        continue;
+      }
     }
 
     const title = getTitle?.() || "2D桌球";
@@ -142,8 +223,6 @@ async function runBilliardsAutopilot({
     const feedback = learner.observeFrame(analysis, raw.width, raw.height, title, snooker);
 
     // 2. D-Zone / Ball-in-Hand placement:
-    // In QQ 2D Snooker (PocketRPG), during opening Ball-in-Hand the white ball is ALREADY shown
-    // at the leftmost tip of the D-zone (~ x0 + 0.140*tw, midY) until clicked to confirm!
     const t = analysis.table;
     const atDefaultDZoneSpawn =
       snooker &&
@@ -165,7 +244,7 @@ async function runBilliardsAutopilot({
       if (place) {
         placements++;
         trace("place_cue", { cycle, placeNorm: place.placeNorm, atDefaultDZoneSpawn });
-        onStatus?.(`🎱 ${snooker ? "斯诺克D区" : "自由球"}精准落位 (${place.placeNorm.x}, ${place.placeNorm.y})…`);
+        onStatus?.(`🎱 ${snooker ? "斯诺克D区" : "自由球"}精准落位…`);
         const st = await safeAct([
           { action: "move", x: place.placeNorm.x, y: place.placeNorm.y, effect: "none" },
           { action: "wait", effect: "none" },
@@ -174,31 +253,38 @@ async function runBilliardsAutopilot({
         if (st === "cancelled") {
           return { done: true, message: `🎱 已停止自动驾驶（共击球 ${shotsFired} 杆 · 进袋 ${learner.hits}/${learner.hits + learner.misses}）` };
         }
-        await delay(550);
+        await delay(650);
         prevBmp = null;
+        settledStreak = 0;
         continue;
       }
       await delay(500);
       continue;
     }
 
-    // 3. Determine legally required target ball (prefer real bottom-left UI icon on QQ 2D Snooker!)
-    // While red balls remain on table, any non-red icon means "any color ball" (color_any).
+    // 3. Determine legally required target ball (auto-switch to clearance if no reds remain!)
     const iconColor = snooker ? detectTargetBallIcon(raw.bitmap, raw.width, raw.height, analysis.table) : null;
     const hasReds = Boolean(analysis.redPack || analysis.targets.some((b) => b.color === "red"));
-    const effectiveIcon = iconColor && iconColor !== "red" && hasReds ? "color_any" : iconColor;
-    const ctx = learner.getTelemetryContext(analysis.targets, snooker);
-    const reqColor = snooker ? (effectiveIcon || ctx.snookerReq?.requiredColor || "red") : null;
+    let reqColor = null;
+    if (snooker) {
+      if (!hasReds) {
+        const lowest = SNOOKER_CLEAR_ORDER.find((c) => analysis.targets.some((b) => b.color === c));
+        reqColor = (iconColor && iconColor !== "red" ? iconColor : null) || lowest || null;
+      } else {
+        const effectiveIcon = iconColor && iconColor !== "red" ? "color_any" : iconColor;
+        const ctx = learner.getTelemetryContext(analysis.targets, snooker);
+        reqColor = effectiveIcon || ctx.snookerReq?.requiredColor || "red";
+      }
+    }
 
     const legalShots = (analysis.shots || []).filter((s) => {
-      if (!snooker) return true;
+      if (!snooker || !reqColor) return true;
       if (reqColor === "red") return s.target.color === "red";
       if (reqColor === "color_any") return s.target.color !== "red";
       return s.target.color === reqColor;
     });
+
     // Strict 100%-pot / 0%-foul / 0%-scratch shot selection:
-    // Only attack bulletproof physics-verified shots (<= 33° cut, short-range <90px capped at <= 24°, robustMargin >= 5);
-    // otherwise play Grandmaster Active Snookering / Safety!
     const bulletproof = legalShots.filter(
       (s) =>
         s.physicsVerified &&
@@ -215,10 +301,21 @@ async function runBilliardsAutopilot({
       chosen = legalShots.find((s) => s.physicsVerified) || legalShots[0] || null;
     }
     if (!chosen) {
-      trace("no_shot", { cycle, reqColor, legalCount: legalShots.length });
-      await delay(600);
-      continue;
+      noShotStreak++;
+      trace("no_shot", { cycle, reqColor, legalCount: legalShots.length, noShotStreak });
+      if (noShotStreak < 2) {
+        await delay(550);
+        continue;
+      }
+      // NEVER time out: fire emergency legal escape toward nearest legal ball!
+      chosen = buildEmergencyEscapeShot(analysis.table, analysis.cue, analysis.targets, reqColor, raw.width, raw.height);
+      if (!chosen) {
+        await delay(550);
+        continue;
+      }
+      trace("emergency_escape", { cycle, reqColor, target: chosen.target.color });
     }
+    noShotStreak = 0;
 
     // 4. Execute zero-drift hardware-pinned 1px strike!
     const actCfg = computeShootAction(chosen, analysis.table, raw.width, raw.height, "auto", cal);
@@ -238,7 +335,7 @@ async function runBilliardsAutopilot({
       aim: actCfg.shootHold,
     });
     onStatus?.(
-      `${fbTag}🎱 第${shotsFired}杆 · ${cName}→${chosen.pocket.name}(${chosen.probability}%) · 蓄力${actCfg.holdMs}ms · 校准(${cal.angleBiasDeg >= 0 ? "+" : ""}${cal.angleBiasDeg}°/×${cal.powerScale})`,
+      `${fbTag}🎱 自动驾驶 · 第${shotsFired}杆 · ${cName}→${chosen.pocket.name}(${chosen.probability}%) · 蓄力${actCfg.holdMs}ms`,
     );
 
     learner.recordExecutedShot([actCfg.shootHold], chosen);
@@ -246,10 +343,12 @@ async function runBilliardsAutopilot({
     if (st === "cancelled") {
       return { done: true, message: `🎱 已停止自动驾驶（共击球 ${shotsFired} 杆 · 进袋 ${learner.hits}/${learner.hits + learner.misses}）` };
     }
-    prevBmp = null;
 
-    // Wait briefly for balls to start rolling, then loop will monitor motion until completely settled
-    await delay(900);
+    // Force full motion settling wait after every shot: wait 1.35s for balls to roll, then require 2 static frames!
+    prevBmp = null;
+    settledStreak = 0;
+    unknownTurnStreak = 0;
+    await delay(1350);
     if (shotsFired >= maxShots) {
       trace("max_shots_done");
       return { done: true, message: `🎱 已连续完成 ${shotsFired} 杆（进袋 ${learner.hits}/${learner.hits + learner.misses}）` };
