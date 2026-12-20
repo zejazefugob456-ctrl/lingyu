@@ -79,6 +79,19 @@ async function runBilliardsAutopilot({
   });
   onStatus?.("🎱 灵杆纯视觉自动驾驶已接管（按 Esc 或说「停止」随时退出）");
 
+  // Auto-focus PocketRPG window if user clicked the Lingyu bar or another window right before starting
+  const initTitle = getTitle?.() || "";
+  if (!/桌球|台球|斯诺克|pocketrpg/i.test(initTitle)) {
+    const focusX = Number((((firstAnalysis.table.x0 + firstAnalysis.table.tw * 0.5) / firstRaw.width) * 1000).toFixed(1));
+    const focusY = Number(((Math.max(6, firstAnalysis.table.y0 - 24) / firstRaw.height) * 1000).toFixed(1));
+    trace("auto_focus_window", { initTitle, focusX, focusY });
+    const fst = await safeAct([{ action: "click", x: focusX, y: focusY, effect: "none" }], "auto_focus");
+    if (fst === "cancelled") {
+      return { done: true, message: "🎱 已停止自动驾驶（未出杆）" };
+    }
+    await delay(180);
+  }
+
   for (let cycle = 0; cycle < maxShots * 4; cycle++) {
     if (isCancelled?.()) {
       trace("cancelled", { cycle });
@@ -184,11 +197,15 @@ async function runBilliardsAutopilot({
       return s.target.color === reqColor;
     });
     // Strict 100%-pot / 0%-foul / 0%-scratch shot selection:
-    // Only attack bulletproof physics-verified shots <= 36° cut (or opening break-off); otherwise play legal safety!
+    // Only attack bulletproof physics-verified shots (<= 33° cut, short-range <90px capped at <= 24°, robustMargin >= 5);
+    // otherwise play Grandmaster Active Snookering / Safety!
     const bulletproof = legalShots.filter(
       (s) =>
         s.physicsVerified &&
-        (s.bankWall === "开球" || (s.cutAngleDeg <= 36 && (s.robustMargin || 0) >= 4)),
+        (s.bankWall === "开球" ||
+          (s.cutAngleDeg <= 33 &&
+            (s.distCG >= 90 || s.cutAngleDeg <= 24) &&
+            (s.robustMargin || 0) >= 5)),
     );
     let chosen = bulletproof[0] || null;
     if (!chosen) {
