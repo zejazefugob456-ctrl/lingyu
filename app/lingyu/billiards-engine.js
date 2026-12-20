@@ -311,21 +311,22 @@ function classifyBallColor(r, g, b, whiteFrac) {
   const max = Math.max(r, g, b);
   const min = Math.min(r, g, b);
   const sat = max - min;
-  if (whiteFrac >= 0.58 || (min >= 185 && sat <= 42)) return "white";
-  if (max <= 78 && sat <= 42) return "black";
-  if (r >= 175 && b >= 115 && g >= 95 && r >= g + 22) return "pink";
-  if (r >= 145 && g >= 125 && b <= 95) return "yellow";
-  if (r >= 165 && g >= 65 && g <= 135 && b <= 80) return "orange";
-  if (r >= 135 && g <= 85 && b <= 90) return "red";
-  if (b >= 115 && b >= r + 25 && b >= g + 15) return "blue";
+  if (whiteFrac >= 0.52 || (min >= 165 && sat <= 42)) return "white";
+  if (max <= 55 && sat <= 32) return "black";
+  if (r >= 165 && b >= 135 && g >= 75 && r >= g + 40 && b >= g + 35) return "pink";
+  if (r >= 165 && g >= 135 && b <= 95) return "yellow";
+  if (r >= 165 && g >= 70 && g <= 135 && b <= 80 && r - g >= 35) return "orange";
+  if (r >= 120 && r >= g + 70 && r >= b + 70) return "red";
+  if (b >= 120 && b >= r + 40 && b >= g + 40) return "blue";
   if (r >= 90 && b >= 100 && g <= 85) return "purple";
-  if (g >= 100 && g >= r + 20 && g >= b + 15) return "green";
-  if (r >= 85 && r <= 155 && g >= 40 && g <= 95 && b <= 65) return "brown";
+  if (g >= 95 && g >= r + 25 && g >= b + 25) return "green";
+  if (r >= 90 && r <= 170 && g >= 45 && g <= 115 && b <= 75 && r >= g + 22) return "brown";
   return "other";
 }
 
 /**
  * Shadow-immune 1px sub-pixel refinement of a detected ball candidate.
+ * Uses the inner 55% core radius for color classification so 3D drop shadows NEVER corrupt ball colors!
  */
 function refineBall1px(bmp, width, height, approxX, approxY, approxR, feltHsv) {
   const pad = Math.ceil(approxR + 3);
@@ -335,7 +336,6 @@ function refineBall1px(bmp, width, height, approxX, approxY, approxR, feltHsv) {
   const y1 = Math.min(height - 1, Math.ceil(approxY + pad));
 
   let sumX = 0, sumY = 0, count = 0;
-  let sr = 0, sg = 0, sb = 0, colorPx = 0, whitePx = 0;
 
   for (let y = y0; y <= y1; y++) {
     const row = y * width * 4;
@@ -347,9 +347,6 @@ function refineBall1px(bmp, width, height, approxX, approxY, approxR, feltHsv) {
       sumX += x;
       sumY += y;
       count++;
-      const mx = Math.max(r, g, b), mn = Math.min(r, g, b);
-      if (mn >= 180 && mx - mn <= 50) whitePx++;
-      else { sr += r; sg += g; sb += b; colorPx++; }
     }
   }
   if (count < 12) return null;
@@ -357,12 +354,51 @@ function refineBall1px(bmp, width, height, approxX, approxY, approxR, feltHsv) {
   const cy = sumY / count;
   // Equivalent circle radius from area A = pi * r^2 -> immune to single-pixel jaggedness!
   const rArea = Math.sqrt(count / Math.PI);
-  const whiteFrac = whitePx / count;
-  const ar = colorPx ? sr / colorPx : 240;
-  const ag = colorPx ? sg / colorPx : 240;
-  const ab = colorPx ? sb / colorPx : 240;
-  const color = classifyBallColor(ar, ag, ab, whiteFrac);
-  const group = color === "white" ? "cue" : color === "black" ? "eight" : whiteFrac >= 0.22 ? "stripe" : "solid";
+
+  // Sample inner 55% core radius around (cx, cy) so 3D outer rim shadows never darken red/white/pink!
+  const coreR = Math.max(2, rArea * 0.55);
+  const coreRSq = coreR * coreR;
+  const cx0 = Math.max(0, Math.floor(cx - coreR));
+  const cy0 = Math.max(0, Math.floor(cy - coreR));
+  const cx1 = Math.min(width - 1, Math.ceil(cx + coreR));
+  const cy1 = Math.min(height - 1, Math.ceil(cy + coreR));
+  let sr = 0, sg = 0, sb = 0, coreN = 0, coreWhite = 0, outerWhite = 0;
+
+  for (let y = cy0; y <= cy1; y++) {
+    const dy = y - cy;
+    const row = y * width * 4;
+    for (let x = cx0; x <= cx1; x++) {
+      const dx = x - cx;
+      if (dx * dx + dy * dy > coreRSq) continue;
+      const o = row + x * 4;
+      const b = bmp[o], g = bmp[o + 1], r = bmp[o + 2];
+      sr += r; sg += g; sb += b; coreN++;
+      const mx = Math.max(r, g, b), mn = Math.min(r, g, b);
+      if (mn >= 150 && mx - mn <= 45) coreWhite++;
+    }
+  }
+  if (coreN < 4) return null;
+  const coreWhiteFrac = coreWhite / coreN;
+  const ar = sr / coreN;
+  const ag = sg / coreN;
+  const ab = sb / coreN;
+  const color = classifyBallColor(ar, ag, ab, coreWhiteFrac);
+
+  // For 8-ball stripe detection, check bright white ratio across the full ball disk
+  if (color !== "white" && color !== "black") {
+    for (let y = y0; y <= y1; y += 2) {
+      const row = y * width * 4;
+      for (let x = x0; x <= x1; x += 2) {
+        if ((x - cx) ** 2 + (y - cy) ** 2 > rArea * rArea * 0.85) continue;
+        const o = row + x * 4;
+        const b = bmp[o], g = bmp[o + 1], r = bmp[o + 2];
+        const mx = Math.max(r, g, b), mn = Math.min(r, g, b);
+        if (mn >= 185 && mx - mn <= 45) outerWhite++;
+      }
+    }
+  }
+  const stripeWhiteFrac = Math.min(1, (outerWhite * 4) / Math.max(1, count));
+  const group = color === "white" ? "cue" : color === "black" ? "eight" : stripeWhiteFrac >= 0.24 ? "stripe" : "solid";
 
   return {
     x: Number(cx.toFixed(1)),
@@ -370,7 +406,7 @@ function refineBall1px(bmp, width, height, approxX, approxY, approxR, feltHsv) {
     r: Number(rArea.toFixed(1)),
     color,
     group,
-    whiteFrac: Number(whiteFrac.toFixed(2)),
+    whiteFrac: Number(coreWhiteFrac.toFixed(2)),
   };
 }
 
@@ -456,10 +492,17 @@ function detectBalls(bmp, width, height, table) {
   if (!balls.length) return { cue: null, targets: [], radius: Number((tw * 0.015).toFixed(1)) };
   const radii = balls.map((b) => b.r).sort((a, b) => a - b);
   const medianR = radii[(radii.length / 2) | 0];
-  // Reject non-ball artifacts (stray pocket rims, chalk marks, cue tips) whose radius deviates wildly from medianR
-  const cleanBalls = balls.length >= 3
-    ? balls.filter((b) => b.r >= medianR * 0.58 && b.r <= medianR * 1.55)
-    : balls;
+  // Reject non-ball artifacts (stray pocket rims, chalk marks, cue tips) AND dark pocket cutouts!
+  const pocketRejectR = Math.max(16, medianR * 1.75);
+  const cleanBalls = balls.filter((b) => {
+    if (balls.length >= 3 && (b.r < medianR * 0.58 || b.r > medianR * 1.55)) return false;
+    if (b.color === "black" && Array.isArray(table.pockets)) {
+      for (const p of table.pockets) {
+        if (Math.hypot(b.x - p.x, b.y - p.y) < pocketRejectR) return false;
+      }
+    }
+    return true;
+  });
   const activeBalls = cleanBalls.length ? cleanBalls : balls;
 
   let cueIdx = -1;
@@ -749,9 +792,9 @@ function solveBestCuePlacement(
   const R = radius;
   const clearance = R * 2.15;
   const pad = R * 1.45;
-  const baulkX = table.x0 + table.tw * 0.206;
+  const baulkX = table.x0 + table.tw * 0.2255;
   const midY = (table.y0 + table.y1) * 0.5;
-  const dRadius = table.th * 0.163;
+  const dRadius = table.th * 0.162;
   const minX = table.x0 + pad;
   const maxX = snookerD ? baulkX : baulkOnly ? table.x0 + table.tw * 0.27 : table.x1 - pad;
   const minY = table.y0 + pad;
