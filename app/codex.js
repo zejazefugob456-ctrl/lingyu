@@ -1008,14 +1008,9 @@ class Subscription {
     const isCardCmd = isCardCommand(text);
     let gameProfile = typeof text === "string" ? this.detectGame?.(text) || null : null;
     let probedBilliardsInfo = "";
-    // Visual safety net: even if window title is blank/Program Manager or ASR mishears "斯诺克" as "苏做课",
-    // probe the live screen for a pool/snooker table when the utterance looks like playing a match!
-    if (
-      (!gameProfile || gameProfile.id === "generic_game") &&
-      typeof text === "string" &&
-      /(?:打完|打这|帮我打|玩这|代打|开打|打一|出杆|瞄准|摆球|赢下|通关|这局|这场|这把)/i.test(text) &&
-      this.probeBilliardsOnScreen
-    ) {
+    // Unconditional 4ms visual safety net: if a pool/snooker table is visible on the primary screen,
+    // ALWAYS activate billiards mode regardless of blank window title or ASR wording!
+    if ((!gameProfile || gameProfile.id === "generic_game") && this.probeBilliardsOnScreen) {
       const probed = await this.probeBilliardsOnScreen().catch(() => null);
       if (probed?.profile) {
         gameProfile = probed.profile;

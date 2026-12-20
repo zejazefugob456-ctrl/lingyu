@@ -259,12 +259,7 @@ class ChatCompletions {
           }
         : { type: "text", text };
       let gameProfile = typeof text === "string" ? this.detectGame?.(text) || null : null;
-      if (
-        (!gameProfile || gameProfile.id === "generic_game") &&
-        typeof text === "string" &&
-        /(?:打完|打这|帮我打|玩这|代打|开打|打一|出杆|瞄准|摆球|赢下|通关|这局|这场|这把)/i.test(text) &&
-        this.probeBilliardsOnScreen
-      ) {
+      if ((!gameProfile || gameProfile.id === "generic_game") && this.probeBilliardsOnScreen) {
         const probed = await this.probeBilliardsOnScreen().catch(() => null);
         if (probed?.profile) gameProfile = probed.profile;
       }

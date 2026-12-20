@@ -3065,7 +3065,14 @@ function tryLingyuSkillOrCompound(input) {
           },
         );
         if (!placement) return "🎱 未找到无遮挡摆球位，请手动调整或换视角。";
-        await act([{ action: "click", x: placement.placeNorm.x, y: placement.placeNorm.y }], true);
+        await act(
+          [
+            { action: "move", x: placement.placeNorm.x, y: placement.placeNorm.y },
+            { action: "wait" },
+            { action: "click", x: placement.placeNorm.x, y: placement.placeNorm.y },
+          ],
+          true,
+        );
         const elapsed = Math.max(1, Date.now() - t0);
         skillStore.recordZeroTokenHit("灵杆:自由球摆位", elapsed, 2500);
         return `🎱 已将白球精准摆至${snooker ? "斯诺克D区" : "0°必进"}位 (${placement.placeNorm.x},${placement.placeNorm.y}) → 直打${placement.pocket?.name || "袋口"} (${elapsed}ms · 0 Token)`;
