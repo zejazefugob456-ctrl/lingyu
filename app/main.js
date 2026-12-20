@@ -110,8 +110,16 @@ const {
   parseDirectTextClick,
   findTextMatch,
   recognizeScreenText,
+  warmupOcrWorker,
   closeOcrWorker,
 } = require("./lingyu/vision-click");
+const {
+  WorkflowStore,
+  LongTaskManager,
+  compileCompoundPipeline,
+  executeHybridPipeline,
+  parseWorkflowEngineCommand,
+} = require("./lingyu/workflow-engine");
 const {
   parseWatchCommand,
   ScreenWatcher,
@@ -132,6 +140,12 @@ const skillStore = new SkillStore(
 );
 const playground = new PlaygroundEngine(
   path.join(app.getPath("userData"), "playground.json"),
+);
+const workflowStore = new WorkflowStore(
+  path.join(app.getPath("userData"), "lingyu-workflows.json"),
+);
+const longTaskManager = new LongTaskManager(
+  path.join(app.getPath("userData"), "long-task-checkpoint.json"),
 );
 const mcpBridge = new McpBridge(
   path.join(app.getPath("userData"), "mcp.json"),
@@ -1926,6 +1940,9 @@ function connect() {
       if (skillPromise) return skillPromise;
       return isWorkflow(text) ? runWorkflow(text, true) : undefined;
     },
+    fastOcrClick: (text) => tryDirectOcrClick(text),
+    longTask: longTaskManager,
+    recordWorkflowAction: (steps) => workflowStore.recordAction(steps),
     observe: (frame, share = true) =>
       guard.observe(frame, share && config.shareControls === true),
     point: (text) => guard.point(text, config.language),
@@ -2768,6 +2785,62 @@ function tryLingyuSkillOrCompound(input) {
       return `⏰ 已设好：${schedCmd.label}后${schedCmd.isReminder ? "提醒你" : "自动执行"}「${schedCmd.actionText}」`;
     })();
   }
+  const wfCmd = parseWorkflowEngineCommand(input);
+  if (wfCmd) {
+    return (async () => {
+      if (wfCmd.kind === "task_status") return longTaskManager.getStatusText();
+      if (wfCmd.kind === "clear_task") {
+        longTaskManager.clear();
+        return "已清空长任务断点。";
+      }
+      if (wfCmd.kind === "resume_task") {
+        const prompt = longTaskManager.buildResumePrompt();
+        if (!prompt) return "当前没有可续跑的长任务断点。";
+        return { handoffText: prompt };
+      }
+      if (wfCmd.kind === "list_wf") {
+        const savedList = workflowStore.list();
+        const learnedList = sequenceCache?.list?.() || [];
+        const parts = [];
+        if (savedList.length) {
+          parts.push("已保存工作流：" + savedList.slice(0, 12).map((w) => `${w.name}(${w.steps.length || w.recordedActs.length}步)`).join("、"));
+        }
+        if (learnedList.length) {
+          parts.push("自愈记忆流程：" + learnedList.slice(0, 8).map((s) => `${s.key}(${s.steps}步)`).join("、"));
+        }
+        return parts.length ? parts.join("；") : "暂无工作流。可说「保存工作流 办公：打开微信，然后打开浏览器」或「录制工作流 名称」。";
+      }
+      if (wfCmd.kind === "rec_start") {
+        const name = workflowStore.startRecording(wfCmd.name);
+        return `🔴 已开始录制工作流「${name}」，正常执行操作后说「结束录制」即可保存。`;
+      }
+      if (wfCmd.kind === "rec_stop") {
+        const res = workflowStore.stopRecording();
+        if (!res) return "当前未在录制工作流。";
+        if (!res.count) return `录制已结束，未捕获到有效操作步骤。`;
+        skillStore.recordZeroTokenHit(`录制:${res.name}`, 2, 1800);
+        return `✅ 工作流「${res.name}」已保存（共 ${res.count} 步），随时说「运行工作流 ${res.name}」回放！`;
+      }
+      if (wfCmd.kind === "save_wf") {
+        const saved = workflowStore.upsertTextWorkflow(wfCmd.name, wfCmd.body);
+        skillStore.recordZeroTokenHit(`工作流:${saved.name}`, 2, 1800);
+        return `✅ 已保存工作流「${saved.name}」（${saved.steps.length} 步），随时说「${saved.name}」或「运行工作流 ${saved.name}」执行！`;
+      }
+      if (wfCmd.kind === "del_wf") {
+        const ok = workflowStore.remove(wfCmd.name);
+        return ok ? `已删除工作流「${wfCmd.name}」。` : `未找到工作流「${wfCmd.name}」。`;
+      }
+      if (wfCmd.kind === "run_wf") {
+        const wf = workflowStore.get(wfCmd.name);
+        if (!wf) return `未找到工作流「${wfCmd.name}」，说「查看工作流」可查看列表。`;
+        return runSavedLingyuWorkflow(wf);
+      }
+      return null;
+    })();
+  }
+  const directWf = workflowStore.get(input);
+  if (directWf) return runSavedLingyuWorkflow(directWf);
+
   const manage = parseVoiceSkillCommand(input);
   if (manage) {
     return (async () => {
@@ -2783,40 +2856,96 @@ function tryLingyuSkillOrCompound(input) {
   const skill = skillStore.match(input);
   if (skill) return executeLingyuSkill(skill);
 
-  const parts = splitCompoundCommand(input);
-  if (parts.length >= 2) {
-    const batch = [];
-    for (const p of parts) {
-      const subSkill = skillStore.match(p);
-      if (subSkill) {
-        for (const s of subSkill.steps) {
-          if (s.type === "command") {
-            const ls = resolveLocalStep(s.value);
-            if (!ls) return null;
-            batch.push(ls);
-          } else if (s.type === "hotkey") {
-            batch.push({ action: "press", keys: s.value.split("+").map((k) => k.trim()).filter(Boolean) });
-          } else if (s.type === "open") {
-            batch.push({ action: "open", text: s.value });
-          } else if (s.type === "wait") {
-            batch.push({ action: "wait", ms: s.ms || 200 });
-          }
-        }
-        continue;
-      }
-      const ls = resolveLocalStep(p);
-      if (!ls) return null;
-      batch.push(ls);
-    }
-    if (!batch.length) return null;
+  const hybridSteps = compileCompoundPipeline(input, resolveLocalStep);
+  if (hybridSteps) {
     return (async () => {
-      const t0 = Date.now();
-      await act(batch, true);
-      const elapsed = Math.max(1, Date.now() - t0);
-      skillStore.recordZeroTokenHit(`连发×${parts.length}`, elapsed, parts.length * 1800);
-      return `已连发执行 ${parts.length} 步 (${elapsed}ms · 0 Token)`;
+      const res = await executeHybridPipeline(hybridSteps, input, {
+        act,
+        captureScreenForOcr,
+        recognizeScreenText,
+        status,
+        signal: guard?.signal,
+        delay,
+      });
+      if (res.done) {
+        skillStore.recordZeroTokenHit(`流水线×${res.stepsRun}`, res.elapsedMs, res.stepsRun * 1800);
+        playground.recordAction({
+          elapsedMs: res.elapsedMs,
+          zeroToken: true,
+          skillCount: skillStore.list().length,
+          voiceprintOn: config.voiceprintEnabled === true && voiceprint.enrolled(),
+        });
+        return res.message;
+      }
+      if (res.stepsRun > 0) {
+        skillStore.recordZeroTokenHit(`半本地×${res.stepsRun}`, res.elapsedMs, res.stepsRun * 1500);
+      }
+      return { handoffText: res.handoffText };
     })();
   }
+  return null;
+}
+
+async function runSavedLingyuWorkflow(wf) {
+  const t0 = Date.now();
+  workflowStore.markUsed(wf.name);
+  if (Array.isArray(wf.recordedActs) && wf.recordedActs.length) {
+    for (let i = 0; i < wf.recordedActs.length; i++) {
+      status(`⚡ 回放「${wf.name}」 ${i + 1}/${wf.recordedActs.length}…`);
+      await act([wf.recordedActs[i]], true);
+      if (i + 1 < wf.recordedActs.length) await delay(120);
+    }
+    const elapsed = Math.max(1, Date.now() - t0);
+    skillStore.recordZeroTokenHit(`工作流:${wf.name}`, elapsed, wf.recordedActs.length * 1800);
+    return `⚡ 工作流「${wf.name}」完成 ${wf.recordedActs.length} 步 (${elapsed}ms · 0 Token)`;
+  }
+  const joined = (wf.steps || []).join("，然后");
+  const compiled = compileCompoundPipeline(joined, resolveLocalStep);
+  if (compiled) {
+    const res = await executeHybridPipeline(compiled, joined, {
+      act,
+      captureScreenForOcr,
+      recognizeScreenText,
+      status,
+      signal: guard?.signal,
+      delay,
+    });
+    if (res.done) {
+      skillStore.recordZeroTokenHit(`工作流:${wf.name}`, res.elapsedMs, res.stepsRun * 1800);
+      return `⚡ 工作流「${wf.name}」完成 ${res.stepsRun} 步 (${res.elapsedMs}ms · 0 Token)`;
+    }
+    return { handoffText: res.handoffText };
+  }
+  return { handoffText: `请完整执行工作流「${wf.name}」：${joined}` };
+}
+
+async function tryDirectOcrClick(input) {
+  const directText = parseDirectTextClick(input);
+  if (!directText || shortcuts.match(input, config.language)) return null;
+  try {
+    const t0 = Date.now();
+    const targetText = typeof directText === "string" ? directText : directText.text;
+    const targetAction = typeof directText === "string" ? "click" : (directText.action || "click");
+    const frame = await captureScreenForOcr();
+    if (frame?.image && frame.width && frame.height) {
+      const boxes = await recognizeScreenText(frame.image);
+      const hit = findTextMatch(boxes, targetText);
+      if (hit) {
+        const nx = Math.max(0, Math.min(1000, Math.round((hit.x / frame.width) * 10000) / 10));
+        const ny = Math.max(0, Math.min(1000, Math.round((hit.y / frame.height) * 10000) / 10));
+        await act([{ action: targetAction, x: nx, y: ny }], true);
+        const elapsed = Math.max(1, Date.now() - t0);
+        skillStore.recordZeroTokenHit(`文字直达:${targetText}`, elapsed, 2000);
+        playground.recordAction({
+          elapsedMs: elapsed,
+          zeroToken: true,
+          skillCount: skillStore.list().length,
+          voiceprintOn: config.voiceprintEnabled === true && voiceprint.enrolled(),
+        });
+        return `🎯 文字直达「${targetText}」(${elapsed}ms · 0 Token)`;
+      }
+    }
+  } catch {}
   return null;
 }
 
@@ -2843,41 +2972,20 @@ async function run(input) {
   acted = false;
   const skillExec = tryLingyuSkillOrCompound(input);
   if (skillExec) {
-    const msg = await skillExec;
-    if (typeof msg === "string") {
-      finish(msg, "done");
+    const res = await skillExec;
+    if (typeof res === "string") {
+      finish(res, "done");
       return;
+    }
+    if (res && typeof res === "object" && typeof res.handoffText === "string") {
+      input = res.handoffText;
     }
   }
   input = await grabSelectionForMagic(input);
-  const directText = parseDirectTextClick(input);
-  if (directText && !shortcuts.match(input, config.language)) {
-    try {
-      const t0 = Date.now();
-      const targetText = typeof directText === "string" ? directText : directText.text;
-      const targetAction = typeof directText === "string" ? "click" : (directText.action || "click");
-      const frame = await captureScreenForOcr();
-      if (frame?.image && frame.width && frame.height) {
-        const boxes = await recognizeScreenText(frame.image);
-        const hit = findTextMatch(boxes, targetText);
-        if (hit) {
-          // 0.1 sub-pixel precision in 0..1000 space for 2K/4K pinpoint accuracy
-          const nx = Math.max(0, Math.min(1000, Math.round((hit.x / frame.width) * 10000) / 10));
-          const ny = Math.max(0, Math.min(1000, Math.round((hit.y / frame.height) * 10000) / 10));
-          await act([{ action: targetAction, x: nx, y: ny }], true);
-          const elapsed = Math.max(1, Date.now() - t0);
-          skillStore.recordZeroTokenHit(`文字直达:${targetText}`, elapsed, 2000);
-          playground.recordAction({
-            elapsedMs: elapsed,
-            zeroToken: true,
-            skillCount: skillStore.list().length,
-            voiceprintOn: config.voiceprintEnabled === true && voiceprint.enrolled(),
-          });
-          finish(`🎯 文字直达「${targetText}」(${elapsed}ms · 0 Token)`, "done");
-          return;
-        }
-      }
-    } catch {}
+  const ocrMsg = await tryDirectOcrClick(input);
+  if (ocrMsg) {
+    finish(ocrMsg, "done");
+    return;
   }
   const command = numberCommand(input, numbers.active, config.language);
   if (command === undefined) numbers.clear();
@@ -3055,6 +3163,9 @@ else
     }
     packagedWhisper();
     useConnectorFolder(path.join(app.getPath("userData"), "connector"));
+    // Silently pre-warm WinRT OCR worker after startup so even the first OCR click is ~60ms
+    const ocrWarmTimer = setTimeout(() => warmupOcrWorker?.(), 2500);
+    ocrWarmTimer.unref?.();
     // Voice works with every model here. Keep the choice of anyone who made one.
     if (whisper) config = { localVoice: true, ...config };
     session.defaultSession.setDisplayMediaRequestHandler((req, callback) => {

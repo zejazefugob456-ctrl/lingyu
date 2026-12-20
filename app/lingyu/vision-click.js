@@ -289,8 +289,8 @@ function runWinWorkerOcr(imgPath, timeoutMs = 4500) {
   const job = _winQueue.then(async () => {
     const child = await ensureWinWorker();
     clearTimeout(_winIdleTimer);
-    // Auto-release worker after 3 minutes of inactivity to save RAM
-    _winIdleTimer = setTimeout(closeOcrWorker, 180000);
+    // Auto-release worker after 8 minutes of inactivity to keep hot-path instant
+    _winIdleTimer = setTimeout(closeOcrWorker, 480000);
     _winIdleTimer.unref?.();
     return new Promise((resolve, reject) => {
       let buf = "";
@@ -356,10 +356,24 @@ async function recognizeScreenText(imageBufOrDataUrl, timeoutMs = 4500) {
   }
 }
 
+function warmupOcrWorker() {
+  if (process.platform !== "win32") return;
+  try {
+    ensureWinWorker()
+      .then(() => {
+        clearTimeout(_winIdleTimer);
+        _winIdleTimer = setTimeout(closeOcrWorker, 480000);
+        _winIdleTimer.unref?.();
+      })
+      .catch(() => {});
+  } catch {}
+}
+
 module.exports = {
   parseDirectTextClick,
   normalizeOcrText,
   findTextMatch,
   recognizeScreenText,
+  warmupOcrWorker,
   closeOcrWorker,
 };

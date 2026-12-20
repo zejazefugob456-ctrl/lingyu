@@ -9,6 +9,11 @@ const { ready, transcribe } = require("./local-services");
 const { instructions } = require("./realtime");
 const { Speech, noTranscript } = require("./speech");
 const { describeStep } = require("./sequence-cache");
+const {
+  isLongTask,
+  createStuckGuard,
+  summarizeSteps,
+} = require("./lingyu/workflow-engine");
 const { takeProviderEnvironment } = require("./providers");
 const { connectorPath } = require("./connector");
 
@@ -506,8 +511,20 @@ class Subscription {
       const workflow = this.workflow?.(text);
       if (workflow) {
         const result = await workflow;
-        if (!this.closed && g === this.generation) this.done(result);
-        return;
+        if (this.closed || g !== this.generation) return;
+        if (result && typeof result === "object" && typeof result.handoffText === "string") {
+          text = result.handoffText;
+          localShotPromise = null;
+          prefetchedUrl = "";
+        } else {
+          this.done(result);
+          return;
+        }
+      }
+      if (this.fastOcrClick) {
+        const ocrDone = await this.fastOcrClick(text);
+        if (this.closed || g !== this.generation) return;
+        if (ocrDone) return this.done(ocrDone);
       }
       const step = this.shortcuts?.match(text, this.language);
       const numbered = this.numbers?.(text);
@@ -577,7 +594,7 @@ class Subscription {
                 if (this.closed || g !== this.generation) return;
                 const curSnap = await this.frame(true).catch(() => "");
                 if (curSnap && this.verifySeqStep?.(st, curSnap)) { matched = true; break; }
-                await new Promise((r) => setTimeout(r, 60));
+                await new Promise((r) => setTimeout(r, 35));
               }
               if (!matched) { failedAt = si; break; }
             }
@@ -625,8 +642,19 @@ class Subscription {
       const workflow = this.workflow?.(text);
       if (workflow) {
         const result = await workflow;
-        if (!this.closed && g === this.generation) this.done(result);
-        return;
+        if (this.closed || g !== this.generation) return;
+        if (result && typeof result === "object" && typeof result.handoffText === "string") {
+          text = result.handoffText;
+          prefetchedUrl = "";
+        } else {
+          this.done(result);
+          return;
+        }
+      }
+      if (this.fastOcrClick) {
+        const ocrDone = await this.fastOcrClick(text);
+        if (this.closed || g !== this.generation) return;
+        if (ocrDone) return this.done(ocrDone);
       }
       const step = this.shortcuts.match(text, this.language);
       const numbered = this.numbers?.(text);
@@ -655,6 +683,8 @@ class Subscription {
     const hint = this.observe && (await this.observe(url));
     if (this.closed || g !== this.generation) return;
     const playHint = isCardCmd ? this.hintCoords?.("出牌") : null;
+    const longTask = typeof text === "string" && isLongTask(text);
+    if (longTask) this.longTask?.startTask(text);
     const input = [
       { type: "image", url },
       ...(hint ? [{ type: "text", text: hint, text_elements: [] }] : []),
@@ -669,6 +699,9 @@ class Subscription {
                 t += slots
                   ? `\n${slots}\n${playHint ? `「出牌」按钮约(${playHint.x},${playHint.y})。` : ""}若见「取消托管」先点掉；选牌必须原样照抄上面编号的(x,y)点击，绝不估算！`
                   : `（底部0-1000标尺：黄字=x，青字=y。直读牌左上角黄字x点击，勿估算！${playHint ? `「出牌」按钮约(${playHint.x},${playHint.y})。` : ""}若见「取消托管」先点掉再出牌。）`;
+              }
+              if (longTask && !isCardCmd) {
+                t += "（长任务/工作流模式：请分步稳健推进直至目标全部完成；确定连续动作可单次打包最多4步以减少等待。）";
               }
               if (!isCardCmd && this.listMinimized) {
                 const mins = this.listMinimized();
@@ -686,6 +719,9 @@ class Subscription {
       id: null,
       reply: "",
       rounds: 0,
+      maxRounds: longTask ? 120 : 50,
+      longTask,
+      stuckGuard: createStuckGuard(5),
       lastFrame: frameHash(url),
       frameChanged: false,
       queryText: typeof text === "string" ? text : "",
@@ -751,8 +787,10 @@ class Subscription {
       if (active.pending || id == null || active.seen?.has(id))
         throw Error("Paused · Duplicate or overlapping tool request.");
       (active.seen ??= new Set()).add(id);
-      if (p.tool !== "desktop" || ++active.rounds > 40)
-        throw Error("Paused. Ask to continue.");
+      if (p.tool !== "desktop" || ++active.rounds > (active.maxRounds || 50)) {
+        if (active.longTask) this.longTask?.pauseTask(`已达到 ${active.maxRounds || 50} 轮安全上限`);
+        throw Error("Paused · 已保存任务断点，说「继续任务」可无缝续跑。");
+      }
       const steps = p.arguments?.steps;
       // Codex can exceed the schema limit by appending a wait. Let it
       // replan once, before any input is sent. Never replay a partial batch.
@@ -786,6 +824,8 @@ class Subscription {
         } else {
           result = await this.act(validate(steps));
         }
+        this.recordWorkflowAction?.(steps);
+        if (active.longTask) this.longTask?.recordRound(active.rounds, summarizeSteps(steps));
       } catch (e) {
         if (this.current !== active) return;
         const msg = e?.message || "Action failed.";
@@ -804,6 +844,12 @@ class Subscription {
       if (this.current !== active) return;
       const hash = frameHash(imageUrl);
       const unchanged = hash && hash === active.lastFrame;
+      const stuck = active.stuckGuard?.observe(Boolean(unchanged));
+      if (stuck?.abort) {
+        if (active.longTask) this.longTask?.pauseTask(stuck.directive);
+        active.pending = false;
+        throw Error("Paused · " + stuck.directive);
+      }
       // A wait immediately after a screen transition can leave the model
       // referring to the old target. Show the settled view once. Later waits
       // on the same screen still get just the result and fresh control hints.
@@ -821,6 +867,7 @@ class Subscription {
             unchanged &&
               !repeatForWait &&
               "Fresh screenshot is unchanged. Refer to the last image in this turn.",
+            stuck?.directive,
             hint,
             active.isCombo && (() => {
               const ph = this.hintCoords?.("出牌");
@@ -838,7 +885,7 @@ class Subscription {
       if (!toolOk || this.isUnverified?.()) active.seqDirty = true;
       if (!active.seqDirty && Array.isArray(steps)) {
         const nonWait = steps.filter((s) => s && s.action !== "wait");
-        if (nonWait.length === 1 && active.seqSteps.length < 8) {
+        if (nonWait.length === 1 && active.seqSteps.length < 16) {
           active.seqSteps.push({
             act: nonWait[0],
             frameUrl: active.stepFrameUrl,
@@ -859,7 +906,7 @@ class Subscription {
       this.server.send({ id, result: { success: true, contentItems } });
       active.frameChanged = Boolean(hash && active.lastFrame && !unchanged);
       active.lastFrame = hash;
-      this.status("Checking…");
+      this.status(active.longTask ? `⚡ 长任务推进中 · 第 ${active.rounds} 轮…` : "Checking…");
     }
     if (method === "item/agentMessage/delta" && typeof p.delta === "string")
       this.status((active.reply += p.delta));
@@ -887,6 +934,7 @@ class Subscription {
         this.done(msg);
         return;
       }
+      if (active.longTask) this.longTask?.completeTask();
       if (active.stepCount === 1 && active.singleStep && active.queryText && active.initialUrl)
         this.remember?.(active.queryText, active.singleStep, active.initialUrl);
       else if (!active.seqDirty && active.seqSteps?.length >= 2 && active.queryText)

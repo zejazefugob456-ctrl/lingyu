@@ -1,8 +1,14 @@
+const { createHash } = require("node:crypto");
 const { conversation } = require("./conversation");
 const { Speech, noTranscript } = require("./speech");
 const { readMessage, IncompleteResponseError } = require("./chat-stream");
 const { instructions } = require("./realtime");
 const { tool, validate, LocalCommands } = require("./commands");
+const {
+  isLongTask,
+  createStuckGuard,
+  summarizeSteps,
+} = require("./lingyu/workflow-engine");
 
 // This check only adds a hint to the displayed answer. Some gateways leave
 // a closing tool tag and an extra brace after the JSON. Never dispatch it.
@@ -99,8 +105,21 @@ class ChatCompletions {
         const workflow = this.workflow?.(text);
         if (workflow) {
           const result = await workflow;
-          if (!turn.signal.aborted) this.done(result);
-          return;
+          if (turn.signal.aborted) return;
+          if (result && typeof result === "object" && typeof result.handoffText === "string") {
+            text = result.handoffText;
+          } else {
+            this.done(result);
+            return;
+          }
+        }
+        if (this.fastOcrClick) {
+          const ocrDone = await this.fastOcrClick(text);
+          if (turn.signal.aborted) return;
+          if (ocrDone) {
+            this.done(ocrDone);
+            return;
+          }
         }
         const step = this.shortcuts.match(text, this.language);
         const numbered = this.numbers?.(text);
@@ -135,18 +154,40 @@ class ChatCompletions {
             input_audio: { format: "wav", data: audio.split(",")[1] },
           }
         : { type: "text", text };
+      const longTask = typeof text === "string" && isLongTask(text);
+      const maxRounds = longTask ? 80 : 30;
+      const stuckGuard = createStuckGuard(5);
+      let lastFrameHash = "";
+      if (longTask) this.longTask?.startTask(text);
       const seen = new Set();
-      for (let i = 0; i < 20; i++) {
+      for (let i = 0; i < maxRounds; i++) {
         this.arm();
         if (!dialogue) {
-          this.status("Looking…");
+          this.status(longTask && i > 0 ? `⚡ 长任务推进中 · 第 ${i + 1} 轮…` : "Looking…");
           const url = await this.frame();
           if (turn.signal.aborted) return;
           const hint = this.observe && (await this.observe(url));
           if (turn.signal.aborted) return;
+          const curHash = typeof url === "string" ? createHash("sha256").update(url).digest("hex") : "";
+          const unchanged = Boolean(i > 0 && curHash && curHash === lastFrameHash);
+          lastFrameHash = curHash;
+          const stuck = i > 0 ? stuckGuard.observe(unchanged) : { abort: false, directive: "" };
+          if (stuck.abort) {
+            if (longTask) this.longTask?.pauseTask(stuck.directive);
+            this.done("Paused · " + stuck.directive);
+            return;
+          }
           const content = [
             i
-              ? { type: "text", text: "Updated screen after your actions." }
+              ? {
+                  type: "text",
+                  text: [
+                    unchanged ? "Screen unchanged after last action." : "Updated screen after your actions.",
+                    stuck.directive,
+                  ]
+                    .filter(Boolean)
+                    .join("\n"),
+                }
               : prompt,
             ...(hint ? [{ type: "text", text: hint }] : []),
             { type: "image_url", image_url: { url } },
@@ -204,6 +245,7 @@ class ChatCompletions {
               "These steps came back as text and didn’t run. Choose a model that supports native tool calls.";
             answer += "\n\n" + (this.tr?.(hint) ?? hint);
           }
+          if (longTask) this.longTask?.completeTask();
           this.done(answer);
           return;
         }
@@ -227,6 +269,8 @@ class ChatCompletions {
         let result;
         try {
           result = await this.act(validate(parsed?.steps));
+          this.recordWorkflowAction?.(parsed?.steps);
+          if (longTask) this.longTask?.recordRound(i + 1, summarizeSteps(parsed?.steps));
         } catch (actErr) {
           const msg = actErr?.message || "Action failed.";
           if (msg === "Cancelled" || msg.includes("You took control")) throw actErr;
@@ -240,7 +284,8 @@ class ChatCompletions {
           content: result || "Executed",
         });
       }
-      throw Error("Paused after 20 steps.");
+      if (longTask) this.longTask?.pauseTask(`已达到 ${maxRounds} 轮安全上限`);
+      throw Error(`Paused · 已执行 ${maxRounds} 轮并保存断点，说「继续任务」可无缝续跑。`);
     } catch (e) {
       if (turn.signal.aborted) return;
       this.fail(

@@ -7,9 +7,9 @@ const { readFileSync, writeFile, writeFileSync, rename, renameSync, mkdirSync } 
 const { dirname } = require("node:path");
 const { samplePatch, comparePatch, normalize } = require("./action-cache");
 
-const MAX_SEQUENCES = 60;
+const MAX_SEQUENCES = 100;
 const MIN_STEPS = 2;
-const MAX_STEPS = 8;
+const MAX_STEPS = 16;
 const MAX_CONSECUTIVE_FAILS = 2;
 const CLICK_ACTIONS = new Set(["click", "double_click", "right_click"]);
 const SAFE_ACTIONS = new Set(["click", "double_click", "right_click", "press", "open", "scroll"]);
@@ -27,7 +27,7 @@ function normalizeSeqKey(text) {
     .replace(/^(?:好的|嗯|帮我|请你?|给我|麻烦)+/, "")
     .replace(/(?:一下|吧|呀|啊|呢|好吗|可以吗)+$/, "")
     .trim();
-  if (clean.length < 3 || clean.length > 20) return "";
+  if (clean.length < 3 || clean.length > 40) return "";
   if (HIGH_RISK_RE.test(clean)) return "";
   // Reject dynamic card/game-target phrases via ActionCache normalize (unless starts with 打开/进入/进)
   const stripped = clean.replace(/^(?:打开|进入|进)/, "");
@@ -192,6 +192,14 @@ class SequenceCache {
   }
   stats() {
     return { sequences: this.entries.size };
+  }
+  list() {
+    return [...this.entries.values()].map((v) => ({
+      key: v.key,
+      steps: v.steps.length,
+      hits: v.hits || 0,
+      ts: v.ts || 0,
+    }));
   }
   clear() {
     this.entries.clear();
