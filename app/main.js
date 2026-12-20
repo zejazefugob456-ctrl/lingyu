@@ -2086,8 +2086,8 @@ function openPetSanctuary(tab = "care") {
     return;
   }
   petSanctuaryWin = new BrowserWindow({
-    width: 880,
-    height: 640,
+    width: 960,
+    height: 700,
     frame: false,
     transparent: true,
     resizable: false,
@@ -2171,6 +2171,7 @@ if (!waylandOnly) {
   ipcMain.handle("pet:rlToggleAuto", (_, enabled) => { const r = catSanctuary.roguelikeToggleAutoAdvance(enabled); broadcastPet(r.snapshot); return r; });
   ipcMain.handle("pet:rlOpenChest", (_, tierId, count) => { const r = catSanctuary.roguelikeOpenChest(tierId, count); broadcastPet(r.snapshot); return r; });
   ipcMain.handle("pet:rlEquipHeroGear", (_, heroId, uid) => { const r = catSanctuary.roguelikeEquipHeroGear(heroId, uid); broadcastPet(r.snapshot); return r; });
+  ipcMain.handle("pet:rlUnequipHeroGear", (_, uid) => { const r = catSanctuary.roguelikeUnequipHeroGear(uid); broadcastPet(r.snapshot); return r; });
   ipcMain.handle("pet:rlEnhanceGear", (_, uid) => { const r = catSanctuary.roguelikeEnhanceGear(uid); broadcastPet(r.snapshot); return r; });
   ipcMain.handle("pet:rlReforgeGear", (_, uid) => { const r = catSanctuary.roguelikeReforgeGear(uid); broadcastPet(r.snapshot); return r; });
   ipcMain.handle("pet:rlToggleLockGear", (_, uid) => { const r = catSanctuary.roguelikeToggleLockGear(uid); broadcastPet(r.snapshot); return r; });

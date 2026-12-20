@@ -26,6 +26,7 @@ const ALLOWED_INVOKE = [
   "pet:rlToggleAuto",
   "pet:rlOpenChest",
   "pet:rlEquipHeroGear",
+  "pet:rlUnequipHeroGear",
   "pet:rlEnhanceGear",
   "pet:rlReforgeGear",
   "pet:rlToggleLockGear",

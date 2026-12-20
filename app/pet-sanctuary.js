@@ -51,8 +51,16 @@
     return snap?.catalog?.rarities?.[r]?.color || "#7dd3fc";
   }
 
+  function formatNum(n) {
+    const v = Number(n) || 0;
+    if (v >= 1e8) return `${(v / 1e8).toFixed(2)}亿`;
+    if (v >= 1e4) return `${(v / 1e4).toFixed(1)}万`;
+    return String(Math.round(v));
+  }
+
   function renderHeader() {
     if (!snap) return;
+    window.petAudio?.sync({ bgm: false, sfx: snap.roguelike?.soundEnabled !== false, intense: false });
     const c = snap.currencies;
     $("res-strip").innerHTML = `
       <span class="res-pill" style="border-color:rgba(56,217,181,0.45)">🎖️ 铲屎官 <b>Lv.${snap.trainerLv || 1}</b></span>
@@ -532,7 +540,7 @@
           <button class="gold-btn" id="btn-open-runes-win" style="padding:4px 10px;font-size:11px">✨ 独立星穹符文窗 (${rl.chips || 0}🧩)</button>
         </div>
         <div style="display:flex;gap:5px">
-          <button class="${rl.autoAdvance !== false ? "gold-btn" : "sm-btn"}" id="btn-rl-auto" style="padding:4px 9px;font-size:11px">${rl.autoAdvance !== false ? "🚀 自动推关" : "🔁 循环刷本"}</button>
+          <button class="${rl.autoAdvance ? "gold-btn" : "sm-btn"}" id="btn-rl-auto" style="padding:4px 9px;font-size:11px">${rl.autoAdvance ? "🚀 自动推关" : "🔁 刷当前关"}</button>
           <button class="${rl.playMode === "endless" ? "gold-btn" : "sm-btn"}" id="btn-rl-endless" style="padding:4px 9px;font-size:11px">♾️ 无尽 Lv.${rl.endlessWave || 1}</button>
           <button class="sm-btn" id="btn-rl-offline" style="padding:4px 9px;font-size:11px">🌙 离线</button>
           <button class="sm-btn" id="btn-rl-mode" style="padding:4px 9px;font-size:11px">${rl.overlayMode === "single" ? "切战带" : "切单猫"}</button>
@@ -572,7 +580,7 @@
         <div class="card">
           ${subBar}
           <div style="font-size:12px;color:#cfd8ea;margin-bottom:8px;display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px">
-            <span>最高解锁 <b>${Math.ceil(maxIdx / 12)}-${((maxIdx - 1) % 12) + 1}</b> · 小队 DPS <b style="color:#f6d38b">${sq.dps || 120}</b> · 血量 <b style="color:#4ade80">${sq.totalHp || 1350}</b> · 减伤 <b>${Math.round((sq.dmgReduction || 0) * 100)}%</b> · 回复 <b>+${sq.healPerSec || 25}/s</b></span>
+            <span>最高解锁 <b>${Math.ceil(maxIdx / 12)}-${((maxIdx - 1) % 12) + 1}</b> · 小队 DPS <b style="color:#f6d38b">${formatNum(sq.dps || 120)}</b> · 血量 <b style="color:#4ade80">${formatNum(sq.totalHp || 1350)}</b> · 减伤 <b>${Math.round((sq.dmgReduction || 0) * 100)}%</b> · 回复 <b>+${formatNum(sq.healPerSec || 25)}/s</b></span>
             <span style="color:#5ef5d3">💡 语音控电脑触发⚡超频×2 · 点战带放⚡天降神雷</span>
           </div>
           <div style="display:flex;gap:5px;flex-wrap:wrap;margin-bottom:10px">
@@ -759,7 +767,7 @@
                     </div>
                     ${wornBy ? `<div style="font-size:11px;color:#5ef5d3">当前穿戴：${wornBy.roleIcon} ${wornBy.name}</div>` : ""}
                     <div style="display:grid;grid-template-columns:1fr 1fr;gap:5px;margin-top:2px">
-                      <button class="gold-btn" style="padding:5px" data-equip-hero-gear="${inspectGear.uid}">${wornBy?.id === selectedHeroId ? "✅ 已穿戴" : `⚔️ 穿戴给${curHero?.name?.split("·")[1] || ""}`}</button>
+                      ${wornBy ? `<button class="sm-btn" style="padding:5px;border-color:#5ef5d3;color:#5ef5d3" data-unequip-hero-gear="${inspectGear.uid}">🔓 卸下装备</button>` : `<button class="gold-btn" style="padding:5px" data-equip-hero-gear="${inspectGear.uid}">⚔️ 穿戴给${curHero?.name?.split("·")[1] || ""}</button>`}
                       <button class="sm-btn" style="padding:5px" data-enhance-hero-gear="${inspectGear.uid}" ${(inspectGear.plus || 0) >= 15 ? "disabled" : ""}>🔨 强化 (+${(inspectGear.plus || 0) + 1})</button>
                       <button class="sm-btn" style="padding:5px" data-reforge-hero-gear="${inspectGear.uid}">🎲 洗练词条</button>
                       <button class="sm-btn" style="padding:5px;color:#fb7185;border-color:rgba(251,113,133,0.4)" data-dismantle-single="${inspectGear.uid}" ${inspectGear.locked || wornBy ? "disabled" : ""}>♻️ 分解单件</button>
@@ -821,9 +829,9 @@
                   </div>
                 </div>
                 <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:5px;margin-bottom:8px">
-                  <div class="stat-box">❤️ 生命 <b>${st.hp || 0}</b></div>
-                  <div class="stat-box">⚔️ 攻击 <b>${st.atk || 0}</b></div>
-                  <div class="stat-box">🛡️ 防御 <b>${st.def || 0}</b></div>
+                  <div class="stat-box">❤️ 生命 <b>${formatNum(st.hp || 0)}</b></div>
+                  <div class="stat-box">⚔️ 攻击 <b>${formatNum(st.atk || 0)}</b></div>
+                  <div class="stat-box">🛡️ 防御 <b>${formatNum(st.def || 0)}</b></div>
                   <div class="stat-box">⚡ 速度 <b>${st.spd || 0}</b></div>
                   <div class="stat-box">💥 暴击 <b>${st.crit || 0}%</b></div>
                   <div class="stat-box">🔥 爆伤 <b>${st.cdmg || 150}%</b></div>
@@ -979,7 +987,7 @@
       el.onclick = async () => {
         const [tierId, cnt] = el.dataset.openChest.split(":");
         const res = await call("pet:rlOpenChest", tierId, Number(cnt) || 1);
-        if (res?.items) { lastOpenedGear = res.items; render(); }
+        if (res?.items) { window.petAudio?.playChest(); lastOpenedGear = res.items; render(); }
       };
     });
     document.querySelectorAll("[data-pick-hero]").forEach((el) => {
@@ -988,11 +996,20 @@
     document.querySelectorAll("[data-equip-hero-gear]").forEach((el) => {
       el.onclick = () => call("pet:rlEquipHeroGear", selectedHeroId, el.dataset.equipHeroGear);
     });
+    document.querySelectorAll("[data-unequip-hero-gear]").forEach((el) => {
+      el.onclick = () => call("pet:rlUnequipHeroGear", el.dataset.unequipHeroGear);
+    });
     document.querySelectorAll("[data-enhance-hero-gear]").forEach((el) => {
-      el.onclick = () => call("pet:rlEnhanceGear", el.dataset.enhanceHeroGear);
+      el.onclick = async () => {
+        const r = await call("pet:rlEnhanceGear", el.dataset.enhanceHeroGear);
+        if (r) window.petAudio?.playLevelUp();
+      };
     });
     document.querySelectorAll("[data-reforge-hero-gear]").forEach((el) => {
-      el.onclick = () => call("pet:rlReforgeGear", el.dataset.reforgeHeroGear);
+      el.onclick = async () => {
+        const r = await call("pet:rlReforgeGear", el.dataset.reforgeHeroGear);
+        if (r) window.petAudio?.playAttack("hero_mage", true);
+      };
     });
     document.querySelectorAll("[data-lock-gear]").forEach((el) => {
       el.onclick = () => call("pet:rlToggleLockGear", el.dataset.lockGear);

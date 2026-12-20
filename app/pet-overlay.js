@@ -86,6 +86,13 @@
     shakeAmp = Math.max(shakeAmp, amp);
   }
 
+  function formatNum(n) {
+    const v = Number(n) || 0;
+    if (v >= 1e8) return `${(v / 1e8).toFixed(2)}亿`;
+    if (v >= 1e4) return `${(v / 1e4).toFixed(1)}万`;
+    return String(Math.round(v));
+  }
+
   function spawnShatter(x, y, color, count = 14) {
     for (let i = 0; i < count; i++) {
       const ang = (Math.PI * 2 * i) / count + Math.random() * 0.45;
@@ -230,7 +237,7 @@
       document.getElementById("tb-wave").textContent = badge;
     }
 
-    document.getElementById("tb-dps").textContent = `DPS ${sq.dps || 120}`;
+    document.getElementById("tb-dps").textContent = `DPS ${formatNum(sq.dps || 120)}`;
     const chestBtn = document.getElementById("tb-chests");
     const totalChests = sq.totalChests || 0;
     chestBtn.textContent = `🎁箱${totalChests}`;
@@ -245,7 +252,7 @@
     document.getElementById("tb-bgm").textContent = rl.bgmEnabled === false ? "🔇" : "🎵";
     document.getElementById("tb-sound").textContent = rl.soundEnabled === false ? "🔕" : "🔊";
     window.petAudio?.sync({
-      bgm: rl.bgmEnabled !== false,
+      bgm: mode === "taskbar" && rl.bgmEnabled !== false,
       sfx: rl.soundEnabled !== false,
       intense: !!(pack?.isBoss || sq.overclockActive),
     });
@@ -290,7 +297,7 @@
       x: en.x + (Math.random() - 0.5) * 34,
       y: tbCanvas.height - (en.isBoss ? 106 : 78),
       vy: -1.65, alpha: 1,
-      text: isCrit ? `-${dmg}💥` : `-${dmg}`,
+      text: isCrit ? `-${formatNum(dmg)}💥` : `-${formatNum(dmg)}`,
       color: isCrit ? "#fde047" : "#eef2ff",
     });
 
@@ -319,50 +326,75 @@
   function triggerHeroSkillVfx(hero, target, dmg, isCrit, now, aliveEnemies) {
     const H = tbCanvas.height;
     const tx = target.x;
-    const ty = H - (target.isBoss ? 66 : 52);
+    const ty = H - (target.isBoss ? 72 : 56);
+
+    // Floating signature skill callout!
+    const skillLabels = {
+      hero_paladin: "【圣光壁垒】",
+      hero_blade: "【瞬影双刀斩】",
+      hero_berserker: "【熔核烈焰斩】",
+      hero_mage: "【星穹奥术爆】",
+      hero_ranger: "【雷霆穿甲箭】",
+      hero_priest: "【樱舞祝福】",
+    };
+    floatNums.push({
+      x: hero.x, y: H - 122, vy: -0.9, alpha: 1,
+      text: skillLabels[hero.id] || "【奥义】",
+      color: hero.projColor || "#fde047",
+    });
 
     if (hero.id === "hero_paladin") {
-      // 🛡️ 圣光壁垒: Golden Shield Slam + Protective Dome on ALL living heroes!
-      skillFx.push({ kind: "shield_slam", x: tx, y: ty, bornAt: now, dur: 420, color: "#fbbf24" });
+      // 🛡️ 圣光壁垒: Ascending Holy Light Shaft + Hexagonal Golden Aegis Seal + Team Shield Dome!
+      skillFx.push({ kind: "shield_slam", x: tx, y: ty, bornAt: now, dur: 520, color: "#fbbf24" });
       for (const h of heroActors) {
-        if (!h.ko) h.shieldUntil = now + 2200;
+        if (!h.ko) h.shieldUntil = now + 2400;
       }
+      spawnShatter(tx, ty, "#fde047", 14);
       damageEnemy(target, Math.round(dmg * 1.35), isCrit, now);
-      addShake(3.5);
-    } else if (hero.id === "hero_blade") {
-      // ⚔️ 瞬影双刀斩: Glowing Cyan X-Cross Slash right across enemy!
-      skillFx.push({ kind: "x_slash", x: tx, y: ty, bornAt: now, dur: 360, color: "#22d3ee" });
-      damageEnemy(target, Math.round(dmg * 1.45), true, now);
       addShake(3.8);
+    } else if (hero.id === "hero_blade") {
+      // ⚔️ 瞬影双刀斩: Curved Twin Crescent Katana X-Cross + White-Hot Core + Steel Sparks!
+      skillFx.push({ kind: "x_slash", x: tx, y: ty, bornAt: now, dur: 440, color: "#22d3ee" });
+      spawnShatter(tx, ty, "#67e8f9", 18);
+      damageEnemy(target, Math.round(dmg * 1.45), true, now);
+      addShake(4.2);
     } else if (hero.id === "hero_berserker") {
-      // 🔥 熔核烈焰斩: Erupting Crimson Magma Flame Pillar!
-      skillFx.push({ kind: "flame_pillar", x: tx, y: H - 20, bornAt: now, dur: 520, color: "#fb7185" });
+      // 🔥 熔核烈焰斩: 3-Layer Magma Volcano Eruption + Ground Fissure + 16 Lava Embers!
+      skillFx.push({ kind: "flame_pillar", x: tx, y: H - 20, bornAt: now, dur: 580, color: "#fb7185" });
+      spawnShatter(tx, H - 30, "#fb923c", 20);
       for (const en of aliveEnemies.slice(0, 2)) {
         damageEnemy(en, Math.round(dmg * 1.25), isCrit, now);
       }
-      addShake(4.8);
+      addShake(5.2);
     } else if (hero.id === "hero_mage") {
-      // 🔮 星穹奥术爆: Expanding Runic Starburst hitting front 2 enemies!
-      skillFx.push({ kind: "arcane_star", x: tx, y: ty, bornAt: now, dur: 460, color: "#60a5fa" });
+      // 🔮 星穹奥术爆: Rotating 6-Point Arcane Magic Circle + Plasma Starburst hitting front 2!
+      skillFx.push({ kind: "arcane_star", x: tx, y: ty, bornAt: now, dur: 560, color: "#60a5fa" });
+      spawnShatter(tx, ty, "#93c5fd", 16);
       for (const en of aliveEnemies.slice(0, 2)) {
         damageEnemy(en, Math.round(dmg * 1.2), isCrit, now);
       }
     } else if (hero.id === "hero_ranger") {
-      // 🏹 雷霆穿甲箭: Piercing Violet Thunder Beam across ALL enemies!
-      skillFx.push({ kind: "thunder_pierce", x1: hero.x + 28, y1: H - 64, x2: tbCanvas.width - 30, y2: ty, bornAt: now, dur: 340, color: "#c084fc" });
+      // 🏹 雷霆穿甲箭: Twin-Helix Violet-White Piercing Thunder Spear across ALL enemies!
+      skillFx.push({ kind: "thunder_pierce", x1: hero.x + 28, y1: H - 68, x2: tbCanvas.width - 24, y2: ty, bornAt: now, dur: 420, color: "#c084fc" });
       for (const en of aliveEnemies.slice(0, 3)) {
+        spawnShatter(en.x, ty, "#e879f9", 8);
         damageEnemy(en, Math.round(dmg * 1.1), isCrit, now);
       }
     } else if (hero.id === "hero_priest") {
-      // 💚 樱舞祝福: Sakura Petal Burst + Heal lowest-HP living hero!
-      skillFx.push({ kind: "sakura_burst", x: tx, y: ty, bornAt: now, dur: 480, color: "#f472b6" });
+      // 💚 樱舞祝福: 14 Swirling Sakura Petals + Emerald Healing Ribbon Beam to lowest-HP ally!
+      const petals = Array.from({ length: 14 }, (_, i) => ({
+        ox: (Math.random() - 0.5) * 90, oy: (Math.random() - 0.5) * 60,
+        vx: (Math.random() - 0.5) * 2.4, vy: -1.4 - Math.random() * 1.8,
+        rot: i * 0.6,
+      }));
+      skillFx.push({ kind: "sakura_burst", x: tx, y: ty, petals, bornAt: now, dur: 620, color: "#f472b6" });
       damageEnemy(target, dmg, isCrit, now);
       const injured = heroActors.filter((h) => !h.ko && h.hp < h.maxHp).sort((a, b) => (a.hp / a.maxHp) - (b.hp / b.maxHp))[0];
       if (injured) {
         const healAmt = Math.round(injured.maxHp * 0.14);
         injured.hp = Math.min(injured.maxHp, injured.hp + healAmt);
-        skillFx.push({ kind: "heal_ring", x: injured.x, y: H - 56, bornAt: now, dur: 520, color: "#4ade80" });
-        floatNums.push({ x: injured.x, y: H - 102, vy: -1.2, alpha: 1, text: `+${healAmt}💚`, color: "#4ade80" });
+        skillFx.push({ kind: "heal_beam", x1: hero.x, y1: H - 66, x2: injured.x, y2: H - 60, bornAt: now, dur: 580, color: "#4ade80" });
+        floatNums.push({ x: injured.x, y: H - 106, vy: -1.2, alpha: 1, text: `+${formatNum(healAmt)}💚`, color: "#4ade80" });
       }
     }
   }
@@ -543,41 +575,92 @@
       ctx.save();
       ctx.globalAlpha = a;
       if (fx.kind === "x_slash") {
-        // Twin glowing Cyan X-Slash
-        ctx.strokeStyle = fx.color; ctx.lineWidth = 7 * a; ctx.shadowColor = fx.color; ctx.shadowBlur = 18;
-        const len = 34 + p * 26;
-        ctx.beginPath(); ctx.moveTo(fx.x - len, fx.y - len); ctx.lineTo(fx.x + len, fx.y + len); ctx.stroke();
-        ctx.beginPath(); ctx.moveTo(fx.x + len, fx.y - len); ctx.lineTo(fx.x - len, fx.y + len); ctx.stroke();
+        // Twin Curved Crescent Katana X-Cross with White-Hot Core + Cyan Outer Glow!
+        const len = 38 + p * 36;
+        ctx.lineCap = "round";
+        ctx.strokeStyle = fx.color; ctx.lineWidth = 14 * a; ctx.shadowColor = fx.color; ctx.shadowBlur = 22;
+        ctx.beginPath(); ctx.moveTo(fx.x - len, fx.y - len * 0.85); ctx.quadraticCurveTo(fx.x, fx.y - 12, fx.x + len, fx.y + len * 0.85); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(fx.x + len, fx.y - len * 0.85); ctx.quadraticCurveTo(fx.x, fx.y - 12, fx.x - len, fx.y + len * 0.85); ctx.stroke();
+        ctx.strokeStyle = "#ffffff"; ctx.lineWidth = 4.5 * a;
+        ctx.beginPath(); ctx.moveTo(fx.x - len, fx.y - len * 0.85); ctx.quadraticCurveTo(fx.x, fx.y - 12, fx.x + len, fx.y + len * 0.85); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(fx.x + len, fx.y - len * 0.85); ctx.quadraticCurveTo(fx.x, fx.y - 12, fx.x - len, fx.y + len * 0.85); ctx.stroke();
       } else if (fx.kind === "flame_pillar") {
-        // Erupting Magma Flame Pillar
-        const w = 44 * (1 - p * 0.4);
-        const g = ctx.createLinearGradient(fx.x, H, fx.x, 0);
-        g.addColorStop(0, "#fbbf24"); g.addColorStop(0.5, "#fb7185"); g.addColorStop(1, "transparent");
-        ctx.fillStyle = g;
-        ctx.fillRect(fx.x - w / 2, 0, w, H - 16);
+        // 3-Layer Roaring Magma Volcano Column + Fiery Ground Fissure!
+        const w = 64 * (1 - p * 0.32);
+        const g1 = ctx.createLinearGradient(fx.x, H, fx.x, 0);
+        g1.addColorStop(0, "#ef4444"); g1.addColorStop(0.55, "#f97316"); g1.addColorStop(1, "transparent");
+        ctx.fillStyle = g1; ctx.fillRect(fx.x - w / 2, 0, w, H - 14);
+        const g2 = ctx.createLinearGradient(fx.x, H, fx.x, 12);
+        g2.addColorStop(0, "#fef08a"); g2.addColorStop(0.65, "#fbbf24"); g2.addColorStop(1, "transparent");
+        ctx.fillStyle = g2; ctx.fillRect(fx.x - w * 0.24, 10, w * 0.48, H - 24);
+        ctx.fillStyle = "#ffffff"; ctx.fillRect(fx.x - w * 0.08, 30, w * 0.16, H - 44);
+        ctx.strokeStyle = "#fde047"; ctx.lineWidth = 3;
+        ctx.beginPath(); ctx.ellipse(fx.x, H - 18, 42 + p * 26, 9, 0, 0, Math.PI * 2); ctx.stroke();
       } else if (fx.kind === "arcane_star") {
-        // Rotating Runic Starburst
-        ctx.translate(fx.x, fx.y); ctx.rotate(p * 2.5);
-        ctx.strokeStyle = fx.color; ctx.lineWidth = 4; ctx.shadowColor = fx.color; ctx.shadowBlur = 16;
-        const r = 18 + p * 54;
+        // Multi-Ring Rotating 6-Point Glowing Arcane Magic Circle!
+        ctx.translate(fx.x, fx.y);
+        const r = 22 + p * 54;
+        ctx.strokeStyle = fx.color; ctx.lineWidth = 3.5; ctx.shadowColor = "#38bdf8"; ctx.shadowBlur = 20;
         ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2); ctx.stroke();
-        ctx.beginPath(); ctx.moveTo(-r, 0); ctx.lineTo(r, 0); ctx.moveTo(0, -r); ctx.lineTo(0, r); ctx.stroke();
-      } else if (fx.kind === "thunder_pierce") {
-        // Piercing Violet Thunder Arrow Beam
-        ctx.strokeStyle = fx.color; ctx.lineWidth = 6 * a; ctx.shadowColor = "#e879f9"; ctx.shadowBlur = 18;
-        ctx.beginPath(); ctx.moveTo(fx.x1, fx.y1);
-        for (let i = 1; i <= 6; i++) {
-          const lx = fx.x1 + ((fx.x2 - fx.x1) * i) / 6;
-          const ly = fx.y1 + ((fx.y2 - fx.y1) * i) / 6 + (i < 6 ? (i % 2 === 0 ? -9 : 9) : 0);
-          ctx.lineTo(lx, ly);
+        ctx.beginPath(); ctx.arc(0, 0, r * 0.68, 0, Math.PI * 2); ctx.stroke();
+        ctx.rotate(p * 3.2);
+        for (let tri = 0; tri < 2; tri++) {
+          ctx.beginPath();
+          for (let i = 0; i < 3; i++) {
+            const ang = (i * Math.PI * 2) / 3 + tri * (Math.PI / 3);
+            const px = Math.cos(ang) * r * 0.92;
+            const py = Math.sin(ang) * r * 0.92;
+            if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+          }
+          ctx.closePath(); ctx.stroke();
         }
-        ctx.stroke();
+        ctx.fillStyle = "#e0f2fe";
+        ctx.beginPath(); ctx.arc(0, 0, 10 * a, 0, Math.PI * 2); ctx.fill();
+      } else if (fx.kind === "thunder_pierce") {
+        // Twin-Helix Violet-White Crackling Lightning Spear!
+        ctx.lineCap = "round";
+        for (const [col, lw, amp] of [["#c084fc", 10 * a, 12], ["#ffffff", 3.5 * a, 6]]) {
+          ctx.strokeStyle = col; ctx.lineWidth = lw; ctx.shadowColor = "#e879f9"; ctx.shadowBlur = 20;
+          ctx.beginPath(); ctx.moveTo(fx.x1, fx.y1);
+          for (let i = 1; i <= 8; i++) {
+            const lx = fx.x1 + ((fx.x2 - fx.x1) * i) / 8;
+            const ly = fx.y1 + ((fx.y2 - fx.y1) * i) / 8 + (i < 8 ? (i % 2 === 0 ? -amp : amp) : 0);
+            ctx.lineTo(lx, ly);
+          }
+          ctx.stroke();
+        }
       } else if (fx.kind === "shield_slam") {
-        ctx.strokeStyle = "#fde047"; ctx.lineWidth = 6 * a;
-        ctx.beginPath(); ctx.arc(fx.x, fx.y, 16 + p * 48, -Math.PI * 0.4, Math.PI * 0.4); ctx.stroke();
-      } else if (fx.kind === "sakura_burst" || fx.kind === "heal_ring") {
-        ctx.strokeStyle = fx.color; ctx.lineWidth = 4 * a;
-        ctx.beginPath(); ctx.arc(fx.x, fx.y, 14 + p * 42, 0, Math.PI * 2); ctx.stroke();
+        // Ascending Golden Holy Light Shaft + Hexagonal Aegis Seal!
+        const g = ctx.createLinearGradient(fx.x, H, fx.x, 0);
+        g.addColorStop(0, "#fbbf24"); g.addColorStop(1, "transparent");
+        ctx.fillStyle = g; ctx.fillRect(fx.x - 22, 0, 44, H - 16);
+        ctx.translate(fx.x, fx.y);
+        const r = 20 + p * 46;
+        ctx.strokeStyle = "#fef08a"; ctx.lineWidth = 4 * a; ctx.shadowColor = "#fbbf24"; ctx.shadowBlur = 18;
+        ctx.beginPath();
+        for (let i = 0; i < 6; i++) {
+          const ang = (i * Math.PI) / 3 + p;
+          const px = Math.cos(ang) * r, py = Math.sin(ang) * r;
+          if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+        }
+        ctx.closePath(); ctx.stroke();
+      } else if (fx.kind === "sakura_burst") {
+        // 14 Swirling Pink Sakura Petals!
+        for (const pt of fx.petals || []) {
+          const px = fx.x + pt.ox + pt.vx * p * 38;
+          const py = fx.y + pt.oy + pt.vy * p * 38;
+          ctx.save(); ctx.translate(px, py); ctx.rotate(pt.rot + p * 4);
+          ctx.fillStyle = "#f9a8d4"; ctx.shadowColor = "#f472b6"; ctx.shadowBlur = 8;
+          ctx.beginPath(); ctx.ellipse(0, 0, 8, 4, 0, 0, Math.PI * 2); ctx.fill();
+          ctx.restore();
+        }
+      } else if (fx.kind === "heal_beam") {
+        // Emerald Healing Ribbon Beam + Expanding Ring!
+        ctx.strokeStyle = "#4ade80"; ctx.lineWidth = 5 * a; ctx.shadowColor = "#34d399"; ctx.shadowBlur = 16;
+        ctx.beginPath(); ctx.moveTo(fx.x1, fx.y1);
+        ctx.quadraticCurveTo((fx.x1 + fx.x2) / 2, Math.min(fx.y1, fx.y2) - 34, fx.x2, fx.y2);
+        ctx.stroke();
+        ctx.beginPath(); ctx.arc(fx.x2, fx.y2, 16 + p * 38, 0, Math.PI * 2); ctx.stroke();
       }
       ctx.restore();
     }
@@ -642,11 +725,12 @@
     const alive = enemies.filter((e) => !e.dying && !e.removed);
     const livingHeroes = heroActors.filter((h) => !h.ko);
 
-    // Handle Squad Wipe & Quantum Revival sequence
+    // Handle Squad Wipe & Quantum Revival sequence (ALSO resets Boss Enrage timer cleanly!)
     if (wipeState) {
       if (wipeState.phase === "ko" && now >= wipeState.until) {
         wipeState = { phase: "revive", startAt: now, until: now + 650 };
         window.petAudio?.playRevive();
+        if (bossEnrageAt > 0) bossEnrageAt = now + 650 + 35000;
         for (const h of heroActors) {
           h.hp = h.maxHp; h.ko = false; h.x = h.homeX; h.dash = null; h.reviveUntil = now + 700;
         }
@@ -656,6 +740,11 @@
       } else if (wipeState.phase === "revive" && now >= wipeState.until) {
         wipeState = null;
       }
+    }
+
+    // Pause Boss Enrage countdown while 3-pick Relic bar is open!
+    if (bossEnrageAt > 0 && rl.pendingRelicObjs?.length) {
+      bossEnrageAt += 17;
     }
 
     // Update Melee Hero Dash-Strike physics!
@@ -731,10 +820,10 @@
     const nextEnemyBolts = [];
     for (const b of enemyBolts) {
       b.x += b.vx;
-      // Pick frontline living hero (rightmost x first = Tank/Melee absorbs hits!)
-      const frontTarget = [...livingHeroes].sort((a, b2) => b2.homeX - a.homeX)[0];
+      // Pick frontline living hero (rightmost real-time x first = Tank/Melee absorbs hits!)
+      const frontTarget = [...livingHeroes].sort((a, b2) => b2.x - a.x)[0];
       if (!frontTarget) continue;
-      if (b.x <= frontTarget.homeX + 26) {
+      if (b.x <= frontTarget.x + 26) {
         const shieldBonus = now < frontTarget.shieldUntil ? 0.20 : 0;
         const dr = Math.min(0.85, (sq.dmgReduction || 0) + shieldBonus);
         const taken = Math.max(3, Math.round((b.atk || 25) * (1 - dr)));

@@ -1318,16 +1318,24 @@ class CatSanctuary {
     const n = Math.max(1, Math.min(10, Math.min(avail || 1, parseInt(count, 10) || 1)));
     const items = [];
     let tierName = "";
+    let ovDust = 0;
+    let ovFish = 0;
     for (let i = 0; i < n; i++) {
       const r = openTreasureChest(rl, tierId, rng);
       tierName = r.tier.name;
       items.push(r.item);
+      ovDust += r.overflowDust || 0;
+      ovFish += r.overflowFish || 0;
     }
+    if (ovDust > 0) this.state.currencies.stardust = (this.state.currencies.stardust || 0) + ovDust;
+    if (ovFish > 0) this.state.currencies.fish += ovFish;
     const best = [...items].sort((a, b) => (b.rarityIdx || 0) - (a.rarityIdx || 0))[0];
     this.save();
+    const ovTxt = ovDust > 0 ? `（满包低阶自动折算 +${ovDust}🌟 +${ovFish}🐟）` : "";
     return {
       items,
-      message: `🎁 开启 ${n} 个「${tierName}」→ 最高获得 [${best.rarityName}] ${best.name} (iLv.${best.ilv})！`,
+      overflowDust: ovDust,
+      message: `🎁 开启 ${n} 个「${tierName}」→ 最高获得 [${best.rarityName}] ${best.name} (iLv.${best.ilv})！${ovTxt}`,
       snapshot: this.snapshot(),
     };
   }
@@ -1349,6 +1357,22 @@ class CatSanctuary {
     const tpl = HERO_CLASSES.find((x) => x.id === heroId);
     this.save();
     return { message: `⚔️ ${tpl?.name || heroId} 穿戴了 [${gear.rarityName}] ${gear.name}！`, snapshot: this.snapshot() };
+  }
+
+  roguelikeUnequipHeroGear(gearUid) {
+    const rl = this.state.roguelike;
+    let removed = false;
+    for (const h of Object.values(rl.heroes || {})) {
+      for (const [slot, uid] of Object.entries(h.gear || {})) {
+        if (uid === gearUid) {
+          h.gear[slot] = null;
+          removed = true;
+        }
+      }
+    }
+    if (!removed) throw Error("该装备当前未被穿戴");
+    this.save();
+    return { message: "🔓 已卸下该装备至背包", snapshot: this.snapshot() };
   }
 
   roguelikeAutoEquipSquad() {

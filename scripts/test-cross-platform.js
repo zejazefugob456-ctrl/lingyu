@@ -423,11 +423,17 @@ try {
   pet.roguelikeLoadPreset("A");
   assert.strictEqual(pet.snapshot().roguelike.runes.rune_atk, 1, "Loading Preset A must restore rune_atk Lv.1");
 
-  // Stage lock enforcement: 1-2 is locked initially
+  // Stage lock enforcement & default stay-on-stage behavior (autoAdvance defaults to false!)
+  assert.strictEqual(pet.snapshot().roguelike.autoAdvance, false, "autoAdvance must default to false so players choose when to advance");
   assert.throws(() => pet.roguelikeSelectStage(1, 2, "stage"), /尚未解锁/);
+  pet.roguelikeWaveClear();
+  assert.strictEqual(pet.snapshot().roguelike.stage, 1, "Clearing 1-1 with autoAdvance=false must stay on 1-1 while unlocking 1-2");
+  pet.roguelikeSelectStage(1, 2, "stage");
+  assert.strictEqual(pet.snapshot().roguelike.stage, 2);
 
-  // Clear Chapter 1 (1-1 through 1-12) -> unlocks 2-1, unlocks hero_blade, unlocks ach_ch1
-  for (let s = 1; s <= 12; s++) {
+  // Enable autoAdvance and clear through 1-12 -> unlocks 2-1, unlocks hero_blade, unlocks ach_ch1
+  pet.roguelikeToggleAutoAdvance(true);
+  for (let s = 2; s <= 12; s++) {
     const r = pet.roguelikeWaveClear({ hadGoblin: s === 2 });
     if (r.snapshot.roguelike.pendingChoice?.length === 3) {
       pet.roguelikePickRelic(r.snapshot.roguelike.pendingChoice[0]);

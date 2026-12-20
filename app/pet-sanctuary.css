@@ -106,6 +106,18 @@ html, body {
   font-size: 13px; font-weight: 700; color: var(--gold);
   margin-bottom: 10px; display: flex; justify-content: space-between; align-items: center;
 }
+.stat-box {
+  background: rgba(10, 15, 28, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 9px;
+  padding: 5px 8px;
+  font-size: 11px;
+  color: #cbd5e1;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.stat-box b { color: #5ef5d3; font-weight: 800; }
 
 /* Hero portrait */
 .portrait-box {

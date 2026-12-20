@@ -59,6 +59,13 @@
     }
   }
 
+  function formatNum(n) {
+    const v = Number(n) || 0;
+    if (v >= 1e8) return `${(v / 1e8).toFixed(2)}亿`;
+    if (v >= 1e4) return `${(v / 1e4).toFixed(1)}万`;
+    return String(Math.round(v));
+  }
+
   function render() {
     if (!snap) return;
     const rl = snap.roguelike || {};
@@ -66,8 +73,8 @@
     const byId = Object.fromEntries(nodes.map((n) => [n.id, n]));
     const totalLv = nodes.reduce((s, n) => s + (n.lv || 0), 0);
 
-    $("chip-pill").textContent = `🧩 ${rl.chips || 0} 芯片`;
-    $("dps-pill").textContent = `⚔️ DPS ${rl.squad?.dps || 0}`;
+    $("chip-pill").textContent = `🧩 ${formatNum(rl.chips || 0)} 芯片`;
+    $("dps-pill").textContent = `⚔️ DPS ${formatNum(rl.squad?.dps || 0)}`;
     $("pts-pill").textContent = `✨ 已点 ${totalLv} 级`;
 
     // 1. Draw SVG glowing constellation conduits

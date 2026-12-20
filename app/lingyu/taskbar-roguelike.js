@@ -338,7 +338,7 @@ function defaultRoguelikeState() {
     chapter: 1,
     stage: 1,
     maxStageIdx: 1,
-    autoAdvance: true,
+    autoAdvance: false, // Default: stay & farm current stage; unlock next stage for player to choose!
     endlessWave: 1,
     bestEndless: 0,
     heroes: {
@@ -369,7 +369,8 @@ function defaultRoguelikeState() {
 }
 
 function runeCost(rune, currentLv) {
-  const mult = rune.tier >= 3 ? 1.45 : 1.28;
+  // Smooth, balanced progression across 33 nodes (~24k total chips instead of 67k wall!)
+  const mult = rune.tier >= 3 ? 1.35 : 1.21;
   return Math.round(rune.baseCost * Math.pow(mult, currentLv));
 }
 
@@ -655,7 +656,9 @@ function openTreasureChest(rl, chestTierId, rng = Math.random) {
     locked: false,
   };
   rl.lootBag = [item, ...(rl.lootBag || [])];
-  // Safe 120-slot cap: NEVER deletes equipped or locked gear!
+  // Safe 120-slot cap: NEVER deletes equipped or locked gear, and auto-salvages overflow into Stardust + Fish!
+  let overflowDust = 0;
+  let overflowFish = 0;
   if (rl.lootBag.length > 120) {
     const equipped = new Set();
     for (const h of Object.values(rl.heroes || {})) {
@@ -669,9 +672,16 @@ function openTreasureChest(rl, chestTierId, rng = Math.random) {
     }
     disposable.sort((a, b) => (b.rarityIdx || 0) - (a.rarityIdx || 0) || gearScore(b) - gearScore(a));
     const keepCount = Math.max(0, 120 - protectedItems.length);
+    const trimmed = disposable.slice(keepCount);
+    const dustMult = 1 + (rBonus.dustPct || 0) / 100;
+    for (const t of trimmed) {
+      const rObj = EQUIP_RARITIES[t.rarityIdx || 0] || EQUIP_RARITIES[0];
+      overflowDust += Math.round(rObj.dust * dustMult);
+      overflowFish += Math.round(rObj.dust * 1.5);
+    }
     rl.lootBag = [...protectedItems, ...disposable.slice(0, keepCount)];
   }
-  return { tier, item };
+  return { tier, item, overflowDust, overflowFish };
 }
 
 function enhanceHeroGear(sanctuary, gearUid) {
@@ -758,10 +768,12 @@ function resolveStageClear(sanctuary, { rng = Math.random, hadGoblin = false } =
   const relBonus = computeRelicBonuses(rl.relics);
   const ocActive = Date.now() < (rl.overclockUntil || 0);
 
-  const scale = Math.pow(1.11, Math.max(0, idx - 1));
-  const fish = Math.round((20 + idx * 4) * scale * (1 + (rBonus.fishPct + relBonus.lootPct) / 100) * (isBoss ? 2.2 : 1));
+  const scale = Math.pow(1.115, Math.max(0, idx - 1));
+  const fish = Math.round((26 + idx * 5) * scale * (1 + (rBonus.fishPct + relBonus.lootPct) / 100) * (isBoss ? 2.2 : 1));
   const ocChipMult = ocActive ? (1 + (rBonus.ocChipPct || 0) / 100) : 1;
-  const chips = Math.round((5 + idx * 1.1) * (1 + (rBonus.chipPct + relBonus.lootPct) / 100) * ocChipMult * (isBoss ? 2.5 : 1));
+  const isFirstClear = !isEndless && idx >= (rl.maxStageIdx || 1);
+  const firstClearChips = isFirstClear ? (isChapterBoss ? 65 + ch * 25 : isBoss ? 28 + ch * 10 : 12 + ch * 4) : 0;
+  const chips = Math.round((8 + idx * 1.8) * (1 + (rBonus.chipPct + relBonus.lootPct) / 100) * ocChipMult * (isBoss ? 2.4 : 1)) + firstClearChips;
   const gem = isChapterBoss ? Math.round((45 + ch * 18) * (1 + (rBonus.gemPct || 0) / 100)) : (isBoss ? Math.round(14 + idx * 0.5) : (rng() < 0.25 ? 3 : 0));
 
   sanctuary.state.currencies.fish += fish;
@@ -769,8 +781,8 @@ function resolveStageClear(sanctuary, { rng = Math.random, hadGoblin = false } =
   rl.chips = (rl.chips || 0) + chips;
   rl.totalKills = (rl.totalKills || 0) + (isBoss ? 3 : 4);
 
-  // Grant EXP to all active squad heroes (boosted by 量子悟性 & 不灭猫神阵)
-  const heroExpGain = Math.round((32 + idx * 8) * (isBoss ? 1.8 : 1) * (1 + (rBonus.expPct || 0) / 100));
+  // Grant balanced Hero EXP (Ch1 clear naturally brings starter trio to Lv.5-6!)
+  const heroExpGain = Math.round((78 + idx * 18) * (isBoss ? 1.8 : 1) * (1 + (rBonus.expPct || 0) / 100));
   for (const hid of rl.squadHeroIds || []) {
     const h = rl.heroes?.[hid];
     if (!h) continue;
@@ -792,9 +804,13 @@ function resolveStageClear(sanctuary, { rng = Math.random, hadGoblin = false } =
   }
 
   let unlockedHero = null;
+  let newlyUnlockedStage = null;
   if (!isEndless) {
     if (idx >= (rl.maxStageIdx || 1) && idx < 84) {
       rl.maxStageIdx = idx + 1;
+      const nCh = Math.ceil(rl.maxStageIdx / 12);
+      const nSt = ((rl.maxStageIdx - 1) % 12) + 1;
+      newlyUnlockedStage = `${nCh}-${nSt}`;
     }
     const clearedCode = `${ch}-${st}`;
     for (const h of HERO_CLASSES) {
@@ -823,9 +839,10 @@ function resolveStageClear(sanctuary, { rng = Math.random, hadGoblin = false } =
 
   const parts = [`+${fish}🐟`, `+${chips}🧩`];
   if (gem) parts.push(`+${gem}💎`);
-  if (droppedChest) parts.push(`🎁掉落[${droppedChest.name}]`);
-  if (unlockedHero) parts.push(`🎉解锁新职业【${unlockedHero.name}】`);
-  const note = `${isEndless ? `♾️无尽Lv.${idx}` : `${ch}-${st}`} 通关！${parts.join(" ")}`;
+  if (droppedChest) parts.push(`🎁[${droppedChest.name}]`);
+  if (newlyUnlockedStage && !rl.autoAdvance) parts.push(`🔓解锁${newlyUnlockedStage}(点选图进入)`);
+  if (unlockedHero) parts.push(`🎉新职业【${unlockedHero.name}】`);
+  const note = `${isEndless ? `♾️无尽Lv.${idx}` : `${ch}-${st}`} 胜利！${parts.join(" ")}`;
   rl.recentLoot = [{ at: Date.now(), text: note }, ...(rl.recentLoot || [])].slice(0, 10);
 
   return { fish, chips, gem, droppedChest, unlockedHero, note, pendingRelics: rl.pendingChoice };
