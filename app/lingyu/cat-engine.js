@@ -111,6 +111,24 @@ function parsePetVoiceCommand(text) {
   if (/^(?:猫咪战斗|去打副本|打开副本|打副本|爬猫塔)$/.test(clean)) {
     return { kind: "open", tab: "battle" };
   }
+  if (/^(?:打开符文|星穹符文|符文殿堂|看符文|打开星图)$/.test(clean)) {
+    return { kind: "runes" };
+  }
+  if (/^(?:进入无尽模式|无尽深渊|开启无尽|打无尽)$/.test(clean)) {
+    return { kind: "endless" };
+  }
+  if (/^(?:两倍速挂机|切换倍速|挂机加速|二倍速|加速挂机)$/.test(clean)) {
+    return { kind: "speed" };
+  }
+  if (/^(?:关闭游戏音乐|关闭背景音乐|游戏静音|关掉背景音乐)$/.test(clean)) {
+    return { kind: "bgm", on: false };
+  }
+  if (/^(?:开启游戏音乐|打开背景音乐|开启背景音乐|放背景音乐)$/.test(clean)) {
+    return { kind: "bgm", on: true };
+  }
+  if (/^(?:挑战下一关|下一关|进下一关|切下一关)$/.test(clean)) {
+    return { kind: "nextStage" };
+  }
   return null;
 }
 

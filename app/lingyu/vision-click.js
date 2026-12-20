@@ -4,7 +4,7 @@
 // - Windows: Built-in WinRT Windows.Media.Ocr (zero external downloads)
 // - macOS:   Built-in Apple Vision VNRecognizeTextRequest (zero external downloads)
 
-const { execFile } = require("node:child_process");
+const { execFile, spawn } = require("node:child_process");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
@@ -154,19 +154,163 @@ if let data = try? JSONSerialization.data(withJSONObject: items), let str = Stri
 }
 `;
 
+// Persistent WinRT OCR Worker (eliminates ~500ms PowerShell cold-start per call -> ~50-70ms warm!)
+const WIN_OCR_WORKER_PS = `
+$ErrorActionPreference = 'Stop'
+[Console]::InputEncoding = [System.Text.Encoding]::UTF8
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+Add-Type -AssemblyName System.Runtime.WindowsRuntime
+[void][Windows.Storage.StorageFile,Windows.Storage,ContentType=WindowsRuntime]
+[void][Windows.Graphics.Imaging.BitmapDecoder,Windows.Graphics.Imaging,ContentType=WindowsRuntime]
+[void][Windows.Media.Ocr.OcrEngine,Windows.Foundation,ContentType=WindowsRuntime]
+$asTaskGeneric = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
+  $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation\`1'
+})[0]
+function Await($WinRtTask, $ResultType) {
+  $netTask = $asTaskGeneric.MakeGenericMethod($ResultType).Invoke($null, @($WinRtTask))
+  $netTask.Wait() | Out-Null
+  return $netTask.Result
+}
+$engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages()
+if (-not $engine) { $engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromLanguage([Windows.Globalization.Language]::new('zh-Hans-CN')) }
+[Console]::Out.WriteLine('__OCR_READY__')
+[Console]::Out.Flush()
+while ($true) {
+  $line = [Console]::In.ReadLine()
+  if ($null -eq $line -or $line -eq '__EXIT__') { break }
+  $imgPath = $line.Trim()
+  if (-not $imgPath) { continue }
+  try {
+    $file = Await ([Windows.Storage.StorageFile]::GetFileFromPathAsync($imgPath)) ([Windows.Storage.StorageFile])
+    $stream = Await ($file.OpenAsync([Windows.Storage.FileAccessMode]::Read)) ([Windows.Storage.Streams.IRandomAccessStream])
+    $decoder = Await ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($stream)) ([Windows.Graphics.Imaging.BitmapDecoder])
+    $bmp = Await ($decoder.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap])
+    $res = Await ($engine.RecognizeAsync($bmp)) ([Windows.Media.Ocr.OcrResult])
+    $out = @()
+    foreach ($ln in $res.Lines) {
+      $words = @($ln.Words)
+      $clusterText = ""
+      $cMinX = 999999; $cMinY = 999999; $cMaxX = 0; $cMaxY = 0; $prevRight = -1; $prevH = 0
+      foreach ($w in $words) {
+        $r = $w.BoundingRect
+        $out += @{ text = $w.Text; x = [int]$r.X; y = [int]$r.Y; width = [int]$r.Width; height = [int]$r.Height }
+        if ($prevRight -ge 0 -and ($r.X - $prevRight) -gt [Math]::Max(18, $prevH * 0.9)) {
+          if ($clusterText.Length -gt 1) {
+            $out += @{ text = $clusterText; x = [int]$cMinX; y = [int]$cMinY; width = [int]($cMaxX - $cMinX); height = [int]($cMaxY - $cMinY) }
+          }
+          $clusterText = ""; $cMinX = 999999; $cMinY = 999999; $cMaxX = 0; $cMaxY = 0
+        }
+        $clusterText += $w.Text
+        if ($r.X -lt $cMinX) { $cMinX = $r.X }
+        if ($r.Y -lt $cMinY) { $cMinY = $r.Y }
+        if (($r.X + $r.Width) -gt $cMaxX) { $cMaxX = $r.X + $r.Width }
+        if (($r.Y + $r.Height) -gt $cMaxY) { $cMaxY = $r.Y + $r.Height }
+        $prevRight = $r.X + $r.Width; $prevH = $r.Height
+      }
+      if ($clusterText.Length -gt 1) {
+        $out += @{ text = $clusterText; x = [int]$cMinX; y = [int]$cMinY; width = [int]($cMaxX - $cMinX); height = [int]($cMaxY - $cMinY) }
+      }
+    }
+    $stream.Dispose()
+    $json = if ($out.Count -eq 0) { '[]' } else { ($out | ConvertTo-Json -Compress) }
+    [Console]::Out.WriteLine($json)
+    [Console]::Out.Flush()
+  } catch {
+    [Console]::Out.WriteLine('[]')
+    [Console]::Out.Flush()
+  }
+}
+`;
+
 let _scriptReady = false;
 let _scriptPath = "";
+let _winWorker = null;
+let _winWorkerReady = null;
+let _winQueue = Promise.resolve();
+let _winIdleTimer = null;
+
+function closeOcrWorker() {
+  clearTimeout(_winIdleTimer);
+  _winIdleTimer = null;
+  if (_winWorker) {
+    try { _winWorker.stdin.write("__EXIT__\n"); } catch {}
+    try { _winWorker.kill(); } catch {}
+    _winWorker = null;
+    _winWorkerReady = null;
+  }
+}
+
 function ensureOcrScript() {
   if (_scriptReady && _scriptPath && fs.existsSync(_scriptPath)) return _scriptPath;
   if (process.platform === "win32") {
-    _scriptPath = path.join(os.tmpdir(), "lingyu-winrt-ocr.ps1");
-    fs.writeFileSync(_scriptPath, WIN_OCR_PS, "utf8");
+    _scriptPath = path.join(os.tmpdir(), "lingyu-winrt-ocr-worker-v2.ps1");
+    fs.writeFileSync(_scriptPath, WIN_OCR_WORKER_PS, "utf8");
   } else if (process.platform === "darwin") {
     _scriptPath = path.join(os.tmpdir(), "lingyu-apple-vision-ocr.swift");
     fs.writeFileSync(_scriptPath, MAC_OCR_SWIFT, "utf8");
   }
   _scriptReady = true;
   return _scriptPath;
+}
+
+function ensureWinWorker() {
+  if (_winWorker && !_winWorker.killed && _winWorkerReady) return _winWorkerReady;
+  const script = ensureOcrScript();
+  const child = spawn("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script], {
+    windowsHide: true,
+    stdio: ["pipe", "pipe", "ignore"],
+  });
+  _winWorker = child;
+  child.stdout.setEncoding("utf8");
+  child.on("exit", () => {
+    if (_winWorker === child) { _winWorker = null; _winWorkerReady = null; }
+  });
+  _winWorkerReady = new Promise((resolve, reject) => {
+    let buf = "";
+    const timer = setTimeout(() => { closeOcrWorker(); reject(Error("OCR worker timeout")); }, 6000);
+    const onData = (chunk) => {
+      buf += chunk;
+      if (buf.includes("__OCR_READY__")) {
+        clearTimeout(timer);
+        child.stdout.off("data", onData);
+        resolve(child);
+      }
+    };
+    child.stdout.on("data", onData);
+    child.once("error", (err) => { clearTimeout(timer); reject(err); });
+  });
+  return _winWorkerReady;
+}
+
+function runWinWorkerOcr(imgPath, timeoutMs = 4500) {
+  const job = _winQueue.then(async () => {
+    const child = await ensureWinWorker();
+    clearTimeout(_winIdleTimer);
+    // Auto-release worker after 3 minutes of inactivity to save RAM
+    _winIdleTimer = setTimeout(closeOcrWorker, 180000);
+    _winIdleTimer.unref?.();
+    return new Promise((resolve, reject) => {
+      let buf = "";
+      const timer = setTimeout(() => {
+        child.stdout.off("data", onData);
+        closeOcrWorker();
+        reject(Error("OCR timeout"));
+      }, timeoutMs);
+      const onData = (chunk) => {
+        buf += chunk;
+        const nl = buf.indexOf("\n");
+        if (nl !== -1) {
+          clearTimeout(timer);
+          child.stdout.off("data", onData);
+          resolve(buf.slice(0, nl).trim());
+        }
+      };
+      child.stdout.on("data", onData);
+      child.stdin.write(imgPath + "\n");
+    });
+  });
+  _winQueue = job.catch(() => {});
+  return job;
 }
 
 /**
@@ -187,15 +331,11 @@ async function recognizeScreenText(imageBufOrDataUrl, timeoutMs = 4500) {
   const imgPath = path.join(os.tmpdir(), `lingyu-ocr-${process.pid}-${Date.now()}.${ext}`);
   fs.writeFileSync(imgPath, buf);
   try {
-    const script = ensureOcrScript();
     let stdout = "";
     if (process.platform === "win32") {
-      ({ stdout } = await execFileAsync(
-        "powershell.exe",
-        ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script, "-ImgPath", imgPath],
-        { timeout: timeoutMs, windowsHide: true, maxBuffer: 2 * 1024 * 1024 },
-      ));
+      stdout = await runWinWorkerOcr(imgPath, timeoutMs);
     } else {
+      const script = ensureOcrScript();
       ({ stdout } = await execFileAsync(
         "swift",
         [script, imgPath],
@@ -218,4 +358,5 @@ module.exports = {
   normalizeOcrText,
   findTextMatch,
   recognizeScreenText,
+  closeOcrWorker,
 };

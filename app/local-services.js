@@ -275,17 +275,20 @@ async function transcribe(wav, request, signal, language, tr) {
   try {
     res = await post(url);
   } catch (error) {
-    if (error.message === "fetch failed" && server && !signal?.aborted) {
-      // Auto-heal local speech server once if it crashed or slept
+    const isNetDrop = /fetch failed|ECONNREFUSED|ECONNRESET|socket hang up/i.test(String(error?.message || ""));
+    if (isNetDrop && server && !signal?.aborted) {
+      // Auto-heal local speech server: force-clear stale URL & relaunch once
       try {
+        try { server.child?.kill(); } catch {}
+        server.url = "";
         const healedUrl = await ready("whisper", request, signal);
         res = await post(healedUrl || url);
       } catch (retryErr) {
-        if (retryErr.message === "fetch failed")
+        if (/fetch failed|ECONNREFUSED|ECONNRESET/i.test(String(retryErr?.message || "")))
           throw Error("Voice stopped unexpectedly. Try again.");
         throw timeout(retryErr);
       }
-    } else if (error.message === "fetch failed") {
+    } else if (isNetDrop) {
       throw Error(
         server
           ? "Voice stopped unexpectedly. Try again."

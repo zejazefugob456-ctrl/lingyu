@@ -110,6 +110,7 @@ const {
   parseDirectTextClick,
   findTextMatch,
   recognizeScreenText,
+  closeOcrWorker,
 } = require("./lingyu/vision-click");
 const {
   parseWatchCommand,
@@ -234,7 +235,12 @@ app.on("before-quit", () => {
   actionCache?.flush();
   sequenceCache?.flush();
   screenWatcher?.stop("quit");
+  closeOcrWorker?.();
   mcpBridge?.closeAll();
+  try { catSanctuary?.save(); } catch {}
+  try { if (petRunesWin && !petRunesWin.isDestroyed()) petRunesWin.destroy(); } catch {}
+  try { if (petSanctuaryWin && !petSanctuaryWin.isDestroyed()) petSanctuaryWin.destroy(); } catch {}
+  try { if (petOverlayWin && !petOverlayWin.isDestroyed()) petOverlayWin.destroy(); } catch {}
 });
 // Keep overlay bounds and input transparency under XWayland. Hyprland handles
 // actual input and capture, including native Wayland clients.
@@ -2654,6 +2660,36 @@ function tryLingyuSkillOrCompound(input) {
         broadcastPet(res.snapshot);
         cheerPet("呼噜呼噜~ ♥");
         return res.message;
+      }
+      if (petCmd.kind === "runes") {
+        openPetRunes();
+        return "✨ 已打开独立「星穹符文殿堂」！";
+      }
+      if (petCmd.kind === "endless") {
+        const rl = catSanctuary.state.roguelike;
+        const r = catSanctuary.roguelikeSelectStage(rl.chapter || 1, rl.stage || 1, "endless");
+        broadcastPet(r.snapshot);
+        return r.message;
+      }
+      if (petCmd.kind === "speed") {
+        const r = catSanctuary.roguelikeToggleSpeed();
+        broadcastPet(r.snapshot);
+        return r.message;
+      }
+      if (petCmd.kind === "bgm") {
+        catSanctuary.state.roguelike.bgmEnabled = !!petCmd.on;
+        catSanctuary.save();
+        broadcastPet();
+        return petCmd.on ? "🎵 已开启赛博猫域背景音乐！" : "🔇 已关闭游戏背景音乐！";
+      }
+      if (petCmd.kind === "nextStage") {
+        const rl = catSanctuary.state.roguelike;
+        const curIdx = ((rl.chapter || 1) - 1) * 12 + (rl.stage || 1);
+        if (curIdx >= (rl.maxStageIdx || 1)) return "当前已在最高已解锁关卡，先打赢当前关再前进哦！";
+        const nextIdx = curIdx + 1;
+        const r = catSanctuary.roguelikeSelectStage(Math.ceil(nextIdx / 12), ((nextIdx - 1) % 12) + 1, "stage");
+        broadcastPet(r.snapshot);
+        return r.message;
       }
       openPetSanctuary(petCmd.tab || "care");
       if (catSanctuary.state.desktopVisible) openPetOverlay();

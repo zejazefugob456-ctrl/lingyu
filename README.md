@@ -44,11 +44,11 @@ Download the latest release (~120 MB, with built-in 22 MB OTA auto-updates) for 
 - **Windows 10/11 (x64)**: Download `Lingyu-v*-win-x64.zip`, **extract all**, and double-click `0-一键全部安装灵驭.bat` (auto-installs the app, configures Python + SenseVoiceSmall local ASR via fast mirrors, and creates admin shortcuts).
 - **macOS (Apple Silicon M1–M4 & Intel)**: Download `Lingyu-v*-mac-arm64.dmg` or `Lingyu-v*-mac-x64.dmg`, open it, and double-click **`一键安装灵驭与本地语音.command`** (auto-installs into `/Applications`, clears Gatekeeper quarantine, creates an isolated Python venv immune to PEP 668, and sets up free local SenseVoiceSmall ASR).
 
-### 🏆 Why Lingyu v1.9.0 Outperforms Freefall, Opensky, OpenDive, OpenSkydive & openSkydive
+### 🏆 Why Lingyu v3.9.0 Outperforms Freefall, Opensky, OpenDive, OpenSkydive & openSkydive
 
-| Capability | **Lingyu v1.9.0** | Freefall | Opensky | OpenDive | OpenSkydive | openSkydive |
+| Capability | **Lingyu v3.9.0** | Freefall | Opensky | OpenDive | OpenSkydive | openSkydive |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| **Native OS Text Grounding Click (0 Token)** | **✅ WinRT + Apple Vision** | ❌ | ❌ | ❌ | macOS only | Partial |
+| **Native OS Text Grounding Click (0 Token)** | **✅ Persistent ~60ms WinRT + Apple Vision** | ❌ | ❌ | ❌ | macOS only | Partial |
 | **Zero-Token Background Screen Watcher** | **✅ Auto-click / Alert** | Cloud | ❌ | BG only | ❌ | ❌ |
 | **Native MCP Tool Bridge** | **✅ Zero-dep JSON-RPC 2.0** | ❌ | ❌ | ❌ | ❌ | ✅ |
 | **Local Voiceprint + Anti-Cough Guard** | **✅ <8 ms Pure DSP** | ❌ | ❌ | ❌ | ❌ | ❌ |
@@ -56,14 +56,14 @@ Download the latest release (~120 MB, with built-in 22 MB OTA auto-updates) for 
 | **Voice Personas + Scheduled Automation** | **✅ 6 Personas + Timers** | ❌ | ❌ | ❌ | ❌ | ❌ |
 | **Win + Mac 1-Click Installer + 22 MB OTA** | **✅ Full Auto OTA** | Manual | Manual | Linux-first | macOS only | Manual |
 
-### Key Highlights (v2.0.0 Cat Sanctuary Edition)
+### Key Highlights (v3.9.0 Flagship Edition · Cyber-Cat Taskbar Hero + 60ms Persistent Vision)
 
-- **🐾 Studio-Grade Desktop Cat Companion + Complete RPG Sanctuary (0 ms Voice Impact)**
-  - **60fps Live Desktop Cat**: Draggable, breathing/blinking/tail-wagging chibi cat that purrs with floating hearts when petted and cheers you on with free Fish & Gems every time you use Lingyu voice commands!
-  - **Deep Care & 5-Stage Evolution**: 6 vitals + 7 RPG combat stats + Feeding, Bathing, Laser Toy, 4-Stat Training Dojo, and 5 evolution tiers up to Cosmic Cat Deity.
-  - **Fair Gacha with Pity**: 3 banners (16 elemental cats / 3-slot gear / free fish banner), guaranteed SR+ on 10-pull, 50-pull soft pity, 70-pull hard pity for SSR/UR, and duplicate star-ups.
-  - **Turn-Based Combat & 4 Dungeon Modes**: 6-element advantage chain, Skill & Ultimate moves, manual & auto-battle across **20 Story Stages, 3 Daily Dungeons, Endless Tower, and 2 World Bosses**.
-  - **8 Multi-Slot Idle Careers + Gear Enhancement (+15) + Synergies + Daily Quests**: Dispatch up to 3 cats simultaneously with random bonus events, plus voice commands (*"Summon cat"*, *"Feed cat"*, *"Go to work"*, *"Open gacha"*).
+- **🐾 Cyber-Cat Taskbar Hero Idle Roguelike + Complete Cat Sanctuary RPG (0 ms Voice Impact)**
+  - **60fps Studio-Sprite Taskbar Battle Strip (`584×106`)**: 6 distinct anime Cyber-Cat Hero classes (Frontline Melee Dash-Strikes vs Backline Ranged Casting), individual hero HP bars, 6 multi-layer class skill animations, Boss Warning siren, 35s Boss Enrage, multi-stage monster/boss disintegration & hero revive VFX, `1×/2×` speed, and smart low-power throttling when hidden.
+  - **7 Chapters × 12 Stages (84 Stages) + Endless Abyss**: True 30-day balanced progression with Recommended DPS traffic-light indicators, default farm-current-stage safety + 1-click `⏭️ Next Stage`, and daily 5× double-drop bonus.
+  - **7-Slot Full-Body Diablo Gear & Visual Split Backpack (120 Slots)**: Weapon, Helm, Armor, Gloves, Boots, Ring & Amulet across 8 rarities (`Common → Celestial`), live green/red stat-delta comparison, `+15` Enhance, Affix Reforge, Lock protection, 4/7-piece Set Resonance, 1-click Full-Squad Auto-Equip, and automatic overflow Stardust salvage.
+  - **Standalone AAA Constellation Rune Window (`1120×700`)**: 33 interconnected prerequisite nodes across 4 paths + Keystones & Mythic Capstones, `+5 / Max` bulk upgrades, 3 official recommended builds + 3 custom presets, and free respec.
+  - **Original 124 BPM Cyber-Synthwave BGM + 6-Class Layered SFX + Interactive Resource Acquisition Guides**: Hover/click any of the 8 resources to jump straight to its earning screen, plus zero-token voice shortcuts (*"打开符文"*, *"进入无尽模式"*, *"两倍速挂机"*, *"关闭游戏音乐"*, *"挑战下一关"*).
 - **🎯 Cross-Platform Native OS Text-Direct Click (0 Token)**
   - Uses native **Windows WinRT OCR** (with automatic CJK phrase clustering) and **macOS Apple Vision** (`VNRecognizeTextRequest`) — zero downloads. Say *"click Skip Ad"* / *"click Confirm"* to locate and click text directly without uploading screenshots.
 - **👀 Zero-Token Background Screen Watcher**

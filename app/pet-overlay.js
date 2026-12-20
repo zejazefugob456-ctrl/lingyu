@@ -1134,8 +1134,11 @@
   }
 
   function loop(now) {
-    if (mode === "taskbar") renderTaskbar(now);
-    else renderSingle(now);
+    // Smart low-power guard: pause GPU rendering when window is hidden/locked
+    if (!document.hidden) {
+      if (mode === "taskbar") renderTaskbar(now);
+      else renderSingle(now);
+    }
     requestAnimationFrame(loop);
   }
 
