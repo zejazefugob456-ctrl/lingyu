@@ -3123,7 +3123,22 @@ function tryLingyuSkillOrCompound(input) {
       return `⏰ 已设好：${schedCmd.label}后${schedCmd.isReminder ? "提醒你" : "自动执行"}「${schedCmd.actionText}」`;
     })();
   }
-  const poolCmd = parseBilliardsCommand(input);
+  let poolCmd = parseBilliardsCommand(input);
+  // If QQ 2D Billiards (PocketRPG) is already in the foreground, allow ANY short play/start/ASR-truncated
+  // utterance (e.g. "帮我打", "开始打", "托管", "洛客", "诺克") to launch 0-Token Autopilot directly!
+  if (!poolCmd) {
+    const fgTitle = driver.activeTitle?.() || "";
+    const cleanIn = String(input || "").trim();
+    if (
+      /桌球|台球|斯诺克|pocketrpg/i.test(fgTitle) &&
+      cleanIn.length > 0 &&
+      cleanIn.length <= 24 &&
+      !/(?:停|退出|关闭|设置|音量|最小化|换歌|打开|微信|浏览器|截图|看看)/i.test(cleanIn) &&
+      /(?:打|玩|练|托管|自动|开|诺|洛|克|球|帮我|来一|继续)/i.test(cleanIn)
+    ) {
+      poolCmd = { kind: "autopilot", raw: cleanIn };
+    }
+  }
   if (poolCmd) {
     return (async () => {
       const t0 = Date.now();
