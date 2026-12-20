@@ -116,8 +116,9 @@ function updateAutopilotBadge(text) {
   if (label) label.textContent = text;
 }
 sky.on("clear", () => {
-  autopilotBadge = null;
+  const keepBadge = autopilotBadge?.isConnected ? autopilotBadge : null;
   document.body.replaceChildren();
+  if (keepBadge) document.body.append(keepBadge);
 });
 sky.on("mark", (s) => {
   if (s.action === "autopilot_badge") return updateAutopilotBadge(s.text || "");

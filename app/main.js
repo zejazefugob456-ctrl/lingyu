@@ -1217,10 +1217,15 @@ function watchEscape() {
       escapeTime = now;
     });
 }
+let autopilotBadgeActive = false;
 function clearOverlay() {
   clearTimeout(clearMarks);
   clearTimeout(pointerTimer);
   if (overlay && !overlay.isDestroyed()) {
+    if (autopilotBadgeActive) {
+      overlay.webContents.send("clear");
+      return;
+    }
     overlay.hide();
     if (pointing) overlay.setContentProtection(false);
     pointing = false;
@@ -3201,6 +3206,7 @@ function tryLingyuSkillOrCompound(input) {
           try {
             if (!overlay || overlay.isDestroyed()) return;
             if (!msg) {
+              autopilotBadgeActive = false;
               overlay.webContents.send("mark", { action: "autopilot_badge", text: "" });
               if (!pointing) {
                 overlay.setContentProtection(false);
@@ -3208,17 +3214,45 @@ function tryLingyuSkillOrCompound(input) {
               }
               return;
             }
+            autopilotBadgeActive = true;
             if (!overlay.isVisible()) overlay.setBounds(shared().bounds);
             overlay.setContentProtection(true);
             overlay.showInactive();
             overlay.webContents.send("mark", { action: "autopilot_badge", text: msg });
           } catch {}
         };
+        // Direct 1:1 physical-pixel mouse driver for billiards autopilot:
+        // Zero DIP->Physical 1.5px rounding drift, zero pointer.borrow() snap-back, zero overlay flicker!
+        const billiardsAct = async (steps) => {
+          const physRect = process.platform === "win32"
+            ? screen.dipToScreenRect(null, primary().bounds)
+            : primary().bounds;
+          for (const s of steps) {
+            if (epoch !== myEpoch) throw Error("Cancelled");
+            if (s.action === "wait") {
+              await delay(s.ms || 120);
+              continue;
+            }
+            const pt = {
+              x: physRect.x + Math.min(physRect.width - 1, Math.max(0, Math.round((s.x * physRect.width) / 1000))),
+              y: physRect.y + Math.min(physRect.height - 1, Math.max(0, Math.round((s.y * physRect.height) / 1000))),
+            };
+            if (s.action === "move") {
+              await driver.move(pt);
+              await delay(60);
+            } else if (s.action === "click") {
+              await driver.move(pt);
+              await delay(s.hold_ms > 0 ? 140 : 80);
+              if (epoch !== myEpoch) throw Error("Cancelled");
+              await driver.click(pt, "left", 1, s.hold_ms || 0);
+            }
+          }
+        };
         let res;
         try {
           res = await runBilliardsAutopilot({
             captureFrame: captureHdForBilliards,
-            act: (steps) => act(steps, true),
+            act: billiardsAct,
             learner,
             getTitle: () => driver.activeTitle?.() || "2D桌球",
             onStatus: (msg) => {

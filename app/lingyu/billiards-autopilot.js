@@ -90,6 +90,8 @@ async function runBilliardsAutopilot({
   let seenTurnArrow = false;
   let unknownTurnStreak = 0;
   let noShotStreak = 0;
+  let lastShotCue = null;
+  let stuckCueStreak = 0;
 
   const trace = (event, data = {}) => {
     try {
@@ -222,8 +224,23 @@ async function runBilliardsAutopilot({
     const snooker = isSnookerFrame(analysis.targets, title, analysis.redPack);
     const feedback = learner.observeFrame(analysis, raw.width, raw.height, title, snooker);
 
-    // 2. D-Zone / Ball-in-Hand placement:
+    // 2. D-Zone / Ball-in-Hand placement & Stuck-Cue Self-Healing:
+    // If the previous strike left the cue ball completely unmoved (< 5px), the game is either
+    // still in "Place Ball-in-Hand" mode or lost focus — re-focus and click a safe interior D-zone spot!
     const t = analysis.table;
+    let cueStuck = false;
+    if (lastShotCue && analysis.cue) {
+      const moved = Math.hypot(analysis.cue.x - lastShotCue.x, analysis.cue.y - lastShotCue.y);
+      if (moved < 5) {
+        stuckCueStreak++;
+        cueStuck = true;
+        trace("cue_unmoved_after_shot", { cycle, moved: Number(moved.toFixed(1)), stuckCueStreak });
+      } else {
+        stuckCueStreak = 0;
+      }
+      lastShotCue = null;
+    }
+
     const atDefaultDZoneSpawn =
       snooker &&
       placements === 0 &&
@@ -232,7 +249,7 @@ async function runBilliardsAutopilot({
       Math.abs(analysis.cue.x - (t.x0 + t.tw * 0.14)) < analysis.radius * 1.4 &&
       Math.abs(analysis.cue.y - (t.y0 + t.th * 0.5)) < analysis.radius * 1.4;
 
-    if (!analysis.cue || atDefaultDZoneSpawn) {
+    if (!analysis.cue || atDefaultDZoneSpawn || cueStuck) {
       const place = solveBestCuePlacement(
         analysis.table,
         analysis.targets,
@@ -243,13 +260,22 @@ async function runBilliardsAutopilot({
       );
       if (place) {
         placements++;
-        trace("place_cue", { cycle, placeNorm: place.placeNorm, atDefaultDZoneSpawn });
-        onStatus?.(`🎱 ${snooker ? "斯诺克D区" : "自由球"}精准落位…`);
-        const st = await safeAct([
+        trace("place_cue", { cycle, placeNorm: place.placeNorm, atDefaultDZoneSpawn, cueStuck });
+        onStatus?.(`🎱 ${cueStuck ? "重新确认放球" : snooker ? "斯诺克D区" : "自由球"}精准落位…`);
+        // If cue was stuck, first tap titlebar safe zone to ensure PocketRPG window is focused
+        const steps = [];
+        if (cueStuck) {
+          const fx = Number((((t.x0 + t.tw * 0.5) / raw.width) * 1000).toFixed(1));
+          const fy = Number(((Math.max(6, t.y0 - 24) / raw.height) * 1000).toFixed(1));
+          steps.push({ action: "click", x: fx, y: fy, effect: "none" });
+          steps.push({ action: "wait", ms: 160, effect: "none" });
+        }
+        steps.push(
           { action: "move", x: place.placeNorm.x, y: place.placeNorm.y, effect: "none" },
-          { action: "wait", effect: "none" },
+          { action: "wait", ms: 140, effect: "none" },
           { action: "click", x: place.placeNorm.x, y: place.placeNorm.y, effect: "none" },
-        ], "place_cue");
+        );
+        const st = await safeAct(steps, "place_cue");
         if (st === "cancelled") {
           return { done: true, message: `🎱 已停止自动驾驶（共击球 ${shotsFired} 杆 · 进袋 ${learner.hits}/${learner.hits + learner.misses}）` };
         }
@@ -338,6 +364,7 @@ async function runBilliardsAutopilot({
       `${fbTag}🎱 自动驾驶 · 第${shotsFired}杆 · ${cName}→${chosen.pocket.name}(${chosen.probability}%) · 蓄力${actCfg.holdMs}ms`,
     );
 
+    lastShotCue = { x: analysis.cue.x, y: analysis.cue.y };
     learner.recordExecutedShot([actCfg.shootHold], chosen);
     const st = await safeAct([{ ...actCfg.shootHold, effect: "none" }], "shoot");
     if (st === "cancelled") {
