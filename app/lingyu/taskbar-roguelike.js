@@ -75,11 +75,27 @@ const CHEST_TIERS = [
   { id: "star",   name: "星穹终焉箱", icon: "🌟", color: "#2dd4bf", weights: [0, 0, 0, 12, 28, 32, 20, 8] },
 ];
 
+// Full 7-Slot Body Equipment System (balanced per-slot stat weights!)
 const GEAR_SLOTS = [
-  { slot: "weapon", names: ["脉冲光刃", "等离子法杖", "量子双刀", "雷霆光弓", "熔核巨斧", "星穹圣剑"] },
-  { slot: "armor",  names: ["纳米战甲", "流光披风", "星盾胸铠", "暗影风衣", "极寒护甲", "宇宙猫神袍"] },
-  { slot: "charm",  names: ["超频芯片", "翡翠铃铛", "星核吊坠", "暴击目镜", "灵犀护符", "终焉核心"] },
+  { slot: "weapon", label: "武器", icon: "⚔️", wAtk: 1.00, wHp: 0.12, wDef: 0.08, names: ["脉冲光刃", "等离子法杖", "量子双刀", "雷霆光弓", "熔核巨斧", "星穹圣剑"] },
+  { slot: "helm",   label: "头盔", icon: "🪖", wAtk: 0.22, wHp: 0.52, wDef: 0.58, names: ["霓虹护目盔", "量子感知冠", "星辉猫耳盔", "暗影夜视帽", "极寒冰晶冠", "星穹神王冕"] },
+  { slot: "armor",  label: "胸甲", icon: "🛡️", wAtk: 0.12, wHp: 1.00, wDef: 1.00, names: ["纳米战甲", "流光披风", "星盾胸铠", "暗影风衣", "极寒护甲", "宇宙猫神袍"] },
+  { slot: "gloves", label: "护手", icon: "🧤", wAtk: 0.62, wHp: 0.24, wDef: 0.30, names: ["钛金爪套", "等离子拳套", "量子疾风手", "暗夜利爪", "熔核臂铠", "星穹圣手"] },
+  { slot: "boots",  label: "战靴", icon: "👢", wAtk: 0.20, wHp: 0.48, wDef: 0.48, names: ["磁悬浮靴", "超频推进靴", "星影步履", "暗网疾行靴", "霜冻踏雪靴", "星穹流光靴"] },
+  { slot: "ring",   label: "戒指", icon: "💍", wAtk: 0.58, wHp: 0.18, wDef: 0.16, names: ["脉冲指环", "量子共振戒", "暴击星钻戒", "暗影血玉戒", "极寒魔戒", "终焉星穹戒"] },
+  { slot: "amulet", label: "项链", icon: "📿", wAtk: 0.42, wHp: 0.42, wDef: 0.38, names: ["超频芯片链", "翡翠铃铛链", "星核吊坠", "灵犀护符", "炽炎龙心坠", "终焉主脑核"] },
 ];
+const ALL_SLOT_KEYS = GEAR_SLOTS.map((s) => s.slot);
+const SLOT_BY_KEY = Object.fromEntries(GEAR_SLOTS.map((s) => [s.slot, s]));
+
+function normalizeSlot(slot) {
+  if (slot === "charm" || slot === "accessory") return "amulet";
+  return SLOT_BY_KEY[slot] ? slot : "weapon";
+}
+
+function emptyHeroGear() {
+  return { weapon: null, helm: null, armor: null, gloves: null, boots: null, ring: null, amulet: null };
+}
 
 const AFFIX_POOL = [
   { key: "crit",   label: "暴击率", unit: "%", base: 2.2 },
@@ -316,6 +332,7 @@ function defaultRoguelikeState() {
   return {
     overlayMode: "taskbar",
     playMode: "stage",
+    battleSpeed: 1, // 1 | 2
     bgmEnabled: true,
     soundEnabled: true,
     chapter: 1,
@@ -325,12 +342,12 @@ function defaultRoguelikeState() {
     endlessWave: 1,
     bestEndless: 0,
     heroes: {
-      hero_paladin: { id: "hero_paladin", lv: 1, exp: 0, gear: { weapon: null, armor: null, charm: null } },
-      hero_mage:    { id: "hero_mage",    lv: 1, exp: 0, gear: { weapon: null, armor: null, charm: null } },
-      hero_priest:  { id: "hero_priest",  lv: 1, exp: 0, gear: { weapon: null, armor: null, charm: null } },
+      hero_paladin: { id: "hero_paladin", lv: 1, exp: 0, gear: emptyHeroGear() },
+      hero_mage:    { id: "hero_mage",    lv: 1, exp: 0, gear: emptyHeroGear() },
+      hero_priest:  { id: "hero_priest",  lv: 1, exp: 0, gear: emptyHeroGear() },
     },
     squadHeroIds: ["hero_paladin", "hero_mage", "hero_priest"],
-    chests: { wood: 2, silver: 1, purple: 0, gold: 0, star: 0 },
+    chests: { wood: 3, silver: 1, purple: 0, gold: 0, star: 0 },
     chestsOpened: 0,
     maxGearPlus: 0,
     lootBag: [],
@@ -421,8 +438,8 @@ function computeHeroStats(rl, heroId, sanctuaryBoost = 1.0) {
   const afMult = 1 + (rBonus.affixPct || 0) / 100;
   let wornRarities = [];
 
-  for (const slot of ["weapon", "armor", "charm"]) {
-    const uid = inst.gear?.[slot];
+  for (const slot of ALL_SLOT_KEYS) {
+    const uid = inst.gear?.[slot] || (slot === "amulet" ? inst.gear?.charm : null);
     if (!uid) continue;
     const g = (rl.lootBag || []).find((x) => x.uid === uid);
     if (!g) continue;
@@ -442,13 +459,18 @@ function computeHeroStats(rl, heroId, sanctuaryBoost = 1.0) {
     }
   }
 
-  // 3-Piece High-Tier Equipment Resonance!
+  // 4-Piece & Full 7-Piece Equipment Set Resonance!
   let setResonance = null;
-  if (wornRarities.length === 3) {
+  if (wornRarities.length >= 7) {
     const minR = Math.min(...wornRarities);
-    if (minR >= 5) { hp *= 1.35; atk *= 1.35; def *= 1.35; setResonance = "神话+3件共鸣 (+35%全属性)"; }
-    else if (minR >= 4) { hp *= 1.20; atk *= 1.20; def *= 1.20; setResonance = "传说3件共鸣 (+20%全属性)"; }
-    else if (minR >= 3) { hp *= 1.10; atk *= 1.10; def *= 1.10; setResonance = "史诗3件共鸣 (+10%全属性)"; }
+    if (minR >= 5) { hp *= 1.55; atk *= 1.55; def *= 1.55; setResonance = "神话+7件满套共鸣 (+55%全属性)"; }
+    else if (minR >= 4) { hp *= 1.36; atk *= 1.36; def *= 1.36; setResonance = "传说7件满套共鸣 (+36%全属性)"; }
+    else if (minR >= 3) { hp *= 1.22; atk *= 1.22; def *= 1.22; setResonance = "史诗7件满套共鸣 (+22%全属性)"; }
+  } else if (wornRarities.length >= 4) {
+    const top4Min = [...wornRarities].sort((a, b) => b - a)[3];
+    if (top4Min >= 5) { hp *= 1.28; atk *= 1.28; def *= 1.28; setResonance = "神话+4件共鸣 (+28%全属性)"; }
+    else if (top4Min >= 4) { hp *= 1.18; atk *= 1.18; def *= 1.18; setResonance = "传说4件共鸣 (+18%全属性)"; }
+    else if (top4Min >= 3) { hp *= 1.10; atk *= 1.10; def *= 1.10; setResonance = "史诗4件共鸣 (+10%全属性)"; }
   }
 
   // Keystone: 圣盾转攻 (DEF -> bonus ATK)
@@ -473,14 +495,13 @@ function generateStagePack(rl, rng = Math.random) {
   const isMiniBoss = isEndless ? (st % 5 === 0) : (st === 4 || st === 8);
   const isBoss = isChapterBoss || isMiniBoss;
 
-  // Mathematically balanced exponential curve across all 84 stages (1-1 to 7-12)
-  // 1-1 pack ~1,140 HP (~7-8s naked); 1-4 & 1-8 & 1-12 require opening chests, equipping & enhancing gear!
+  // Mathematically balanced exponential curve across all 84 stages (1-1 to 7-12) for 7-slot gear!
   const hpScale = Math.pow(1.132, Math.max(0, effIdx - 1));
-  const atkScale = Math.pow(1.122, Math.max(0, effIdx - 1));
+  const atkScale = Math.pow(1.128, Math.max(0, effIdx - 1));
   const enemies = [];
 
   if (isBoss) {
-    const bossHp = Math.round(1850 * hpScale * (isChapterBoss ? 1.55 : 1.0));
+    const bossHp = Math.round(1950 * hpScale * (isChapterBoss ? 1.55 : 1.0));
     enemies.push({
       id: `boss-${effIdx}`,
       sprite: "mon_boss.png",
@@ -488,20 +509,20 @@ function generateStagePack(rl, rng = Math.random) {
       isBoss: true,
       hp: bossHp,
       maxHp: bossHp,
-      atk: Math.round((isChapterBoss ? 78 : 54) * atkScale),
+      atk: Math.round((isChapterBoss ? 108 : 74) * atkScale),
       affix: isChapterBoss ? "👑章节Boss" : "⚡精英首领",
       affixColor: isChapterBoss ? "#fbbf24" : "#c084fc",
     });
     for (let i = 0; i < 2; i++) {
       const isDrone = i % 2 === 1;
-      const mhp = Math.round(420 * hpScale);
+      const mhp = Math.round(440 * hpScale);
       enemies.push({
         id: `min-${effIdx}-${i}`,
         sprite: isDrone ? "mon_drone.png" : "mon_hound.png",
         name: isDrone ? "电磁蜂无人机" : "机甲猎犬",
         type: isDrone ? "drone" : "hound",
         hp: mhp, maxHp: mhp,
-        atk: Math.round(30 * atkScale),
+        atk: Math.round(40 * atkScale),
         affix: null,
       });
     }
@@ -510,26 +531,26 @@ function generateStagePack(rl, rng = Math.random) {
     const hasGoblin = rng() < 0.14;
     for (let i = 0; i < cnt; i++) {
       if (hasGoblin && i === cnt - 1) {
-        const ghp = Math.round(460 * hpScale);
+        const ghp = Math.round(480 * hpScale);
         enemies.push({
           id: `gob-${effIdx}`,
           sprite: "mon_drone.png",
           name: "黄金宝箱运输机",
           type: "goblin",
           isGoblin: true,
-          hp: ghp, maxHp: ghp, atk: Math.round(14 * atkScale),
+          hp: ghp, maxHp: ghp, atk: Math.round(18 * atkScale),
           affix: "🎁必掉宝箱", affixColor: "#fde047",
         });
       } else {
         const isDrone = i % 2 === 1;
-        const mhp = Math.round((isDrone ? 340 : 410) * hpScale);
+        const mhp = Math.round((isDrone ? 350 : 420) * hpScale);
         enemies.push({
           id: `mob-${effIdx}-${i}`,
           sprite: isDrone ? "mon_drone.png" : "mon_hound.png",
           name: isDrone ? "赛博蜂无人机" : "装甲机械犬",
           type: isDrone ? "drone" : "hound",
           hp: mhp, maxHp: mhp,
-          atk: Math.round((isDrone ? 26 : 30) * atkScale),
+          atk: Math.round((isDrone ? 32 : 38) * atkScale),
           affix: null,
         });
       }
@@ -608,11 +629,11 @@ function openTreasureChest(rl, chestTierId, rng = Math.random) {
   const slotDef = GEAR_SLOTS[Math.floor(rng() * GEAR_SLOTS.length)];
   const iLv = Math.max(1, Math.min(120, (rl.maxStageIdx || 1) + (rBonus.ilvBonus || 0) + Math.floor(rng() * 3)));
   const name = slotDef.names[Math.min(slotDef.names.length - 1, Math.floor(rarityIdx / 1.4))];
-  // Exponential iLv curve matched cleanly to 84-stage enemy HP/ATK scaling!
+  // 7-slot balanced exponential iLv curve (total 7-piece budget matches 84-stage enemy curve!)
   const lvFactor = Math.pow(1.095, Math.max(0, iLv - 1));
-  const atk = slotDef.slot === "weapon" ? Math.round(24 * lvFactor * rar.mult) : Math.round(7 * lvFactor * rar.mult);
-  const hp = slotDef.slot === "armor" ? Math.round(165 * lvFactor * rar.mult) : Math.round(52 * lvFactor * rar.mult);
-  const def = slotDef.slot === "armor" ? Math.round(22 * lvFactor * rar.mult) : Math.round(8 * lvFactor * rar.mult);
+  const atk = Math.max(1, Math.round(12 * slotDef.wAtk * lvFactor * rar.mult));
+  const hp = Math.max(6, Math.round(84 * slotDef.wHp * lvFactor * rar.mult));
+  const def = Math.max(1, Math.round(11 * slotDef.wDef * lvFactor * rar.mult));
 
   const affixes = rollAffixesForItem(rarityIdx, rBonus, rng);
   const item = {
@@ -633,7 +654,23 @@ function openTreasureChest(rl, chestTierId, rng = Math.random) {
     plus: 0,
     locked: false,
   };
-  rl.lootBag = [item, ...(rl.lootBag || [])].slice(0, 80);
+  rl.lootBag = [item, ...(rl.lootBag || [])];
+  // Safe 120-slot cap: NEVER deletes equipped or locked gear!
+  if (rl.lootBag.length > 120) {
+    const equipped = new Set();
+    for (const h of Object.values(rl.heroes || {})) {
+      for (const uid of Object.values(h.gear || {})) if (uid) equipped.add(uid);
+    }
+    const protectedItems = [];
+    const disposable = [];
+    for (const g of rl.lootBag) {
+      if (equipped.has(g.uid) || g.locked) protectedItems.push(g);
+      else disposable.push(g);
+    }
+    disposable.sort((a, b) => (b.rarityIdx || 0) - (a.rarityIdx || 0) || gearScore(b) - gearScore(a));
+    const keepCount = Math.max(0, 120 - protectedItems.length);
+    rl.lootBag = [...protectedItems, ...disposable.slice(0, keepCount)];
+  }
   return { tier, item };
 }
 
@@ -682,11 +719,11 @@ function autoEquipHero(rl, heroId) {
     if (hid === heroId) continue;
     for (const uid of Object.values(h.gear || {})) if (uid) wornByOthers.add(uid);
   }
-  hero.gear = hero.gear || { weapon: null, armor: null, charm: null };
+  hero.gear = { ...emptyHeroGear(), ...(hero.gear || {}) };
   let changed = 0;
-  for (const slot of ["weapon", "armor", "charm"]) {
+  for (const slot of ALL_SLOT_KEYS) {
     const candidates = (rl.lootBag || [])
-      .filter((g) => g.slot === slot && !wornByOthers.has(g.uid))
+      .filter((g) => normalizeSlot(g.slot) === slot && !wornByOthers.has(g.uid))
       .sort((a, b) => gearScore(b) - gearScore(a));
     if (candidates.length && hero.gear[slot] !== candidates[0].uid) {
       hero.gear[slot] = candidates[0].uid;
@@ -696,7 +733,7 @@ function autoEquipHero(rl, heroId) {
   const tpl = HERO_CLASSES.find((h) => h.id === heroId);
   return {
     changed,
-    message: changed > 0 ? `⚡ ${tpl?.name || heroId} 已一键穿戴当前最强 ${changed} 件装备！` : `${tpl?.name || heroId} 已穿戴当前最优装备！`,
+    message: changed > 0 ? `⚡ ${tpl?.name || heroId} 已一键穿戴全身最强 ${changed} 件装备！` : `${tpl?.name || heroId} 已穿戴当前最优 7 部位装备！`,
   };
 }
 
@@ -762,7 +799,7 @@ function resolveStageClear(sanctuary, { rng = Math.random, hadGoblin = false } =
     const clearedCode = `${ch}-${st}`;
     for (const h of HERO_CLASSES) {
       if (h.unlockAt === clearedCode && !rl.heroes[h.id]) {
-        rl.heroes[h.id] = { id: h.id, lv: Math.max(1, ch * 4), exp: 0, gear: { weapon: null, armor: null, charm: null } };
+        rl.heroes[h.id] = { id: h.id, lv: Math.max(1, ch * 4), exp: 0, gear: emptyHeroGear() };
         unlockedHero = h;
       }
     }
@@ -834,14 +871,20 @@ function computeSquadStats(sanctuary) {
   const dps = Math.max(24, Math.round(totalAtk * dmgMult * spdMult));
   const critChance = ocActive ? 100 : Math.min(95, Number((maxCrit + priestCritAdd + rBonus.crit + relBonus.crit).toFixed(1)));
   const critMult = Number((Math.max(150, maxCdmg + (relBonus.cdmg || 0)) / 100).toFixed(2));
-  const defMit = totalDef / (totalDef + 260);
-  const dmgReduction = Math.min(0.78, Number((defMit + (hasPaladin ? 0.15 : 0)).toFixed(3)));
-  const healPerSec = Math.round(totalHp * (hasPriest ? 0.036 : 0.012));
+  // Stage-scaled Armor Mitigation (stays meaningful 35%-75% from 1-1 all the way to 7-12!)
+  const curIdx = rl.playMode === "endless" ? Math.round((rl.endlessWave || 1) * 1.35) : stageIndex(rl.chapter || 1, rl.stage || 1);
+  const stageArmorRef = 220 * Math.pow(1.115, Math.max(0, curIdx - 1));
+  const defMit = totalDef / (totalDef + stageArmorRef);
+  const dmgReduction = Math.min(0.75, Number((defMit + (hasPaladin ? 0.12 : 0)).toFixed(3)));
+  // Balanced Priest passive heal (1.6%/s) + active skill burst heal
+  const healPerSec = Math.round(totalHp * (hasPriest ? 0.016 : 0.006));
   const totalChests = Object.values(rl.chests || {}).reduce((a, b) => a + (b || 0), 0);
 
   return {
     members,
     dps,
+    teamDmgMult: Number(dmgMult.toFixed(3)),
+    sanctuaryBoostPct: Math.round((sanctuaryBoost - 1) * 100),
     totalHp,
     totalDef,
     dmgReduction,
@@ -865,6 +908,10 @@ module.exports = {
   CHAPTERS,
   EQUIP_RARITIES,
   CHEST_TIERS,
+  GEAR_SLOTS,
+  ALL_SLOT_KEYS,
+  normalizeSlot,
+  emptyHeroGear,
   ROGUE_RELICS,
   RUNE_TREE,
   RUNE_BY_ID,

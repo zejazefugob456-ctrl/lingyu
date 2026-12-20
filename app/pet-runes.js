@@ -146,21 +146,43 @@
           <div style="height:100%;width:${Math.round((cur.lv / cur.maxLv) * 100)}%;background:${nc}"></div>
         </div>
         <div style="font-size:11px;margin-bottom:10px">前置条件：${reqText}</div>
-        <button class="btn btn-gold" id="btn-upgrade-cur" style="width:100%;padding:8px" ${isMax || !cur.unlocked || !canAfford ? "disabled" : ""}>
-          ${isMax ? "✨ 已达星位满级" : !cur.unlocked ? "🔒 请先点亮前置节点" : `✨ 点亮 / 升级（消耗 ${cur.nextCost} 🧩）`}
-        </button>`;
+        <div style="display:grid;grid-template-columns:1.4fr 1fr 1fr;gap:5px">
+          <button class="btn btn-gold" id="btn-upgrade-cur" style="padding:7px 4px" ${isMax || !cur.unlocked || !canAfford ? "disabled" : ""}>
+            ${isMax ? "已满级" : !cur.unlocked ? "🔒 未解锁" : `+1 (${cur.nextCost}🧩)`}
+          </button>
+          <button class="btn" id="btn-upgrade-5" style="padding:7px 4px" ${isMax || !cur.unlocked || !canAfford ? "disabled" : ""}>+5 级</button>
+          <button class="btn" id="btn-upgrade-max" style="padding:7px 4px" ${isMax || !cur.unlocked || !canAfford ? "disabled" : ""}>升满</button>
+        </div>`;
       if ($("btn-upgrade-cur")) {
         $("btn-upgrade-cur").onclick = async () => {
-          const res = await call("pet:rlUpgradeRune", cur.id);
+          const res = await call("pet:rlUpgradeRune", cur.id, 1);
           if (res) playChime(820, 0.16);
+        };
+      }
+      if ($("btn-upgrade-5")) {
+        $("btn-upgrade-5").onclick = async () => {
+          const res = await call("pet:rlUpgradeRune", cur.id, 5);
+          if (res) playChime(920, 0.18);
+        };
+      }
+      if ($("btn-upgrade-max")) {
+        $("btn-upgrade-max").onclick = async () => {
+          const res = await call("pet:rlUpgradeRune", cur.id, cur.maxLv);
+          if (res) playChime(1040, 0.22);
         };
       }
     }
 
-    // 4. 3 Constellation Presets Panel
+    // 4. Official Recommended Builds + 3 Custom Presets Panel
     const presets = rl.runePresets || {};
     $("presets-box").innerHTML = `
-      <div class="panel-title"><span>📐 星图构筑方案（一键免费切换）</span></div>
+      <div class="panel-title"><span>🌟 官方推荐流派（一键免费洗点套用）</span></div>
+      <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:4px;margin-bottom:9px">
+        <button class="btn btn-gold" style="padding:4px 2px;font-size:10.5px" data-rec-build="crit">⚔️暴击推关</button>
+        <button class="btn" style="padding:4px 2px;font-size:10.5px;border-color:#c084fc;color:#e9d5ff" data-rec-build="loot">🎁挂机刷箱</button>
+        <button class="btn" style="padding:4px 2px;font-size:10.5px;border-color:#38d9b5;color:#5ef5d3" data-rec-build="econ">⚡灵驭经济</button>
+      </div>
+      <div class="panel-title"><span>📐 自定义保存方案</span></div>
       ${["A", "B", "C"].map((slot) => {
         const p = presets[slot] || { name: `方案${slot}`, runes: null };
         return `
@@ -170,6 +192,12 @@
             <button class="btn btn-gold" style="padding:3px 7px;font-size:10.5px" data-load-preset="${slot}" ${p.runes ? "" : "disabled"}>切换</button>
           </div>`;
       }).join("")}`;
+    document.querySelectorAll("[data-rec-build]").forEach((b) => {
+      b.onclick = async () => {
+        const res = await call("pet:rlApplyBuild", b.dataset.recBuild);
+        if (res) playChime(880, 0.2);
+      };
+    });
     document.querySelectorAll("[data-save-preset]").forEach((b) => {
       b.onclick = () => call("pet:rlSavePreset", b.dataset.savePreset);
     });

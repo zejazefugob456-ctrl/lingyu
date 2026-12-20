@@ -467,8 +467,14 @@ try {
   pet.roguelikeToggleLockGear(firstGear.uid);
   assert.strictEqual(pet.snapshot().roguelike.lootBag.find((g) => g.uid === firstGear.uid).locked, true);
   pet.roguelikeAutoEquip("hero_paladin");
+  pet.roguelikeAutoEquipSquad();
   pet.roguelikeSetHeroSquad(["hero_paladin", "hero_mage", "hero_blade"]);
   assert.strictEqual(pet.snapshot().roguelike.squad.members.length, 3);
+  assert.strictEqual(pet.snapshot().roguelike.gearSlots.length, 7, "Must support all 7 body equipment slots");
+  pet.roguelikeApplyRecommendedBuild("crit");
+  assert.ok((pet.snapshot().roguelike.runes.rune_atk || 0) >= 1, "Recommended crit build must allocate rune_atk");
+  pet.roguelikeToggleSpeed();
+  assert.strictEqual(pet.snapshot().roguelike.battleSpeed, 2);
   pet.roguelikeToggleSound();
   assert.strictEqual(pet.snapshot().roguelike.soundEnabled, false);
 

@@ -2034,10 +2034,10 @@ function applyOverlayBounds(mode) {
     });
   } else {
     petOverlayWin.setBounds({
-      width: 520,
-      height: 98,
-      x: area.x + area.width - 536,
-      y: area.y + area.height - 106,
+      width: 584,
+      height: 106,
+      x: area.x + area.width - 600,
+      y: area.y + area.height - 114,
     });
   }
 }
@@ -2053,10 +2053,10 @@ function openPetOverlay() {
   const area = screen.getPrimaryDisplay().workArea;
   const isSingle = mode === "single";
   petOverlayWin = new BrowserWindow({
-    width: isSingle ? 200 : 520,
-    height: isSingle ? 210 : 98,
-    x: area.x + area.width - (isSingle ? 220 : 536),
-    y: area.y + area.height - (isSingle ? 222 : 106),
+    width: isSingle ? 200 : 584,
+    height: isSingle ? 210 : 106,
+    x: area.x + area.width - (isSingle ? 220 : 600),
+    y: area.y + area.height - (isSingle ? 222 : 114),
     frame: false,
     transparent: true,
     resizable: false,
@@ -2175,14 +2175,18 @@ if (!waylandOnly) {
   ipcMain.handle("pet:rlReforgeGear", (_, uid) => { const r = catSanctuary.roguelikeReforgeGear(uid); broadcastPet(r.snapshot); return r; });
   ipcMain.handle("pet:rlToggleLockGear", (_, uid) => { const r = catSanctuary.roguelikeToggleLockGear(uid); broadcastPet(r.snapshot); return r; });
   ipcMain.handle("pet:rlAutoEquip", (_, heroId) => { const r = catSanctuary.roguelikeAutoEquip(heroId); broadcastPet(r.snapshot); return r; });
+  ipcMain.handle("pet:rlAutoEquipSquad", () => { const r = catSanctuary.roguelikeAutoEquipSquad(); broadcastPet(r.snapshot); return r; });
+  ipcMain.handle("pet:rlDismantleSingle", (_, uid) => { const r = catSanctuary.roguelikeDismantleSingle(uid); broadcastPet(r.snapshot); return r; });
   ipcMain.handle("pet:rlDismantleLow", (_, maxIdx) => { const r = catSanctuary.roguelikeDismantleLow(maxIdx); broadcastPet(r.snapshot); return r; });
   ipcMain.handle("pet:rlSetHeroSquad", (_, ids) => { const r = catSanctuary.roguelikeSetHeroSquad(ids); broadcastPet(r.snapshot); return r; });
   ipcMain.handle("pet:rlPickRelic", (_, id) => { const r = catSanctuary.roguelikePickRelic(id); broadcastPet(r.snapshot); return r; });
   ipcMain.handle("pet:rlSetSquad", (_, ids) => { const r = catSanctuary.roguelikeSetSquad(ids); broadcastPet(r.snapshot); return r; });
-  ipcMain.handle("pet:rlUpgradeRune", (_, id) => { const r = catSanctuary.roguelikeUpgradeRune(id); broadcastPet(r.snapshot); return r; });
+  ipcMain.handle("pet:rlUpgradeRune", (_, id, count) => { const r = catSanctuary.roguelikeUpgradeRune(id, count || 1); broadcastPet(r.snapshot); return r; });
   ipcMain.handle("pet:rlResetRunes", () => { const r = catSanctuary.roguelikeResetRunes(); broadcastPet(r.snapshot); return r; });
   ipcMain.handle("pet:rlSavePreset", (_, slot) => { const r = catSanctuary.roguelikeSavePreset(slot); broadcastPet(r.snapshot); return r; });
   ipcMain.handle("pet:rlLoadPreset", (_, slot) => { const r = catSanctuary.roguelikeLoadPreset(slot); broadcastPet(r.snapshot); return r; });
+  ipcMain.handle("pet:rlApplyBuild", (_, buildKey) => { const r = catSanctuary.roguelikeApplyRecommendedBuild(buildKey); broadcastPet(r.snapshot); return r; });
+  ipcMain.handle("pet:rlToggleSpeed", () => { const r = catSanctuary.roguelikeToggleSpeed(); broadcastPet(r.snapshot); return r; });
   ipcMain.handle("pet:rlClaimAchievement", (_, achId) => { const r = catSanctuary.roguelikeClaimAchievement(achId); broadcastPet(r.snapshot); return r; });
   ipcMain.handle("pet:rlToggleSound", () => { const r = catSanctuary.roguelikeToggleSound(); broadcastPet(r.snapshot); return r; });
   ipcMain.handle("pet:rlToggleBgm", () => { const r = catSanctuary.roguelikeToggleBgm(); broadcastPet(r.snapshot); return r; });

@@ -40,6 +40,7 @@
 
   // Dramatic 연출 (VFX & Sequences)
   let bossWarning = null; // { until, name, isChapterBoss }
+  let bossEnrageAt = 0;   // 35s Boss enrage timer
   let wipeState = null;   // { phase: "ko"|"revive", startAt, until }
   let shakeAmp = 0;
   let comboCount = 0;
@@ -208,7 +209,7 @@
           removed: false,
         }));
 
-        // Boss Approaching Warning Sequence!
+        // Boss Approaching Warning Sequence + 35s Enrage Timer!
         if (pack.isBoss) {
           const bossEn = pack.enemies.find((e) => e.isBoss);
           bossWarning = {
@@ -216,8 +217,11 @@
             name: bossEn?.name || "精英首领",
             isChapterBoss: !!pack.isChapterBoss,
           };
+          bossEnrageAt = performance.now() + 1450 + 35000;
           addShake(4);
           window.petAudio?.playBossWarning();
+        } else {
+          bossEnrageAt = 0;
         }
       }
       const badge = pack.playMode === "endless"
@@ -233,6 +237,11 @@
     chestBtn.classList.toggle("chest-hot", totalChests > 0);
 
     document.getElementById("tb-endless").textContent = rl.playMode === "endless" ? "🗺️推关" : "♾️无尽";
+    const spBtn = document.getElementById("tb-speed");
+    if (spBtn) {
+      spBtn.textContent = rl.battleSpeed === 2 ? "2×" : "1×";
+      spBtn.classList.toggle("chest-hot", rl.battleSpeed === 2);
+    }
     document.getElementById("tb-bgm").textContent = rl.bgmEnabled === false ? "🔇" : "🎵";
     document.getElementById("tb-sound").textContent = rl.soundEnabled === false ? "🔕" : "🔊";
     window.petAudio?.sync({
@@ -703,17 +712,19 @@
     }
 
     const warningActive = bossWarning && now < bossWarning.until;
+    const speedMult = rl.battleSpeed === 2 ? 2 : 1;
+    const bossEnraged = bossEnrageAt > 0 && now >= bossEnrageAt && alive.some((e) => e.isBoss);
 
     // Real Enemy Counter-Fire prioritizing Frontline Tank/Melee first!
-    if (alive.length && livingHeroes.length && !clearing && !wipeState && !warningActive && now - lastEnemyActAt > 1350) {
+    if (alive.length && livingHeroes.length && !clearing && !wipeState && !warningActive && now - lastEnemyActAt > Math.round(1350 / speedMult)) {
       lastEnemyActAt = now;
       for (const en of alive.slice(0, 2)) {
         enemyBolts.push({
           x: en.x - 28,
           y: H - 56 + (Math.random() - 0.5) * 18,
-          vx: -11.5,
-          atk: en.atk || 25,
-          color: en.isBoss ? "#fbbf24" : "#fb7185",
+          vx: -11.5 * (speedMult === 2 ? 1.35 : 1),
+          atk: Math.round((en.atk || 25) * (bossEnraged ? 3.0 : 1.0)),
+          color: bossEnraged ? "#ef4444" : (en.isBoss ? "#fbbf24" : "#fb7185"),
         });
       }
     }
@@ -755,8 +766,8 @@
     }
     enemyBolts = nextEnemyBolts;
 
-    // Squad Auto-Combat: Melee dashes in close, Ranged fires from backline! Every 3rd attack = Signature Class Skill!
-    const interval = Math.max(220, Math.round(700 / (sq.spdMult || 1) / (sq.overclockActive ? 1.55 : 1)));
+    // Squad Auto-Combat: True Per-Hero Individual Damage + Melee Dash vs Backline Ranged + 1x/2x Speed!
+    const interval = Math.max(130, Math.round(680 / (sq.spdMult || 1) / (sq.overclockActive ? 1.55 : 1) / speedMult));
     if (alive.length && livingHeroes.length && !clearing && !wipeState && !warningActive && !(rl.pendingRelicObjs?.length) && now - lastAttackAt > interval) {
       lastAttackAt = now;
       attackCounter++;
@@ -765,10 +776,13 @@
       shooter.atkCount = (shooter.atkCount || 0) + 1;
       const skillMode = shooter.atkCount % 3 === 0;
       const target = alive[0];
-      const isCrit = Math.random() * 100 < (sq.critChance || 15);
-      const critM = isCrit ? (sq.critMult || 1.65) : 1.0;
+      const heroCritChance = sq.overclockActive ? 100 : Math.min(95, (shooter.crit || 15) + ((sq.critChance || 15) - 15) * 0.5);
+      const isCrit = Math.random() * 100 < heroCritChance;
+      const critM = isCrit ? Math.max(1.5, (shooter.cdmg || 160) / 100) : 1.0;
       const bossM = target.isBoss ? (sq.bossDmgMult || 1.0) : 1.0;
-      const dmg = Math.max(12, Math.round((sq.dps || 120) * 0.52 * critM * bossM * (0.92 + Math.random() * 0.16)));
+      // Individual hero ATK drives their own damage numbers (DPS carries hit 2-3x harder than Tank!)
+      const heroBaseHit = (shooter.atk || 40) * (sq.teamDmgMult || 1.2) * 1.45;
+      const dmg = Math.max(12, Math.round(heroBaseHit * critM * bossM * (0.92 + Math.random() * 0.16)));
 
       if (shooter.isMelee) {
         // MELEE HERO: Physically dash right up to the enemy!
@@ -776,7 +790,7 @@
           targetId: target.id,
           targetX: Math.max(shooter.homeX + 70, target.x - 62),
           startAt: now,
-          dur: 380,
+          dur: Math.round(360 / (speedMult === 2 ? 1.35 : 1)),
           hitDone: false,
           dmg,
           isCrit,
@@ -786,7 +800,7 @@
         // RANGED HERO: Cast/shoot from Backline!
         window.petAudio?.playAttack(shooter.id, isCrit);
         projectiles.push({
-          x: shooter.x + 28, y: H - 64, vx: 21,
+          x: shooter.x + 28, y: H - 64, vx: 21 * (speedMult === 2 ? 1.35 : 1),
           hero: shooter, targetId: target.id, dmg, isCrit, skillMode,
           color: sq.overclockActive ? "#fbbf24" : (shooter.projColor || mapTheme.accent),
         });
@@ -921,6 +935,17 @@
       tctx.fillText(f.text, f.x, f.y); tctx.restore();
     }
 
+    // Boss 35s Enrage Countdown Badge
+    if (bossEnrageAt > 0 && !warningActive && alive.some((e) => e.isBoss)) {
+      const rem = Math.max(0, Math.ceil((bossEnrageAt - now) / 1000));
+      tctx.save();
+      tctx.fillStyle = rem === 0 ? "#ef4444" : rem <= 10 ? "#fb7185" : "#fbbf24";
+      tctx.font = "900 15px sans-serif";
+      tctx.textAlign = "center";
+      tctx.fillText(rem === 0 ? "🔥 BOSS 已狂暴 (攻击×3)!" : `⏳ BOSS 狂暴倒计时 ${rem}s`, W / 2, 22);
+      tctx.restore();
+    }
+
     // Live Combo Counter on top-right
     if (comboCount >= 3 && now < comboUntil) {
       tctx.save();
@@ -1039,6 +1064,7 @@
   document.getElementById("tb-map").onclick = () => window.pet.invoke("pet:openSanctuary", "roguelike:map");
   document.getElementById("tb-runes").onclick = () => window.pet.invoke("pet:openRunes");
   document.getElementById("tb-chests").onclick = () => window.pet.invoke("pet:openSanctuary", "roguelike:chests");
+  document.getElementById("tb-speed").onclick = () => window.pet.invoke("pet:rlToggleSpeed");
   document.getElementById("tb-bgm").onclick = () => window.pet.invoke("pet:rlToggleBgm");
   document.getElementById("tb-sound").onclick = () => window.pet.invoke("pet:rlToggleSound");
   document.getElementById("tb-endless").onclick = async () => {

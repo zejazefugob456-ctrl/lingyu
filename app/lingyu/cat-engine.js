@@ -35,6 +35,9 @@ const {
   CHAPTERS,
   EQUIP_RARITIES,
   CHEST_TIERS,
+  GEAR_SLOTS,
+  normalizeSlot,
+  emptyHeroGear,
   ROGUE_RELICS,
   RUNE_TREE,
   RL_ACHIEVEMENTS,
@@ -250,15 +253,27 @@ class CatSanctuary {
     const rlRaw = raw.roguelike || {};
     const rlRunes = { ...rlDef.runes, ...(rlRaw.runes || {}) };
     if (!rlRunes.rune_origin) rlRunes.rune_origin = 1;
+    const migratedBag = (Array.isArray(rlRaw.lootBag) ? rlRaw.lootBag : rlDef.lootBag).map((g) => ({
+      ...g,
+      slot: normalizeSlot(g.slot),
+    }));
+    const migratedHeroes = { ...rlDef.heroes, ...(rlRaw.heroes || {}) };
+    for (const h of Object.values(migratedHeroes)) {
+      const hg = { ...emptyHeroGear(), ...(h.gear || {}) };
+      if (h.gear?.charm && !hg.amulet) hg.amulet = h.gear.charm;
+      delete hg.charm;
+      delete hg.accessory;
+      h.gear = hg;
+    }
     const roguelike = {
       ...rlDef,
       ...rlRaw,
       chests: { ...rlDef.chests, ...(rlRaw.chests || {}) },
-      heroes: { ...rlDef.heroes, ...(rlRaw.heroes || {}) },
+      heroes: migratedHeroes,
       runes: rlRunes,
       runePresets: { ...rlDef.runePresets, ...(rlRaw.runePresets || {}) },
       achievementsClaimed: { ...(rlRaw.achievementsClaimed || {}) },
-      lootBag: Array.isArray(rlRaw.lootBag) ? rlRaw.lootBag : rlDef.lootBag,
+      lootBag: migratedBag,
       squadHeroIds: Array.isArray(rlRaw.squadHeroIds) && rlRaw.squadHeroIds.length ? rlRaw.squadHeroIds : rlDef.squadHeroIds,
     };
     return {
@@ -1323,15 +1338,51 @@ class CatSanctuary {
     if (!hero) throw Error("该职业尚未解锁");
     const gear = (rl.lootBag || []).find((g) => g.uid === gearUid);
     if (!gear) throw Error("背包中未找到该装备");
+    const slot = normalizeSlot(gear.slot);
+    gear.slot = slot;
     // Unequip from any other hero if already worn
     for (const h of Object.values(rl.heroes)) {
-      if (h.gear?.[gear.slot] === gearUid) h.gear[gear.slot] = null;
+      if (h.gear?.[slot] === gearUid) h.gear[slot] = null;
     }
-    hero.gear = hero.gear || { weapon: null, armor: null, charm: null };
-    hero.gear[gear.slot] = gearUid;
+    hero.gear = { ...emptyHeroGear(), ...(hero.gear || {}) };
+    hero.gear[slot] = gearUid;
     const tpl = HERO_CLASSES.find((x) => x.id === heroId);
     this.save();
     return { message: `⚔️ ${tpl?.name || heroId} 穿戴了 [${gear.rarityName}] ${gear.name}！`, snapshot: this.snapshot() };
+  }
+
+  roguelikeAutoEquipSquad() {
+    const rl = this.state.roguelike;
+    let total = 0;
+    for (const hid of rl.squadHeroIds || []) {
+      const r = autoEquipHero(rl, hid);
+      total += r.changed || 0;
+    }
+    this.save();
+    return {
+      message: total > 0 ? `⚡ 已为任务栏 3 人小队一键换上全身最强 ${total} 件装备！` : "⚡ 全队已穿戴当前最优 7 部位神装！",
+      snapshot: this.snapshot(),
+    };
+  }
+
+  roguelikeDismantleSingle(gearUid) {
+    const rl = this.state.roguelike;
+    const idx = (rl.lootBag || []).findIndex((g) => g.uid === gearUid);
+    if (idx < 0) throw Error("未找到该装备");
+    const g = rl.lootBag[idx];
+    if (g.locked) throw Error("该装备已锁定，请先解锁再分解");
+    for (const h of Object.values(rl.heroes || {})) {
+      if (Object.values(h.gear || {}).includes(gearUid)) throw Error("该装备正在穿戴中，无法分解");
+    }
+    const rBonus = computeRuneBonuses(rl.runes);
+    const rObj = EQUIP_RARITIES[g.rarityIdx || 0] || EQUIP_RARITIES[0];
+    const dustGain = Math.round(rObj.dust * (1 + (rBonus.dustPct || 0) / 100) * (1 + (g.plus || 0) * 0.2));
+    const fishGain = Math.round(rObj.dust * 1.5);
+    rl.lootBag.splice(idx, 1);
+    this.state.currencies.stardust = (this.state.currencies.stardust || 0) + dustGain;
+    this.state.currencies.fish += fishGain;
+    this.save();
+    return { message: `♻️ 分解 [${g.rarityName}] ${g.name}：+${dustGain}🌟星尘 +${fishGain}🐟小鱼干`, snapshot: this.snapshot() };
   }
 
   roguelikeEnhanceGear(gearUid) {
@@ -1424,7 +1475,7 @@ class CatSanctuary {
     return this.roguelikeSetHeroSquad(catIds);
   }
 
-  roguelikeUpgradeRune(runeId) {
+  roguelikeUpgradeRune(runeId, count = 1) {
     const rune = RUNE_TREE.find((r) => r.id === runeId);
     if (!rune) throw Error("符文节点不存在");
     const rl = this.state.roguelike;
@@ -1432,14 +1483,63 @@ class CatSanctuary {
       const reqNames = (rune.requires || []).map((id) => RUNE_TREE.find((x) => x.id === id)?.name || id).join(" 与 ");
       throw Error(`需先点亮前置节点「${reqNames}」才能激活【${rune.name}】`);
     }
-    const lv = rl.runes[runeId] || 0;
-    if (lv >= rune.maxLv) throw Error(`「${rune.name}」已满级 Lv.${rune.maxLv}`);
-    const cost = runeCost(rune, lv);
-    if ((rl.chips || 0) < cost) throw Error(`赛博芯片不足（需要 ${cost} 🧩）`);
-    rl.chips -= cost;
-    rl.runes[runeId] = lv + 1;
+    const n = Math.max(1, Math.min(rune.maxLv, parseInt(count, 10) || 1));
+    let upgraded = 0;
+    for (let i = 0; i < n; i++) {
+      const lv = rl.runes[runeId] || 0;
+      if (lv >= rune.maxLv) break;
+      const cost = runeCost(rune, lv);
+      if ((rl.chips || 0) < cost) {
+        if (upgraded === 0) throw Error(`赛博芯片不足（需要 ${cost} 🧩）`);
+        break;
+      }
+      rl.chips -= cost;
+      rl.runes[runeId] = lv + 1;
+      upgraded++;
+    }
+    if (upgraded === 0) throw Error(`「${rune.name}」已满级 Lv.${rune.maxLv}`);
     this.save();
-    return { message: `✨ 「${rune.name}」升至 Lv.${lv + 1}/${rune.maxLv}！`, snapshot: this.snapshot() };
+    return { message: `✨ 「${rune.name}」连升 ${upgraded} 级 → Lv.${rl.runes[runeId]}/${rune.maxLv}！`, snapshot: this.snapshot() };
+  }
+
+  roguelikeApplyRecommendedBuild(buildKey) {
+    const ORDERS = {
+      crit: { name: "推关暴击流", order: ["rune_atk", "rune_crit", "rune_spd", "rune_cdmg", "rune_boss", "key_tyrant", "cap_orbital", "rune_hp", "rune_def", "rune_ult"] },
+      loot: { name: "挂机刷箱流", order: ["rune_chest", "rune_ilv", "rune_dust", "rune_upgrade", "rune_affix", "key_hunter", "cap_celestial", "rune_atk", "rune_fish"] },
+      econ: { name: "灵驭经济流", order: ["rune_fish", "rune_chip", "rune_offline", "rune_oc_pow", "rune_oc_dur", "key_resonance", "cap_singularity", "rune_gem", "rune_atk"] },
+    };
+    const spec = ORDERS[buildKey];
+    if (!spec) throw Error("未知推荐流派");
+    this.roguelikeResetRunes();
+    const rl = this.state.roguelike;
+    // First unlock 1 level along the priority chain, then invest remaining chips evenly
+    for (const id of spec.order) {
+      const r = RUNE_TREE.find((x) => x.id === id);
+      if (!r || !isRuneUnlocked(rl.runes, id)) continue;
+      const c = runeCost(r, rl.runes[id] || 0);
+      if (rl.chips >= c) { rl.chips -= c; rl.runes[id] = (rl.runes[id] || 0) + 1; }
+    }
+    let spent = true;
+    while (spent) {
+      spent = false;
+      for (const id of spec.order) {
+        const r = RUNE_TREE.find((x) => x.id === id);
+        if (!r || !isRuneUnlocked(rl.runes, id)) continue;
+        const lv = rl.runes[id] || 0;
+        if (lv >= r.maxLv) continue;
+        const c = runeCost(r, lv);
+        if (rl.chips >= c) { rl.chips -= c; rl.runes[id] = lv + 1; spent = true; }
+      }
+    }
+    this.save();
+    return { message: `🌟 已一键套用官方【${spec.name}】星图加点！`, snapshot: this.snapshot() };
+  }
+
+  roguelikeToggleSpeed() {
+    const rl = this.state.roguelike;
+    rl.battleSpeed = rl.battleSpeed === 2 ? 1 : 2;
+    this.save();
+    return { message: rl.battleSpeed === 2 ? "⏩ 已开启 2× 疾速挂机模式！" : "▶️ 已恢复 1× 标准战斗节奏", snapshot: this.snapshot() };
   }
 
   roguelikeResetRunes() {
@@ -1643,6 +1743,7 @@ class CatSanctuary {
         chapters: CHAPTERS,
         chestTiers: CHEST_TIERS,
         equipRarities: EQUIP_RARITIES,
+        gearSlots: GEAR_SLOTS,
         heroList: HERO_CLASSES.map((tpl) => {
           const inst = this.state.roguelike.heroes?.[tpl.id] || null;
           const activeCatPower = this.computeCatStats(this.state.activeCatId)?.power || 300;
@@ -1654,7 +1755,7 @@ class CatSanctuary {
             lv: inst?.lv || 1,
             exp: inst?.exp || 0,
             expNext: heroExpNext(inst?.lv || 1),
-            gear: inst?.gear || { weapon: null, armor: null, charm: null },
+            gear: { ...emptyHeroGear(), ...(inst?.gear || {}) },
             stats: inst ? computeHeroStats(this.state.roguelike, tpl.id, sanctuaryBoost) : { ...tpl.base, power: Math.round(tpl.base.hp * 0.25 + tpl.base.atk * 5 + tpl.base.def * 3) },
           };
         }),
