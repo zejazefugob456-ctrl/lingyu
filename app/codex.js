@@ -1,4 +1,4 @@
-const { spawn } = require("node:child_process");
+const { spawn, execFileSync } = require("node:child_process");
 const { createHash } = require("node:crypto");
 const { createInterface } = require("node:readline");
 const { homedir, tmpdir } = require("node:os");
@@ -51,11 +51,105 @@ function command() {
   );
 }
 
+function normalizeProxyUrl(raw, defaultScheme = "http") {
+  const s = String(raw || "").trim();
+  if (!s) return "";
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(s)) return s;
+  return `${defaultScheme}://${s}`;
+}
+
+function parseWindowsProxyServer(raw) {
+  const s = String(raw || "").trim();
+  if (!s) return null;
+  if (!s.includes("=")) {
+    const url = normalizeProxyUrl(s, "http");
+    return url ? { http: url, https: url, all: url } : null;
+  }
+  const map = Object.create(null);
+  for (const part of s.split(";")) {
+    const idx = part.indexOf("=");
+    if (idx <= 0) continue;
+    const k = part.slice(0, idx).trim().toLowerCase();
+    const v = part.slice(idx + 1).trim();
+    if (k && v) map[k] = v;
+  }
+  const http = map.http ? normalizeProxyUrl(map.http, "http") : "";
+  const https = map.https ? normalizeProxyUrl(map.https, "http") : http;
+  const socks = map.socks ? normalizeProxyUrl(map.socks, "socks5") : "";
+  const all = https || http || socks;
+  if (!all) return null;
+  return { http: http || all, https: https || all, all };
+}
+
+function resolveSystemProxy(env = process.env) {
+  if (
+    env.HTTPS_PROXY ||
+    env.https_proxy ||
+    env.HTTP_PROXY ||
+    env.http_proxy ||
+    env.ALL_PROXY ||
+    env.all_proxy
+  ) {
+    return null;
+  }
+  try {
+    if (process.platform === "win32") {
+      const out = execFileSync(
+        "reg",
+        [
+          "query",
+          "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings",
+        ],
+        { encoding: "utf8", timeout: 600, windowsHide: true },
+      );
+      const enableMatch = /^\s*ProxyEnable\s+REG_DWORD\s+0x([0-9a-f]+)/im.exec(out);
+      if (!enableMatch || parseInt(enableMatch[1], 16) !== 1) return null;
+      const serverMatch = /^\s*ProxyServer\s+REG_\w+\s+(.+)$/im.exec(out);
+      if (!serverMatch) return null;
+      return parseWindowsProxyServer(serverMatch[1]);
+    }
+    if (process.platform === "darwin") {
+      const out = execFileSync("scutil", ["--proxy"], {
+        encoding: "utf8",
+        timeout: 600,
+      });
+      const val = (k) => {
+        const m = new RegExp(`^\\s*${k}\\s*:\\s*(.+)$`, "m").exec(out);
+        return m ? m[1].trim() : "";
+      };
+      const https =
+        val("HTTPSEnable") === "1" && val("HTTPSProxy") && val("HTTPSPort")
+          ? `http://${val("HTTPSProxy")}:${val("HTTPSPort")}`
+          : "";
+      const http =
+        val("HTTPEnable") === "1" && val("HTTPProxy") && val("HTTPPort")
+          ? `http://${val("HTTPProxy")}:${val("HTTPPort")}`
+          : "";
+      const socks =
+        val("SOCKSEnable") === "1" && val("SOCKSProxy") && val("SOCKSPort")
+          ? `socks5://${val("SOCKSProxy")}:${val("SOCKSPort")}`
+          : "";
+      const all = https || http || socks;
+      if (!all) return null;
+      return { http: http || all, https: https || all, all };
+    }
+  } catch {}
+  return null;
+}
+
 class Server {
   constructor() {
     const [program, args] = command();
     const env = { ...process.env };
     takeProviderEnvironment(env);
+    const sysProxy = resolveSystemProxy(env);
+    if (sysProxy) {
+      env.HTTP_PROXY = sysProxy.http;
+      env.HTTPS_PROXY = sysProxy.https;
+      env.ALL_PROXY = sysProxy.all;
+      const baseNoProxy = "localhost,127.0.0.1,::1";
+      env.NO_PROXY = env.NO_PROXY ? `${env.NO_PROXY},${baseNoProxy}` : baseNoProxy;
+    }
     this.child = spawn(
       program,
       [
@@ -72,14 +166,27 @@ class Server {
         "features.shell_tool=false",
         "-c",
         "features.apps=false",
+        "-c",
+        "mcp_servers={}",
       ],
       {
         env,
         cwd: tmpdir(),
         windowsHide: true,
-        stdio: ["pipe", "pipe", "ignore"],
+        stdio: ["pipe", "pipe", "pipe"],
       },
     );
+    this.lastStderr = [];
+    this.child.stderr?.on("data", (chunk) => {
+      const text = String(chunk || "").trim();
+      if (!text) return;
+      for (const line of text.split(/\r?\n/)) {
+        const clean = line.trim();
+        if (!clean) continue;
+        this.lastStderr.push(clean);
+        if (this.lastStderr.length > 5) this.lastStderr.shift();
+      }
+    });
     this.pending = new Map();
     this.seq = 0;
     this.child.once("error", () =>
@@ -214,7 +321,10 @@ class Subscription {
           for (const q of this.queue) q.pending?.controller?.abort();
           this.queue = [];
           this._preShot = null;
-          if (this.current) this.abort(this.current.id);
+          if (this.current) {
+            this._clearTurnWatchdog(this.current);
+            this.abort(this.current.id);
+          }
           this.current = null;
           this.done(em);
         } else this.fail(em);
@@ -262,7 +372,10 @@ class Subscription {
                   this._preShot = null;
                   this.voiceTurn?.abort();
                   this.voiceTurn = null;
-                  if (this.current) this.abort(this.current.id);
+                  if (this.current) {
+                    this._clearTurnWatchdog(this.current);
+                    this.abort(this.current.id);
+                  }
                   this.current = null;
                   this.asking = false;
                   this.cancel();
@@ -444,6 +557,27 @@ class Subscription {
   audio(bytes) {
     if (this.closed) return;
     this.speech.push(bytes);
+  }
+  _clearTurnWatchdog(turn) {
+    if (turn?._watchdog) {
+      clearTimeout(turn._watchdog);
+      turn._watchdog = null;
+    }
+  }
+  _armTurnWatchdog(turn, timeoutMs = 45000) {
+    if (!turn || this.closed) return;
+    this._clearTurnWatchdog(turn);
+    turn._watchdog = setTimeout(() => {
+      turn._watchdog = null;
+      if (this.closed || this.current !== turn) return;
+      if (turn.id) this.abort(turn.id);
+      this.current = null;
+      this.asking = false;
+      for (const q of this.queue) q.pending?.controller?.abort();
+      this.queue = [];
+      this._openThread().catch(() => {});
+      this.done("响应超时，请检查网络或代理连接后重试。");
+    }, timeoutMs);
   }
   _runAsk(text, url, pending, g) {
     this.asking = true;
@@ -779,6 +913,7 @@ class Subscription {
       lastStepAt: performance.now(),
     };
     this.current = pendingTurn;
+    this._armTurnWatchdog(pendingTurn, this.turnTimeoutMs || 45000);
     let turn;
     try {
       ({ turn } = await this.server.request("turn/start", {
@@ -788,10 +923,12 @@ class Subscription {
         ...(this.tier ? { serviceTierForTurn: this.tier } : {}),
       }));
     } catch (e) {
+      this._clearTurnWatchdog(pendingTurn);
       if (this.current === pendingTurn) this.current = null;
       throw e;
     }
     if (g !== this.generation || this.closed) {
+      this._clearTurnWatchdog(pendingTurn);
       if (this.current === pendingTurn) this.current = null;
       this.abort(turn.id);
       return;
@@ -827,7 +964,28 @@ class Subscription {
         this.server.send({ id, result: { success: false, contentItems: [] } });
       return;
     }
+    if (method === "turn/failed" || (method === "error" && p?.willRetry === false)) {
+      this._clearTurnWatchdog(active);
+      this.current = null;
+      const errMsg =
+        p?.error?.message ||
+        p?.turn?.error?.message ||
+        p?.message ||
+        "ChatGPT 请求失败，请检查网络或代理后重试。";
+      this._openThread().catch(() => {});
+      this.done(errMsg);
+      return;
+    }
+    if (
+      method === "item/started" ||
+      method === "item/completed" ||
+      method === "item/agentMessage/delta" ||
+      method === "turn/started"
+    ) {
+      this._armTurnWatchdog(active, this.turnTimeoutMs || 45000);
+    }
     if (method === "item/tool/call") {
+      this._clearTurnWatchdog(active);
       if (active.pending || id == null || active.seen?.has(id))
         throw Error("Paused · Duplicate or overlapping tool request.");
       (active.seen ??= new Set()).add(id);
@@ -965,6 +1123,7 @@ class Subscription {
       active.pending = false;
       // Keep success: true on recoverable step errors so Codex never assumes the desktop tool itself is disabled/unavailable!
       this.server.send({ id, result: { success: true, contentItems } });
+      this._armTurnWatchdog(active, this.turnTimeoutMs || 45000);
       active.frameChanged = Boolean(hash && active.lastFrame && !unchanged);
       active.lastFrame = hash;
       if (imageUrl) active.lastFrameUrl = imageUrl;
@@ -979,6 +1138,7 @@ class Subscription {
     )
       active.reply = p.item.text;
     if (method === "turn/completed") {
+      this._clearTurnWatchdog(active);
       if (active.pending)
         throw Error("ChatGPT ended the turn during an action.");
       this.current = null;
@@ -1022,7 +1182,10 @@ class Subscription {
     this.voiceTurn?.abort();
     this.voiceTurn = null;
     this.speech.reset();
-    if (this.current) this.abort(this.current.id);
+    if (this.current) {
+      this._clearTurnWatchdog(this.current);
+      this.abort(this.current.id);
+    }
     this.current = null;
     this.cancel();
   }
@@ -1040,6 +1203,7 @@ class Subscription {
     this.voiceTurn?.abort();
     this.voiceTurn = null;
     this.speech.reset();
+    if (this.current) this._clearTurnWatchdog(this.current);
     this.current = null;
     this.server.close();
   }
@@ -1050,4 +1214,10 @@ class Subscription {
     }
   }
 }
-module.exports = { Subscription, Server, command };
+module.exports = {
+  Subscription,
+  Server,
+  command,
+  resolveSystemProxy,
+  parseWindowsProxyServer,
+};
