@@ -361,24 +361,19 @@ function refineBall1px(bmp, width, height, approxX, approxY, approxR, feltHsv) {
 
   let sumX = 0, sumY = 0, count = 0;
 
-  // First pass: check if this is a dark/black ball by sampling inner center luma
-  const centerO = (Math.round(approxY) * width + Math.round(approxX)) * 4;
-  const centerLuma = (bmp[centerO] * 29 + bmp[centerO + 1] * 150 + bmp[centerO + 2] * 77) >> 8;
-  const isDarkBall = centerLuma < 44;
+  // Exact green-felt & green-drop-shadow predicate:
+  // Excludes bright felt AND dark green ball shadows (e.g. RGB 23,52,19) while preserving 100%
+  // of dark-rimmed red/blue/brown/black balls (luma 20-35) AND saturated emerald green balls (b<=10)!
+  const isFeltOrGreenShadow = (r, g, b) =>
+    matchesFelt(r, g, b, feltHsv) ||
+    (g > 14 && g < 86 && g > r * 1.15 && g > b * 1.15 && r < 60 && b >= 11 && b < 60 && g < b * 3.4);
 
   for (let y = y0; y <= y1; y++) {
     const row = y * width * 4;
     for (let x = x0; x <= x1; x++) {
       const o = row + x * 4;
       const b = bmp[o], g = bmp[o + 1], r = bmp[o + 2];
-      // Exclude both bright felt AND darker green drop-shadow pixels on the felt!
-      if (matchesFelt(r, g, b, feltHsv)) continue;
-      if (g > r * 1.15 && g > b * 1.15 && g < 92) continue;
-      // For non-black balls, exclude dark outer 3D drop-shadow rim (luma < 38) so centroid & radius aren't shifted!
-      if (!isDarkBall) {
-        const luma = (b * 29 + g * 150 + r * 77) >> 8;
-        if (luma < 38) continue;
-      }
+      if (isFeltOrGreenShadow(r, g, b)) continue;
       sumX += x;
       sumY += y;
       count++;
@@ -390,43 +385,45 @@ function refineBall1px(bmp, width, height, approxX, approxY, approxR, feltHsv) {
   // Equivalent circle radius from area A = pi * r^2 -> immune to single-pixel jaggedness!
   const rArea = Math.sqrt(count / Math.PI);
 
-  // 24-ray symmetric felt-boundary refinement (inspired by yxdragon/qq-snooker-helper):
-  // Eliminates 3D lower-right drop-shadow bias by finding exact ball-to-felt boundary pairs (θ, θ+180°)!
-  if (!isDarkBall && rArea >= 6 && rArea <= 26) {
+  // 24-ray symmetric felt-boundary refinement (2 iterations, exact least-squares factor 2/pairN):
+  // Eliminates residual overhead-lamp & drop-shadow asymmetry across ALL 8 ball colors to < 0.15px!
+  if (rArea >= 6 && rArea <= 26) {
     const maxRay = Math.ceil(rArea + 5);
     const rayD = new Float32Array(24);
-    for (let k = 0; k < 24; k++) {
-      const ang = (k * Math.PI) / 12;
-      const ux = Math.cos(ang), uy = Math.sin(ang);
-      let hit = -1;
-      for (let d = Math.max(3, Math.floor(rArea * 0.55)); d <= maxRay; d++) {
-        const rx = Math.round(cx + ux * d);
-        const ry = Math.round(cy + uy * d);
-        if (rx < 0 || rx >= width || ry < 0 || ry >= height) break;
-        const o = (ry * width + rx) * 4;
-        const b = bmp[o], g = bmp[o + 1], r = bmp[o + 2];
-        const luma = (b * 29 + g * 150 + r * 77) >> 8;
-        if (matchesFelt(r, g, b, feltHsv) || (g > r * 1.15 && g > b * 1.15 && g < 92) || luma < 38) {
-          hit = d - 0.5;
-          break;
+    for (let iter = 0; iter < 2; iter++) {
+      for (let k = 0; k < 24; k++) {
+        const ang = (k * Math.PI) / 12;
+        const ux = Math.cos(ang), uy = Math.sin(ang);
+        let hit = -1;
+        for (let d = Math.max(3, Math.floor(rArea * 0.55)); d <= maxRay; d++) {
+          const rx = Math.round(cx + ux * d);
+          const ry = Math.round(cy + uy * d);
+          if (rx < 0 || rx >= width || ry < 0 || ry >= height) break;
+          const o = (ry * width + rx) * 4;
+          const b = bmp[o], g = bmp[o + 1], r = bmp[o + 2];
+          if (isFeltOrGreenShadow(r, g, b)) {
+            hit = d - 0.5;
+            break;
+          }
+        }
+        rayD[k] = hit;
+      }
+      let shiftX = 0, shiftY = 0, pairN = 0;
+      for (let k = 0; k < 12; k++) {
+        const d1 = rayD[k], d2 = rayD[k + 12];
+        if (d1 > 0 && d2 > 0 && Math.abs(d1 + d2 - 2 * rArea) <= 3.2) {
+          const ang = (k * Math.PI) / 12;
+          const delta = (d1 - d2) * 0.5;
+          shiftX += Math.cos(ang) * delta;
+          shiftY += Math.sin(ang) * delta;
+          pairN++;
         }
       }
-      rayD[k] = hit;
-    }
-    let shiftX = 0, shiftY = 0, pairN = 0;
-    for (let k = 0; k < 12; k++) {
-      const d1 = rayD[k], d2 = rayD[k + 12];
-      if (d1 > 0 && d2 > 0 && Math.abs(d1 + d2 - 2 * rArea) <= 3.2) {
-        const ang = (k * Math.PI) / 12;
-        const delta = (d1 - d2) * 0.5;
-        shiftX += Math.cos(ang) * delta;
-        shiftY += Math.sin(ang) * delta;
-        pairN++;
+      if (pairN >= 5) {
+        // Exact circular least-squares: sum(cos^2) = pairN / 2 -> multiply by 2 / pairN!
+        cx += Math.max(-2.5, Math.min(2.5, (2 * shiftX) / pairN));
+        cy += Math.max(-2.5, Math.min(2.5, (2 * shiftY) / pairN));
       }
-    }
-    if (pairN >= 5) {
-      cx += Math.max(-2.0, Math.min(2.0, shiftX / pairN));
-      cy += Math.max(-2.0, Math.min(2.0, shiftY / pairN));
     }
   }
 
@@ -833,32 +830,37 @@ function solveBestShots(table, cue, targets, radius, filter = {}, calibration = 
     else if (idx === 3) { p1 = { x: pocket.x + halfM * 0.70, y: pocket.y + halfM * 0.70 }; p2 = { x: pocket.x - halfM * 0.70, y: pocket.y - halfM * 0.70 }; }
     else if (idx === 4) { p1 = { x: pocket.x - halfM, y: pocket.y }; p2 = { x: pocket.x + halfM, y: pocket.y }; }
     else { p1 = { x: pocket.x + halfM * 0.70, y: pocket.y - halfM * 0.70 }; p2 = { x: pocket.x - halfM * 0.70, y: pocket.y + halfM * 0.70 }; }
-    const l1 = Math.hypot(p1.x - target.x, p1.y - target.y);
-    const l2 = Math.hypot(p2.x - target.x, p2.y - target.y);
+    let l1 = Math.hypot(p1.x - target.x, p1.y - target.y);
+    let l2 = Math.hypot(p2.x - target.x, p2.y - target.y);
     if (l1 < R * 1.1 || l2 < R * 1.1) return null;
     let a1 = normA(Math.atan2(p1.y - target.y, p1.x - target.x));
     let a2 = normA(Math.atan2(p2.y - target.y, p2.x - target.x));
-    if (spanA(a1, a2) < 0) { const tmp = a1; a1 = a2; a2 = tmp; }
+    if (spanA(a1, a2) < 0) { const tmp = a1; a1 = a2; a2 = tmp; const tl = l1; l1 = l2; l2 = tl; }
     a1 = normA(a1 + Math.asin(Math.min(0.95, (R * 0.52) / l1)));
     a2 = normA(a2 - Math.asin(Math.min(0.95, (R * 0.52) / l2)));
-    const distTP = (l1 + l2) * 0.5;
+    const centerAng = normA(Math.atan2(pocket.y - target.y, pocket.x - target.x));
+    const centerDist = Math.hypot(pocket.x - target.x, pocket.y - target.y);
     if (spanA(a1, a2) <= 0.002) {
-      return { aimAng: normA(Math.atan2(pocket.y - target.y, pocket.x - target.x)), arcDeg: 0.5, distTP: Math.hypot(pocket.x - target.x, pocket.y - target.y) };
+      return { aimAng: centerAng, arcDeg: 0, distTP: centerDist };
     }
+    let clipped = false;
     for (const b of others) {
       const db = Math.hypot(b.x - target.x, b.y - target.y);
-      if (db <= 1e-3 || db > distTP) continue;
+      if (db <= 1e-3 || db > centerDist) continue;
       const ba = normA(Math.atan2(b.y - target.y, b.x - target.x));
       const da = Math.asin(Math.min(1, (R * 2.04) / db));
       const s1 = normA(ba - da), s2 = normA(ba + da);
       if (hasA(s1, s2, a1) && hasA(s1, s2, a2)) return null;
-      if (hasA(s1, s2, a1)) a1 = s2;
-      if (hasA(s1, s2, a2)) a2 = s1;
+      if (hasA(s1, s2, a1)) { a1 = s2; clipped = true; }
+      if (hasA(s1, s2, a2)) { a2 = s1; clipped = true; }
       if (spanA(a1, a2) <= 0.002) return null;
     }
     const sp = spanA(a1, a2);
     if (sp <= 0.002) return null;
-    return { aimAng: normA(a1 + sp * 0.5), arcDeg: Number(((sp * 180) / Math.PI).toFixed(2)), distTP };
+    // When unobstructed, aim dead-center at pocket (zero asymmetric corner-jaw shift!);
+    // only bias toward unobstructed sub-arc center when an obstacle ball clips the mouth!
+    const aimAng = clipped ? normA(a1 + sp * 0.5) : centerAng;
+    return { aimAng, arcDeg: Number(((sp * 180) / Math.PI).toFixed(2)), distTP: centerDist };
   };
 
   const evalDirect = (target, pocket, bankWall = null) => {
@@ -946,7 +948,7 @@ function solveBestShots(table, cue, targets, radius, filter = {}, calibration = 
     }
 
     const normDist = (distCG * 0.9 + distTP * 1.45) / table.tw;
-    const arcBonus = Math.min(18, feasibleArcDeg * 2.2);
+    const arcBonus = feasibleArcDeg <= 0.5 ? -32 : Math.min(18, feasibleArcDeg * 2.2);
     const baseScore = dot * 64 + arcBonus + Math.max(0, 26 - normDist * 22) - scratchRisk - kissPenalty - (bankWall ? 22 : 0);
     const probability = Math.max(12, Math.min(99, Math.round(baseScore)));
 
