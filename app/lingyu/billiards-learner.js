@@ -161,6 +161,8 @@ class BilliardsLearner {
       if (bestDist > 90) matched = analysis.shots[0];
     }
     if (!matched || !matched.target || !matched.pocket) return;
+    // Defensive safeties and opening break-offs are NOT pot attempts: never let them corrupt angleBiasDeg/powerScale!
+    if (matched.bankWall === "防守" || matched.bankWall === "开球") return;
 
     this.pendingShot = {
       at: Date.now(),

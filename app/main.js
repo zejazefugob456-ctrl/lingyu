@@ -3196,6 +3196,7 @@ function tryLingyuSkillOrCompound(input) {
           return captureRawBitmapForVision(2560);
         };
         const learner = getBilliardsLearner();
+        const autopilotLogPath = path.join(app.getPath("userData"), "billiards-autopilot.log");
         const res = await runBilliardsAutopilot({
           captureFrame: captureHdForBilliards,
           act: (steps) => act(steps, true),
@@ -3204,6 +3205,11 @@ function tryLingyuSkillOrCompound(input) {
           onStatus: (msg) => ui("status", msg),
           isCancelled: () => epoch !== myEpoch,
           delay,
+          log: (entry) => {
+            try {
+              fs.appendFileSync(autopilotLogPath, JSON.stringify(entry) + "\n", "utf8");
+            } catch {}
+          },
           maxShots: 80,
         });
         if (res?.handoffToCloud) {
@@ -3587,6 +3593,15 @@ async function run(input) {
         return;
       }
       if (token !== epoch) return;
+      const skillPromise = tryLingyuSkillOrCompound(input);
+      if (skillPromise) {
+        const skillRes = await skillPromise;
+        if (token !== epoch) return;
+        if (!(skillRes && typeof skillRes === "object" && typeof skillRes.handoffText === "string")) {
+          finish(String(skillRes || tr("Done")), "done");
+          return;
+        }
+      }
       if (!configured()) {
         finish(tr("Couldn’t find that on your screen."), "reply");
         return;

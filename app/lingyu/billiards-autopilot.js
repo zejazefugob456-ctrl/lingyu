@@ -26,6 +26,7 @@ async function runBilliardsAutopilot({
   onStatus,
   isCancelled,
   delay,
+  log,
   maxShots = 80,
 }) {
   let shotsFired = 0;
@@ -33,17 +34,54 @@ async function runBilliardsAutopilot({
   let noTableStreak = 0;
   let prevBmp = null;
 
+  const trace = (event, data = {}) => {
+    try {
+      log?.({ at: new Date().toISOString(), event, shotsFired, placements, ...data });
+    } catch {}
+  };
+
+  const safeAct = async (steps, label) => {
+    try {
+      await act(steps);
+      return "ok";
+    } catch (e) {
+      const msg = String(e?.message || e || "");
+      trace("act_error", { label, msg });
+      if (isCancelled?.() || /Cancelled/i.test(msg)) return "cancelled";
+      if (/took control|pending/i.test(msg)) {
+        onStatus?.("🎱 检测到鼠标微动，1 秒后自动续接自动驾驶…");
+        await delay(1000);
+        return "retry";
+      }
+      await delay(500);
+      return "retry";
+    }
+  };
+
+  trace("start", { title: getTitle?.() || "" });
   const firstRaw = await captureFrame();
-  if (!firstRaw?.bitmap) return { handoffToCloud: true, reason: "no_frame" };
+  if (!firstRaw?.bitmap) {
+    trace("handoff", { reason: "no_frame" });
+    return { handoffToCloud: true, reason: "no_frame" };
+  }
   const firstAnalysis = analyzeBilliardsFrame(firstRaw.bitmap, firstRaw.width, firstRaw.height, {}, learner.getCalibration());
   if (!firstAnalysis || !firstAnalysis.table) {
+    trace("handoff", { reason: "no_table_on_screen", rawSize: `${firstRaw.width}x${firstRaw.height}` });
     return { handoffToCloud: true, reason: "no_table_on_screen" };
   }
 
+  trace("locked_table", {
+    rawSize: `${firstRaw.width}x${firstRaw.height}`,
+    tw: firstAnalysis.table.tw,
+    th: firstAnalysis.table.th,
+    targets: firstAnalysis.targets.length,
+    hasCue: Boolean(firstAnalysis.cue),
+  });
   onStatus?.("🎱 灵杆纯视觉自动驾驶已接管（按 Esc 或说「停止」随时退出）");
 
   for (let cycle = 0; cycle < maxShots * 4; cycle++) {
     if (isCancelled?.()) {
+      trace("cancelled", { cycle });
       return { done: true, message: `🎱 已停止自动驾驶（共击球 ${shotsFired} 杆 · 进袋 ${learner.hits}/${learner.hits + learner.misses}）` };
     }
 
@@ -57,6 +95,7 @@ async function runBilliardsAutopilot({
     const analysis = analyzeBilliardsFrame(raw.bitmap, raw.width, raw.height, {}, cal);
     if (!analysis || !analysis.table) {
       if (++noTableStreak >= 6) {
+        trace("ended_no_table", { cycle });
         return { done: true, message: `🎱 对局已结束或球桌已关闭（共击球 ${shotsFired} 杆 · 进袋 ${learner.hits}/${learner.hits + learner.misses}）` };
       }
       await delay(450);
@@ -79,6 +118,7 @@ async function runBilliardsAutopilot({
     // 1b. Opponent-turn gate (1v1): if right-side yellow turn arrow is lit, wait patiently!
     const turnSide = detectTurnSide(raw.bitmap, raw.width, raw.height, analysis.table);
     if (turnSide === "right") {
+      if (cycle % 5 === 0) trace("wait_opponent", { cycle });
       onStatus?.("🎱 对手回合，静候对手出杆…");
       await delay(650);
       continue;
@@ -111,12 +151,16 @@ async function runBilliardsAutopilot({
       );
       if (place) {
         placements++;
+        trace("place_cue", { cycle, placeNorm: place.placeNorm, atDefaultDZoneSpawn });
         onStatus?.(`🎱 ${snooker ? "斯诺克D区" : "自由球"}精准落位 (${place.placeNorm.x}, ${place.placeNorm.y})…`);
-        await act([
+        const st = await safeAct([
           { action: "move", x: place.placeNorm.x, y: place.placeNorm.y, effect: "none" },
           { action: "wait", effect: "none" },
           { action: "click", x: place.placeNorm.x, y: place.placeNorm.y, effect: "none" },
-        ]);
+        ], "place_cue");
+        if (st === "cancelled") {
+          return { done: true, message: `🎱 已停止自动驾驶（共击球 ${shotsFired} 杆 · 进袋 ${learner.hits}/${learner.hits + learner.misses}）` };
+        }
         await delay(550);
         prevBmp = null;
         continue;
@@ -154,6 +198,7 @@ async function runBilliardsAutopilot({
       chosen = legalShots.find((s) => s.physicsVerified) || legalShots[0] || null;
     }
     if (!chosen) {
+      trace("no_shot", { cycle, reqColor, legalCount: legalShots.length });
       await delay(600);
       continue;
     }
@@ -163,21 +208,38 @@ async function runBilliardsAutopilot({
     shotsFired++;
     const cName = COLOR_CN[chosen.target.color] || "目标球";
     const fbTag = feedback?.outcome === "potted" ? "🔥连进! " : "";
+    trace("shoot", {
+      cycle,
+      turnSide,
+      reqColor,
+      color: chosen.target.color,
+      pocket: chosen.pocket.name,
+      bankWall: chosen.bankWall || "",
+      cut: chosen.cutAngleDeg,
+      prob: chosen.probability,
+      holdMs: actCfg.holdMs,
+      aim: actCfg.shootHold,
+    });
     onStatus?.(
       `${fbTag}🎱 第${shotsFired}杆 · ${cName}→${chosen.pocket.name}(${chosen.probability}%) · 蓄力${actCfg.holdMs}ms · 校准(${cal.angleBiasDeg >= 0 ? "+" : ""}${cal.angleBiasDeg}°/×${cal.powerScale})`,
     );
 
     learner.recordExecutedShot([actCfg.shootHold], chosen);
-    await act([{ ...actCfg.shootHold, effect: "none" }]);
+    const st = await safeAct([{ ...actCfg.shootHold, effect: "none" }], "shoot");
+    if (st === "cancelled") {
+      return { done: true, message: `🎱 已停止自动驾驶（共击球 ${shotsFired} 杆 · 进袋 ${learner.hits}/${learner.hits + learner.misses}）` };
+    }
     prevBmp = null;
 
     // Wait briefly for balls to start rolling, then loop will monitor motion until completely settled
     await delay(900);
     if (shotsFired >= maxShots) {
+      trace("max_shots_done");
       return { done: true, message: `🎱 已连续完成 ${shotsFired} 杆（进袋 ${learner.hits}/${learner.hits + learner.misses}）` };
     }
   }
 
+  trace("loop_finished");
   return { done: true, message: `🎱 自动驾驶结束（共击球 ${shotsFired} 杆 · 摆球 ${placements} 次）` };
 }
 
