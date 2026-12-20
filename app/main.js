@@ -1371,7 +1371,8 @@ async function takeMedia(kind, arg) {
       return img.crop({ x, y, width: w, height: h }).toDataURL();
     }
     const dataUrl = "data:image/jpeg;base64," + img.toJPEG(isHd ? 76 : 64).toString("base64");
-    actionCache?.setFrame(dataUrl, raw.bitmap, width, height);
+    // Copy raw.bitmap before caching so subsequent GDI captures reusing the scratch buffer never corrupt ActionCache/SequenceCache!
+    actionCache?.setFrame(dataUrl, Buffer.from(raw.bitmap), width, height);
     recordFrameSignature(dataUrl, raw.bitmap, width, height);
     return dataUrl;
   }
@@ -1769,6 +1770,28 @@ async function execute(steps, localOnly, resolveStep) {
       await delay(150);
       continue;
     }
+    if (a === "drag" && s.x != null && s.y != null && s.to_x != null && s.to_y != null) {
+      if (mac && !systemPreferences.isTrustedAccessibilityClient(false))
+        throw Error("Allow Accessibility in Settings to control apps.");
+      const fromDip = {
+        x: bounds.x + Math.min(bounds.width - 1, Math.round((s.x * bounds.width) / 1000)),
+        y: bounds.y + Math.min(bounds.height - 1, Math.round((s.y * bounds.height) / 1000)),
+      };
+      const toDip = {
+        x: bounds.x + Math.min(bounds.width - 1, Math.round((s.to_x * bounds.width) / 1000)),
+        y: bounds.y + Math.min(bounds.height - 1, Math.round((s.to_y * bounds.height) / 1000)),
+      };
+      const fromPt = compositor ? fromDip : screen.dipToScreenPoint(fromDip);
+      const toPt = compositor ? toDip : screen.dipToScreenPoint(toDip);
+      if (typeof driver.drag === "function") {
+        await driver.drag(fromPt, toPt, 14);
+      } else {
+        await driver.move(fromPt);
+        await driver.move(toPt);
+      }
+      last = toDip;
+      continue;
+    }
     if (mac && !systemPreferences.isTrustedAccessibilityClient(false))
       throw Error("Allow Accessibility in Settings to control apps.");
     const p = s.x != null &&
@@ -1818,7 +1841,6 @@ async function execute(steps, localOnly, resolveStep) {
         await driver.move(compositor ? last : screen.dipToScreenPoint(last));
         if (frames > 1) await delay(12);
       }
-      if (a.includes("click")) await delay(10);
       if (a.includes("click")) await check();
     }
     if (!ownPointer && pointerInput) {

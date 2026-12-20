@@ -228,7 +228,7 @@ function timeoutError(error, signal, ms, text, tr) {
     cause: error,
   });
 }
-const whisperTimeout = 30000;
+const whisperTimeout = 8000;
 async function transcribe(wav, request, signal, language, tr) {
   const token = whisperLanguage(language);
   if (!token)

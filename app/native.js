@@ -506,6 +506,39 @@ function windows() {
         if (i + 1 < count) await pause(38);
       }
     },
+    async drag(from, to, steps = 14) {
+      const [left, top, width, height] = [76, 77, 78, 79].map((i) => metric(i));
+      const toAbs = (pt) => [
+        Math.max(0, Math.min(65535, Math.round(((pt.x - left) * 65535) / Math.max(1, width - 1)))),
+        Math.max(0, Math.min(65535, Math.round(((pt.y - top) * 65535) / Math.max(1, height - 1)))),
+      ];
+      const emitAt = (pt, f) => {
+        const [ax, ay] = toAbs(pt);
+        const b = Buffer.alloc(40);
+        b.writeInt32LE(ax, 8);
+        b.writeInt32LE(ay, 12);
+        b.writeUInt32LE(f | 0xc001, 20);
+        if (send(1, b, 40) !== 1) throw Error("Windows blocked input to this window.");
+      };
+      const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+      move(from.x, from.y);
+      emitAt(from, 0x0001);
+      await pause(10);
+      emitAt(from, 0x0002); // MOUSEEVENTF_LEFTDOWN
+      await pause(16);
+      const n = Math.max(4, Math.min(30, steps | 0));
+      for (let i = 1; i <= n; i++) {
+        const pt = {
+          x: Math.round(from.x + ((to.x - from.x) * i) / n),
+          y: Math.round(from.y + ((to.y - from.y) * i) / n),
+        };
+        move(pt.x, pt.y);
+        emitAt(pt, 0x0001);
+        await pause(10);
+      }
+      await pause(20);
+      emitAt(to, 0x0004); // MOUSEEVENTF_LEFTUP
+    },
     scroll: (dy) => mouse(2048, 0, 0, -dy >>> 0, 0),
     key: (code, down) => key(code, down),
     type(value) {
