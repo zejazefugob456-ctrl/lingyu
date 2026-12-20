@@ -72,10 +72,12 @@ function isSpatialSemanticCandidate(input) {
 function matchByTerms(items, terms) {
   let best = null;
   let bestScore = 0;
+  let secondScore = 0;
   for (const it of items) {
     if (!it || !Number.isFinite(it.nx) || !Number.isFinite(it.ny)) continue;
     const hay = norm(it.name);
     if (!hay) continue;
+    let itemBest = 0;
     for (let ti = 0; ti < terms.length; ti++) {
       const needle = norm(terms[ti]);
       if (!needle) continue;
@@ -88,12 +90,18 @@ function matchByTerms(items, terms) {
       if (it.role === "Button" || it.role === "TabItem" || it.role === "MenuItem" || it.role === "Hyperlink") {
         score += 0.12;
       }
-      if (score > bestScore) {
-        bestScore = score;
-        best = { ...it, score: Number(score.toFixed(3)) };
-      }
+      if (score > itemBest) itemBest = score;
+    }
+    if (itemBest > bestScore) {
+      secondScore = bestScore;
+      bestScore = itemBest;
+      best = { ...it, score: Number(itemBest.toFixed(3)) };
+    } else if (itemBest > secondScore) {
+      secondScore = itemBest;
     }
   }
+  // Zero-ambiguity tie-breaker: if two distinct controls tie closely, yield to Vision
+  if (secondScore >= 0.78 && bestScore - secondScore < 0.08) return null;
   return bestScore >= 0.78 ? best : null;
 }
 
@@ -199,9 +207,40 @@ function createPreFlightGate() {
   };
 }
 
+const REFUSAL_RE =
+  /(?:找不到|没找到|无法定位|无法找到|看不清|没有看到|未能找到|未找到|无法完成|做不到|couldn't find|cannot find|can't find|unable to locate|cannot see|can't see)/i;
+
+/**
+ * Decide whether a completed Fast-Brain turn should silently escalate to the
+ * flagship Deep Brain with an HD screenshot to guarantee 100% task completion.
+ */
+function shouldEscalateToDeepBrain(active) {
+  if (!active || !active.isFastBrain || active.escalated || !active.queryText) {
+    return { escalate: false, reason: "" };
+  }
+  if (
+    active.stepCount >= 1 &&
+    active.lastStepsExpectedChange &&
+    !active.everChangedScreen
+  ) {
+    return {
+      escalate: true,
+      reason: "快速通道执行点击后画面未发生任何像素变化（疑似偏点或未生效），请对照最新高清截图核验并精准补点完成！",
+    };
+  }
+  if (active.stepCount === 0 && REFUSAL_RE.test(active.reply || "")) {
+    return {
+      escalate: true,
+      reason: "快速通道未能定位目标，请用高清视觉仔细查找并直接完成用户指令！",
+    };
+  }
+  return { escalate: false, reason: "" };
+}
+
 module.exports = {
   isSpatialSemanticCandidate,
   resolveSpatialSemanticIntent,
   isPreflightMatch,
   createPreFlightGate,
+  shouldEscalateToDeepBrain,
 };

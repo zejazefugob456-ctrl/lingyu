@@ -23,6 +23,7 @@ const {
 } = require("./lingyu/workflow-engine");
 const {
   isInstantCommitCommand,
+  expectsVisualTransition,
   smartPostActionCapture,
   createCycleGuard,
   createGoalAnchor,
@@ -30,6 +31,7 @@ const {
 const {
   isPreflightMatch,
   createPreFlightGate,
+  shouldEscalateToDeepBrain,
 } = require("./lingyu/precognition");
 const { isSemanticIntentCandidate } = require("./lingyu/semantic-radar");
 const { cleanVoiceTranscript } = require("./lingyu/voice-optimizer");
@@ -708,6 +710,91 @@ class Subscription {
       this.done("响应超时，请检查网络或代理连接后重试。");
     }, timeoutMs);
   }
+  async _escalateToDeepBrain(failedActive, reason) {
+    if (this.closed || !this.threadId || !failedActive?.queryText) return false;
+    const g = this.generation;
+    if (failedActive.id) this.abort(failedActive.id, failedActive.threadId);
+    this._clearTurnWatchdog(failedActive);
+    this.current = null;
+    this.status("🧠 旗舰大脑高清精准接管…");
+    if (this._rotating) await this._rotating.catch(() => {});
+    if (this.closed || g !== this.generation) return false;
+    if (this._preheatTurns.has(this.threadId)) {
+      const preTid = this._preheatTurns.get(this.threadId);
+      this._preheatTurns.delete(this.threadId);
+      if (preTid) this.abort(preTid, this.threadId);
+    }
+    const semMapPromise = this.semanticMap ? this.semanticMap(true, 45).catch(() => "") : Promise.resolve("");
+    const hdUrl =
+      (await this.frame(false, true).catch(() => "")) ||
+      (await this.frame().catch(() => "")) ||
+      failedActive.lastFrameUrl ||
+      "";
+    if (this.closed || g !== this.generation || !hdUrl) return false;
+    const [hint, semMap] = await Promise.all([
+      this.observe ? this.observe(hdUrl) : Promise.resolve(""),
+      semMapPromise,
+    ]);
+    if (this.closed || g !== this.generation) return false;
+    const promptText = `${failedActive.queryText}\n（【旗舰高清精准接管】${reason} 请务必仔细核对高清截图并彻底完成任务！）`;
+    const input = [
+      { type: "image", url: hdUrl },
+      ...(hint ? [{ type: "text", text: hint, text_elements: [] }] : []),
+      ...(semMap
+        ? [{ type: "text", text: semMap + "\n优先直接照抄上面活体控件精确(x,y)一次性完成；连续步骤单次打包发完！", text_elements: [] }]
+        : []),
+      { type: "text", text: promptText, text_elements: [] },
+    ];
+    const deepTurn = {
+      id: null,
+      threadId: this.threadId,
+      isFastBrain: false,
+      escalated: true,
+      everChangedScreen: false,
+      lastStepsExpectedChange: false,
+      reply: "",
+      rounds: 0,
+      maxRounds: 60,
+      longTask: Boolean(failedActive.longTask),
+      stuckGuard: createStuckGuard(5),
+      cycleGuard: createCycleGuard(3),
+      goalAnchor: createGoalAnchor(failedActive.queryText, 3),
+      lastFrame: frameHash(hdUrl),
+      lastFrameUrl: hdUrl,
+      frameChanged: false,
+      queryText: failedActive.queryText,
+      initialUrl: hdUrl,
+      stepCount: 0,
+      singleStep: null,
+      isCombo: Boolean(failedActive.isCombo),
+      seqSteps: [],
+      seqDirty: true,
+      stepFrameUrl: hdUrl,
+      lastStepAt: performance.now(),
+    };
+    this.current = deepTurn;
+    this._armTurnWatchdog(deepTurn, this.turnTimeoutMs || 45000);
+    try {
+      const { turn } = await this.server.request("turn/start", {
+        threadId: this.threadId,
+        input,
+        effort: "low",
+        ...(this.tier ? { serviceTierForTurn: this.tier } : {}),
+      });
+      if (this.closed || g !== this.generation || this.current !== deepTurn) {
+        this._clearTurnWatchdog(deepTurn);
+        if (this.current === deepTurn) this.current = null;
+        if (turn?.id) this.abort(turn.id, this.threadId);
+        return false;
+      }
+      deepTurn.id = turn.id;
+      return true;
+    } catch {
+      this._clearTurnWatchdog(deepTurn);
+      if (this.current === deepTurn) this.current = null;
+      return false;
+    }
+  }
   _abortPreFlight() {
     const pf = this.current;
     if (!pf?.preFlightGate) return;
@@ -753,6 +840,9 @@ class Subscription {
       id: null,
       threadId: activeThreadId,
       isFastBrain: true,
+      escalated: false,
+      everChangedScreen: false,
+      lastStepsExpectedChange: false,
       preFlightGate: gate,
       preFlightText: clean,
       reply: "",
@@ -782,7 +872,9 @@ class Subscription {
         threadId: activeThreadId,
         input: [
           { type: "image", url },
-          ...(semMap ? [{ type: "text", text: semMap, text_elements: [] }] : []),
+          ...(semMap
+        ? [{ type: "text", text: semMap + "\n优先直接照抄上面活体控件精确(x,y)一次性完成；连续步骤单次打包发完！", text_elements: [] }]
+        : []),
           { type: "text", text: clean, text_elements: [] },
         ],
         effort: "low",
@@ -1099,7 +1191,9 @@ class Subscription {
     const input = [
       { type: "image", url },
       ...(hint ? [{ type: "text", text: hint, text_elements: [] }] : []),
-      ...(semMap ? [{ type: "text", text: semMap, text_elements: [] }] : []),
+      ...(semMap
+        ? [{ type: "text", text: semMap + "\n优先直接照抄上面活体控件精确(x,y)一次性完成；连续步骤单次打包发完！", text_elements: [] }]
+        : []),
       audio
         ? { type: "audio", url: audio }
         : {
@@ -1148,6 +1242,9 @@ class Subscription {
       id: null,
       threadId: activeThreadId,
       isFastBrain: useFastBrain,
+      escalated: false,
+      everChangedScreen: false,
+      lastStepsExpectedChange: false,
       reply: "",
       rounds: 0,
       maxRounds: longTask ? 120 : 50,
@@ -1345,8 +1442,23 @@ class Subscription {
       const hash = frameHash(imageUrl);
       const delta = this.frameDelta?.(active.lastFrameUrl, imageUrl);
       const unchanged = Boolean((hash && hash === active.lastFrame) || delta?.unchanged);
+      if (!unchanged && imageUrl) active.everChangedScreen = true;
+      active.lastStepsExpectedChange = expectsVisualTransition(steps);
       const stuck = active.stuckGuard?.observe(Boolean(unchanged));
       const cycle = active.cycleGuard?.observe(steps, hash || (unchanged ? active.lastFrame : ""));
+      if (
+        active.isFastBrain &&
+        !active.escalated &&
+        (stuck?.abort || cycle?.abort || (cycle?.loop && active.rounds >= 2))
+      ) {
+        active.pending = false;
+        if (id != null) this.server.send({ id, result: { success: false, contentItems: [] } });
+        const escalated = await this._escalateToDeepBrain(
+          active,
+          cycle?.directive || stuck?.directive || "快速通道遇到障碍或循环，切换高清视觉精准确认",
+        );
+        if (escalated) return;
+      }
       if (stuck?.abort || cycle?.abort) {
         const stopReason = cycle?.abort ? cycle.directive : stuck.directive;
         if (active.longTask) this.longTask?.pauseTask(stopReason);
@@ -1467,6 +1579,13 @@ class Subscription {
         if (/disconnected|stopped|launch|Sign in|timed out/i.test(msg)) throw Error(msg);
         this.done(msg);
         return;
+      }
+      // Post-Action Visual Completion Guard: if Fast Brain missed silently or gave up,
+      // auto-escalate once to flagship Deep Brain with HD 1600px screenshot!
+      const esc = shouldEscalateToDeepBrain(active);
+      if (esc.escalate && !this.closed && this.threadId) {
+        const ok = await this._escalateToDeepBrain(active, esc.reason);
+        if (ok) return;
       }
       if (active.longTask) this.longTask?.completeTask();
       if (active.stepCount === 1 && active.singleStep && active.queryText && active.initialUrl)
