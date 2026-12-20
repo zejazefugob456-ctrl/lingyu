@@ -823,23 +823,24 @@ function solveBestShots(table, cue, targets, radius, filter = {}, calibration = 
   const spanA = (a1, a2) => { const dv = normA(a2 - a1); return dv < Math.PI ? dv : dv - TWO_PI; };
   const hasA = (a1, a2, v) => Math.abs(normA(v - a1) + normA(a2 - v) - normA(a2 - a1)) < 1e-4;
   const computeFeasibleAim = (target, pocket, others) => {
-    const halfM = (table.th / 100) * 2.85;
+    // Calibrated to real PocketRPG black pocket mouth (~42px wide, R=14.9px)
+    const halfM = R * 1.48;
     const idx = pocket.idx;
     let p1, p2;
-    if (idx === 0) { p1 = { x: pocket.x - halfM * 0.65, y: pocket.y + halfM * 0.65 }; p2 = { x: pocket.x + halfM * 0.65, y: pocket.y - halfM * 0.65 }; }
+    if (idx === 0) { p1 = { x: pocket.x - halfM * 0.70, y: pocket.y + halfM * 0.70 }; p2 = { x: pocket.x + halfM * 0.70, y: pocket.y - halfM * 0.70 }; }
     else if (idx === 1) { p1 = { x: pocket.x + halfM, y: pocket.y }; p2 = { x: pocket.x - halfM, y: pocket.y }; }
-    else if (idx === 2) { p1 = { x: pocket.x + halfM * 0.65, y: pocket.y + halfM * 0.65 }; p2 = { x: pocket.x - halfM * 0.65, y: pocket.y - halfM * 0.65 }; }
-    else if (idx === 3) { p1 = { x: pocket.x + halfM * 0.65, y: pocket.y + halfM * 0.65 }; p2 = { x: pocket.x - halfM * 0.65, y: pocket.y - halfM * 0.65 }; }
+    else if (idx === 2) { p1 = { x: pocket.x + halfM * 0.70, y: pocket.y + halfM * 0.70 }; p2 = { x: pocket.x - halfM * 0.70, y: pocket.y - halfM * 0.70 }; }
+    else if (idx === 3) { p1 = { x: pocket.x + halfM * 0.70, y: pocket.y + halfM * 0.70 }; p2 = { x: pocket.x - halfM * 0.70, y: pocket.y - halfM * 0.70 }; }
     else if (idx === 4) { p1 = { x: pocket.x - halfM, y: pocket.y }; p2 = { x: pocket.x + halfM, y: pocket.y }; }
-    else { p1 = { x: pocket.x + halfM * 0.65, y: pocket.y - halfM * 0.65 }; p2 = { x: pocket.x - halfM * 0.65, y: pocket.y + halfM * 0.65 }; }
+    else { p1 = { x: pocket.x + halfM * 0.70, y: pocket.y - halfM * 0.70 }; p2 = { x: pocket.x - halfM * 0.70, y: pocket.y + halfM * 0.70 }; }
     const l1 = Math.hypot(p1.x - target.x, p1.y - target.y);
     const l2 = Math.hypot(p2.x - target.x, p2.y - target.y);
     if (l1 < R * 1.1 || l2 < R * 1.1) return null;
     let a1 = normA(Math.atan2(p1.y - target.y, p1.x - target.x));
     let a2 = normA(Math.atan2(p2.y - target.y, p2.x - target.x));
     if (spanA(a1, a2) < 0) { const tmp = a1; a1 = a2; a2 = tmp; }
-    a1 = normA(a1 + Math.asin(Math.min(0.95, (R * 0.88) / l1)));
-    a2 = normA(a2 - Math.asin(Math.min(0.95, (R * 0.88) / l2)));
+    a1 = normA(a1 + Math.asin(Math.min(0.95, (R * 0.52) / l1)));
+    a2 = normA(a2 - Math.asin(Math.min(0.95, (R * 0.52) / l2)));
     const distTP = (l1 + l2) * 0.5;
     if (spanA(a1, a2) <= 0.002) {
       return { aimAng: normA(Math.atan2(pocket.y - target.y, pocket.x - target.x)), arcDeg: 0.5, distTP: Math.hypot(pocket.x - target.x, pocket.y - target.y) };

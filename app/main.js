@@ -3301,7 +3301,8 @@ function tryLingyuSkillOrCompound(input) {
                       const curSnap = driver.capture(0);
                       if (curSnap?.bitmap) {
                         const curDark = countPowerBarDarkPx(curSnap.bitmap, curSnap.width, curSnap.height, s.tableBox);
-                        finalFill = Math.max(0, (baseDark - curDark) / Math.max(120, baseDark * 0.55));
+                        // Calibrated to live PocketRPG curved meter (~360 fillable pixels = baseDark * 0.25)
+                        finalFill = Math.max(0, (baseDark - curDark) / Math.max(80, baseDark * 0.25));
                         if (finalFill >= targetPct) {
                           releasedReason = "power_bar_hit";
                           break;
