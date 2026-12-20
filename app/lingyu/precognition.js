@@ -208,7 +208,10 @@ function createPreFlightGate() {
 }
 
 const REFUSAL_RE =
-  /(?:找不到|没找到|无法定位|无法找到|看不清|没有看到|未能找到|未找到|无法完成|做不到|couldn't find|cannot find|can't find|unable to locate|cannot see|can't see)/i;
+  /(?:未能完成|无法完成|没能完成|没有完成|未完成|找不到|没找到|无法定位|无法找到|看不清|没有看到|未能找到|未找到|做不到|操作失败|执行失败|无法点击|无法打开|couldn't find|cannot find|can't find|unable to locate|cannot see|can't see|unable to complete|could not complete|failed to complete)/i;
+
+const HUMAN_ONLY_RE =
+  /(?:验证码|扫码|支付|付款|银行卡|人脸识别|指纹|手动登录|输入密码|captcha|payment|password)/i;
 
 /**
  * Decide whether a completed Fast-Brain turn should silently escalate to the
@@ -218,6 +221,8 @@ function shouldEscalateToDeepBrain(active) {
   if (!active || !active.isFastBrain || active.escalated || !active.queryText) {
     return { escalate: false, reason: "" };
   }
+  const reply = String(active.reply || "");
+  if (HUMAN_ONLY_RE.test(reply)) return { escalate: false, reason: "" };
   if (
     active.stepCount >= 1 &&
     active.lastStepsExpectedChange &&
@@ -228,10 +233,10 @@ function shouldEscalateToDeepBrain(active) {
       reason: "快速通道执行点击后画面未发生任何像素变化（疑似偏点或未生效），请对照最新高清截图核验并精准补点完成！",
     };
   }
-  if (active.stepCount === 0 && REFUSAL_RE.test(active.reply || "")) {
+  if (REFUSAL_RE.test(reply)) {
     return {
       escalate: true,
-      reason: "快速通道未能定位目标，请用高清视觉仔细查找并直接完成用户指令！",
+      reason: "快速通道中途遇到困难未能完成，请用 1600px 高清视觉换用替代路径（快捷键/滚轮/搜索/精准点击）彻底完成用户全部目标！",
     };
   }
   return { escalate: false, reason: "" };

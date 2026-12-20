@@ -245,25 +245,40 @@ function extractMilestones(goalText) {
 }
 
 const USER_BLOCKED_RE =
-  /(?:验证码|扫码|登录|密码|付款|支付|授权|手动|权限不足|captcha|login|sign in|password|payment)/i;
+  /(?:验证码|扫码|支付|付款|银行卡|人脸识别|指纹|手动登录|输入密码|captcha|payment|password)/i;
+
+const HALFWAY_FAIL_RE =
+  /(?:未能完成|无法完成|没能完成|没有完成|未完成|找不到|没找到|无法定位|无法找到|未能找到|未找到|做不到|操作失败|执行失败|无法点击|无法打开|couldn't complete|unable to complete|could not complete|failed to complete|cannot find|can't find)/i;
 
 /**
- * Anti-Premature-Stop Gate for long tasks:
- * Intercepts premature halfway stops (e.g. finished 2 of 4 milestones without [ALL_DONE])
- * and triggers seamless automatic continuation until every milestone is verified complete.
+ * Anti-Premature-Stop & Anti-Give-Up Gate:
+ * 1. Intercepts ANY halfway "未能完成/无法完成/找不到" refusal (on both normal & long tasks!)
+ *    unless blocked by a true human-only gate (captcha/payment/password).
+ * 2. Intercepts premature halfway stops on long tasks before all milestones are completed.
  */
 function checkLongTaskCompletion(active) {
-  if (!active || !active.longTask || (active.autoContinueCount || 0) >= 2) {
+  if (!active || (active.autoContinueCount || 0) >= 4) {
     return { complete: true, reason: "" };
   }
   const reply = String(active.reply || "");
-  if (/\[ALL_DONE\]/i.test(reply)) return { complete: true, reason: "" };
   if (USER_BLOCKED_RE.test(reply)) return { complete: true, reason: "" };
+  // Never allow halfway "未能完成 / 无法完成 / 找不到" on ANY task!
+  if (HALFWAY_FAIL_RE.test(reply)) {
+    return {
+      complete: false,
+      forceHd: true,
+      reason:
+        "【严禁半途放弃】你刚才试图回复「未能完成/找不到」，已被系统强制拦截并附上最新 1600px 高清截图！必须立刻换一种可靠路径完成（如：1. 用键盘快捷键 Ctrl+F / Tab / Enter / Meta搜索；2. 滚动页面寻找隐藏按钮；3. 点击任务栏或菜单入口），绝不放弃，直至全部目标真正完成再附 [ALL_DONE]！",
+    };
+  }
+  if (!active.longTask) return { complete: true, reason: "" };
+  if (/\[ALL_DONE\]/i.test(reply)) return { complete: true, reason: "" };
   const milestones = active.milestones || [];
   const needSteps = milestones.length >= 2 ? milestones.length : 2;
   if ((active.stepCount || 0) < needSteps) {
     return {
       complete: false,
+      forceHd: true,
       reason: `你目前仅执行了 ${active.stepCount || 0} 个动作，尚未确认全部 ${needSteps} 项子目标完成，请对照清单逐项核查并继续执行剩余步骤，全部完成后回复末尾附 [ALL_DONE]！`,
     };
   }

@@ -713,12 +713,16 @@ class Subscription {
       this.done("响应超时，请检查网络或代理连接后重试。");
     }, timeoutMs);
   }
-  async _autoContinueLongTask(prevActive, reason) {
+  async _autoContinueLongTask(prevActive, reason, forceHd = true) {
     if (this.closed || !this.threadId || !prevActive?.queryText) return false;
     const g = this.generation;
-    this.status("⚡ 自动核查并继续完成剩余步骤…");
+    this.status("⚡ 自动核查并换路继续完成剩余步骤…");
     const semMapPromise = this.semanticMap ? this.semanticMap(true, 45).catch(() => "") : Promise.resolve("");
-    const url = (await this.frame().catch(() => "")) || prevActive.lastFrameUrl || "";
+    const url =
+      (forceHd ? await this.frame(false, true).catch(() => "") : "") ||
+      (await this.frame().catch(() => "")) ||
+      prevActive.lastFrameUrl ||
+      "";
     if (this.closed || g !== this.generation || !url) return false;
     const [hint, semMap] = await Promise.all([
       this.observe ? this.observe(url) : Promise.resolve(""),
@@ -814,8 +818,8 @@ class Subscription {
       rounds: 0,
       maxRounds: 60,
       longTask: Boolean(failedActive.longTask),
-      stuckGuard: createStuckGuard(5),
-      cycleGuard: createCycleGuard(3),
+      stuckGuard: createStuckGuard(longTask ? 6 : 5),
+      cycleGuard: createCycleGuard(longTask ? 5 : 3),
       goalAnchor: createGoalAnchor(failedActive.queryText, 3),
       lastFrame: frameHash(hdUrl),
       lastFrameUrl: hdUrl,
@@ -907,8 +911,8 @@ class Subscription {
       rounds: 0,
       maxRounds: 20,
       longTask: false,
-      stuckGuard: createStuckGuard(5),
-      cycleGuard: createCycleGuard(3),
+      stuckGuard: createStuckGuard(longTask ? 6 : 5),
+      cycleGuard: createCycleGuard(longTask ? 5 : 3),
       goalAnchor: null,
       lastFrame: frameHash(url),
       lastFrameUrl: url,
@@ -1310,8 +1314,8 @@ class Subscription {
       longTask,
       milestones: longTask ? extractMilestones(text) : [],
       autoContinueCount: 0,
-      stuckGuard: createStuckGuard(5),
-      cycleGuard: createCycleGuard(3),
+      stuckGuard: createStuckGuard(longTask ? 6 : 5),
+      cycleGuard: createCycleGuard(longTask ? 5 : 3),
       goalAnchor: longTask ? createGoalAnchor(text, 3) : null,
       lastFrame: frameHash(url),
       lastFrameUrl: url,
@@ -1648,10 +1652,10 @@ class Subscription {
         const ok = await this._escalateToDeepBrain(active, esc.reason);
         if (ok) return;
       }
-      // Anti-Premature-Stop Gate: never let a long task stop halfway before completing all milestones!
+      // Anti-Premature-Stop & Anti-Give-Up Gate: never stop halfway or say "未能完成"!
       const ltCheck = checkLongTaskCompletion(active);
       if (!ltCheck.complete && !this.closed && this.threadId) {
-        const contOk = await this._autoContinueLongTask(active, ltCheck.reason);
+        const contOk = await this._autoContinueLongTask(active, ltCheck.reason, Boolean(ltCheck.forceHd));
         if (contOk) return;
       }
       if (active.longTask) this.longTask?.completeTask();
