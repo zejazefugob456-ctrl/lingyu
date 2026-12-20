@@ -173,24 +173,25 @@ async function runBilliardsAutopilot({
     }
     noTableStreak = 0;
 
-    // 1. HARD 2-FRAME MOTION SETTLING GATE:
-    // NEVER aim or shoot while balls are still rolling! Require 2 consecutive frames with motion <= 0.75.
+    // 1. HARD 2-FRAME MOTION SETTLING GATE (changed-pixel count):
+    // Even 1 ball rolling 1px causes >=25 changed 4px samples; completely still felt is <=4.
+    // NEVER aim, count a shot, or shoot while ANY ball is still moving!
     if (!prevBmp || prevBmp.length !== raw.bitmap.length) {
       prevBmp = raw.bitmap;
       settledStreak = 0;
-      await delay(350);
+      await delay(360);
       continue;
     }
     const motion = computeTableMotionDiff(prevBmp, raw.bitmap, raw.width, analysis.table);
     prevBmp = raw.bitmap;
-    if (motion > 0.75) {
+    if (motion > 8) {
       settledStreak = 0;
       onStatus?.(`🎱 球体滚动中，等待完全停稳…`);
-      await delay(420);
+      await delay(380);
       continue;
     }
     if (++settledStreak < 2) {
-      await delay(320);
+      await delay(360);
       continue;
     }
 
@@ -361,11 +362,12 @@ async function runBilliardsAutopilot({
       return { done: true, message: `🎱 已停止自动驾驶（共击球 ${shotsFired} 杆 · 进袋 ${learner.hits}/${learner.hits + learner.misses}）` };
     }
 
-    // Force full motion settling wait after every shot: wait 1.35s for balls to roll, then require 2 static frames!
+    // Force full motion settling wait after every shot: wait 650ms for strike launch,
+    // then monitor changedPx until all balls come to a dead stop for 2 consecutive frames!
     prevBmp = null;
     settledStreak = 0;
     unknownTurnStreak = 0;
-    await delay(1350);
+    await delay(650);
     if (shotsFired >= maxShots) {
       trace("max_shots_done");
       return { done: true, message: `🎱 已连续完成 ${shotsFired} 杆（进袋 ${learner.hits}/${learner.hits + learner.misses}）` };

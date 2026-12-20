@@ -3242,7 +3242,7 @@ function tryLingyuSkillOrCompound(input) {
               await delay(60);
             } else if (s.action === "click") {
               await driver.move(pt);
-              await delay(s.hold_ms > 0 ? 140 : 80);
+              await delay(s.hold_ms > 0 ? 160 : 80);
               if (epoch !== myEpoch) throw Error("Cancelled");
               await driver.click(pt, "left", 1, s.hold_ms || 0);
             }

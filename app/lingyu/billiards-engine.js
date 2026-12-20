@@ -1147,8 +1147,8 @@ function analyzeBilliardsFrame(bmp, width, height, filter = {}, calibration = nu
       ...s,
       aimPt,
       aimNorm: {
-        x: Number(Math.max(0, Math.min(1000, (aimPt.x / width) * 1000)).toFixed(1)),
-        y: Number(Math.max(0, Math.min(1000, (aimPt.y / height) * 1000)).toFixed(1)),
+        x: Number(Math.max(0, Math.min(1000, (aimPt.x / width) * 1000)).toFixed(3)),
+        y: Number(Math.max(0, Math.min(1000, (aimPt.y / height) * 1000)).toFixed(3)),
       },
       ghostNorm: {
         x: Number(Math.max(0, Math.min(1000, (s.ghost.x / width) * 1000)).toFixed(1)),
@@ -1539,28 +1539,30 @@ function detectTurnSide(bmp, width, height, table) {
 }
 
 /**
- * Measure pixel motion strictly inside the table felt between two frames (<1ms).
- * Returns average per-channel L1 difference (0 = completely still, > 2.2 = balls still rolling).
+ * Measure exact moving-pixel count strictly inside the table felt between two frames (<1ms).
+ * Unlike whole-table averaging (where 1 rolling ball is only 0.1% of 700k pixels!), counting
+ * changed 4px grid samples (|dB|+|dG|+|dR| > 36) detects even a single ball moving 1px (~25+ pts)
+ * while completely still tables return <= 4 pts!
  */
 function computeTableMotionDiff(bmpA, bmpB, width, table) {
-  if (!bmpA || !bmpB || bmpA.length !== bmpB.length || !table) return 999;
+  if (!bmpA || !bmpB || bmpA.length !== bmpB.length || !table) return 9999;
   const x0 = Math.max(0, (table.x0 + 8) | 0);
   const y0 = Math.max(0, (table.y0 + 8) | 0);
   const x1 = Math.min(width - 1, (table.x1 - 8) | 0);
   const y1 = Math.min((bmpA.length / (width * 4)) - 1, (table.y1 - 8) | 0);
-  let diffSum = 0, samples = 0;
-  for (let y = y0; y <= y1; y += 6) {
+  let changed = 0;
+  for (let y = y0; y <= y1; y += 4) {
     const row = y * width * 4;
-    for (let x = x0; x <= x1; x += 6) {
+    for (let x = x0; x <= x1; x += 4) {
       const o = row + x * 4;
-      diffSum +=
+      const d =
         Math.abs(bmpA[o] - bmpB[o]) +
         Math.abs(bmpA[o + 1] - bmpB[o + 1]) +
         Math.abs(bmpA[o + 2] - bmpB[o + 2]);
-      samples++;
+      if (d > 36) changed++;
     }
   }
-  return samples ? diffSum / (samples * 3) : 0;
+  return changed;
 }
 
 /**
