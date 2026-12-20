@@ -208,6 +208,8 @@ class ChatCompletions {
       const maxRounds = longTask ? 80 : 30;
       const stuckGuard = createStuckGuard(5);
       let lastFrameHash = "";
+      let lastFrameUrl = "";
+      const ledger = [];
       if (longTask) this.longTask?.startTask(text);
       const seen = new Set();
       for (let i = 0; i < maxRounds; i++) {
@@ -223,20 +225,25 @@ class ChatCompletions {
           ]);
           if (turn.signal.aborted) return;
           const curHash = typeof url === "string" ? createHash("sha256").update(url).digest("hex") : "";
-          const unchanged = Boolean(i > 0 && curHash && curHash === lastFrameHash);
+          const delta = i > 0 ? this.frameDelta?.(lastFrameUrl, url) : null;
+          const unchanged = Boolean(i > 0 && ((curHash && curHash === lastFrameHash) || delta?.unchanged));
           lastFrameHash = curHash;
+          if (url) lastFrameUrl = url;
           const stuck = i > 0 ? stuckGuard.observe(unchanged) : { abort: false, directive: "" };
           if (stuck.abort) {
             if (longTask) this.longTask?.pauseTask(stuck.directive);
             this.done("Paused · " + stuck.directive);
             return;
           }
+          const ledgerHint = longTask && ledger.length >= 4 ? `【已执行账本】${ledger.slice(-6).join(" → ")}` : "";
           const content = [
             i
               ? {
                   type: "text",
                   text: [
                     unchanged ? "Fresh screenshot is unchanged. Refer to the last image." : "Updated screen after your actions.",
+                    !unchanged && delta?.regionHint,
+                    ledgerHint,
                     stuck.directive,
                   ]
                     .filter(Boolean)
@@ -333,9 +340,15 @@ class ChatCompletions {
         }
         let result;
         try {
-          result = await this.act(validate(parsed?.steps));
-          this.recordWorkflowAction?.(parsed?.steps);
-          if (longTask) this.longTask?.recordRound(i + 1, summarizeSteps(parsed?.steps));
+          const snapped = this.magneticSnap ? this.magneticSnap(parsed?.steps) : parsed?.steps;
+          result = await this.act(validate(snapped));
+          this.recordWorkflowAction?.(snapped);
+          const sum = summarizeSteps(snapped);
+          if (sum) {
+            ledger.push(sum);
+            if (ledger.length > 20) ledger.shift();
+          }
+          if (longTask) this.longTask?.recordRound(i + 1, sum);
         } catch (actErr) {
           const msg = actErr?.message || "Action failed.";
           if (msg === "Cancelled" || msg.includes("You took control")) throw actErr;

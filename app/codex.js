@@ -764,6 +764,7 @@ class Subscription {
       longTask,
       stuckGuard: createStuckGuard(5),
       lastFrame: frameHash(url),
+      lastFrameUrl: url,
       frameChanged: false,
       queryText: typeof text === "string" ? text : "",
       initialUrl: url,
@@ -863,7 +864,8 @@ class Subscription {
           if (fw) { result = "已切回 · " + fw.title; }
           else result = await this.act(validate(steps));
         } else {
-          result = await this.act(validate(steps));
+          const snapped = !active.isCombo && this.magneticSnap ? this.magneticSnap(steps) : steps;
+          result = await this.act(validate(snapped));
         }
         this.recordWorkflowAction?.(steps);
         if (active.longTask) this.longTask?.recordRound(active.rounds, summarizeSteps(steps));
@@ -888,7 +890,8 @@ class Subscription {
       ]);
       if (this.current !== active) return;
       const hash = frameHash(imageUrl);
-      const unchanged = hash && hash === active.lastFrame;
+      const delta = this.frameDelta?.(active.lastFrameUrl, imageUrl);
+      const unchanged = Boolean((hash && hash === active.lastFrame) || delta?.unchanged);
       const stuck = active.stuckGuard?.observe(Boolean(unchanged));
       if (stuck?.abort) {
         if (active.longTask) this.longTask?.pauseTask(stuck.directive);
@@ -907,6 +910,7 @@ class Subscription {
           type: "inputText",
           text: [
             result || "Executed",
+            !unchanged && delta?.regionHint,
             repeatForWait &&
               "The screen stayed the same while waiting. Use the attached image.",
             unchanged &&
@@ -957,6 +961,7 @@ class Subscription {
       this.server.send({ id, result: { success: true, contentItems } });
       active.frameChanged = Boolean(hash && active.lastFrame && !unchanged);
       active.lastFrame = hash;
+      if (imageUrl) active.lastFrameUrl = imageUrl;
       this.status(active.longTask ? `⚡ 长任务推进中 · 第 ${active.rounds} 轮…` : "Checking…");
     }
     if (method === "item/agentMessage/delta" && typeof p.delta === "string")

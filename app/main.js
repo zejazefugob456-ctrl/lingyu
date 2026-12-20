@@ -131,7 +131,22 @@ const {
   computeShootAction,
   formatShotSummary,
 } = require("./lingyu/billiards-engine");
+const {
+  sampleFrameSignature,
+  compareFrameSignatures,
+  snapStepsToSemantic,
+} = require("./lingyu/cloud-turbo");
 let lastBilliardsLock = null;
+const frameSignatures = new Map();
+function recordFrameSignature(url, bitmap, width, height) {
+  if (!url || !bitmap) return;
+  const sig = sampleFrameSignature(bitmap, width, height);
+  if (!sig) return;
+  frameSignatures.set(url, sig);
+  if (frameSignatures.size > 6) {
+    frameSignatures.delete(frameSignatures.keys().next().value);
+  }
+}
 const {
   parseWatchCommand,
   ScreenWatcher,
@@ -1353,6 +1368,7 @@ async function takeMedia(kind, arg) {
     }
     const dataUrl = "data:image/jpeg;base64," + img.toJPEG(isHd ? 76 : 64).toString("base64");
     actionCache?.setFrame(dataUrl, raw.bitmap, width, height);
+    recordFrameSignature(dataUrl, raw.bitmap, width, height);
     return dataUrl;
   }
   if (compositor && kind !== "record") {
@@ -1968,6 +1984,16 @@ function connect() {
       ]);
     },
     semanticAnchorAt: (nx, ny) => semanticRadar.anchorAt(nx, ny),
+    frameDelta: (prevUrl, curUrl) => {
+      const a = frameSignatures.get(prevUrl);
+      const b = frameSignatures.get(curUrl);
+      return a && b ? compareFrameSignatures(a, b) : null;
+    },
+    magneticSnap: (steps) => {
+      // Zero-latency (0.02ms) post-LLM magnetic bullseye snap using already-cached live UIA controls
+      if (!semanticRadar._cachedSnap || Date.now() - semanticRadar._cachedAt > 2500) return steps;
+      return snapStepsToSemantic(steps, semanticRadar._cachedSnap);
+    },
     longTask: longTaskManager,
     recordWorkflowAction: (steps) => workflowStore.recordAction(steps),
     observe: (frame, share = true) =>
