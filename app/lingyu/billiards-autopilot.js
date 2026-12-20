@@ -341,7 +341,7 @@ async function runBilliardsAutopilot({
         s.physicsVerified &&
         (s.bankWall === "开球" ||
           (s.cutAngleDeg <= 34 &&
-            (s.distCG >= 85 || s.cutAngleDeg <= 24) &&
+            (s.distCG >= 85 || (s.distCG >= 48 ? s.cutAngleDeg <= 24 : s.cutAngleDeg <= 12)) &&
             (s.robustMargin || 0) >= 5)),
     );
     const tier2 = tier1.length
@@ -392,6 +392,10 @@ async function runBilliardsAutopilot({
       cut: chosen.cutAngleDeg,
       prob: chosen.probability,
       holdMs: actCfg.holdMs,
+      cuePx: { x: Number(analysis.cue.x.toFixed(1)), y: Number(analysis.cue.y.toFixed(1)) },
+      tgtPx: { x: Number(chosen.target.x.toFixed(1)), y: Number(chosen.target.y.toFixed(1)) },
+      pktPx: { x: Number(chosen.pocket.x.toFixed(1)), y: Number(chosen.pocket.y.toFixed(1)) },
+      aimPx: chosen.aimPt ? { x: chosen.aimPt.x, y: chosen.aimPt.y } : null,
       aim: actCfg.shootHold,
     });
     onStatus?.(

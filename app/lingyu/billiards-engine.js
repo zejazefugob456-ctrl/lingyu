@@ -146,27 +146,24 @@ function refinePocketCenter(bmp, width, height, nomX, nomY, searchR) {
   const y0 = Math.max(0, Math.round(nomY - searchR));
   const x1 = Math.min(width - 1, Math.round(nomX + searchR));
   const y1 = Math.min(height - 1, Math.round(nomY + searchR));
-  let sx = 0, sy = 0, sw = 0;
+  let sx = 0, sy = 0, n = 0;
   for (let y = y0; y <= y1; y += 2) {
     const row = y * width * 4;
     for (let x = x0; x <= x1; x += 2) {
       const o = row + x * 4;
-      const luma = (bmp[o] * 29 + bmp[o + 1] * 150 + bmp[o + 2] * 77) >> 8;
-      if (luma <= 42) {
-        const w = 45 - luma;
-        sx += x * w;
-        sy += y * w;
-        sw += w;
+      const b = bmp[o], g = bmp[o + 1], r = bmp[o + 2];
+      // Strictly lock onto pure black pocket cutout pixels (ignore dark wood rails!)
+      if (r < 24 && g < 24 && b < 24) {
+        sx += x;
+        sy += y;
+        n++;
       }
     }
   }
-  if (sw < 120) return { x: Number(nomX.toFixed(1)), y: Number(nomY.toFixed(1)) };
-  const rx = sx / sw;
-  const ry = sy / sw;
-  // Blend 70% detected dark pocket cutout + 30% geometric rail corner for stability
+  if (n < 50) return { x: Number(nomX.toFixed(1)), y: Number(nomY.toFixed(1)) };
   return {
-    x: Number((rx * 0.7 + nomX * 0.3).toFixed(1)),
-    y: Number((ry * 0.7 + nomY * 0.3).toFixed(1)),
+    x: Number((sx / n).toFixed(1)),
+    y: Number((sy / n).toFixed(1)),
   };
 }
 
@@ -313,10 +310,10 @@ function detectTableFelt(bmp, width, height) {
     const searchR = Math.max(10, Math.round(tw * 0.024));
     const nominal = [
       [x0 + insetX, y0 + insetY],
-      [midX, y0 + insetY * 0.55],
+      [midX, y0],
       [x1 - insetX, y0 + insetY],
       [x0 + insetX, y1 - insetY],
-      [midX, y1 - insetY * 0.55],
+      [midX, y1],
       [x1 - insetX, y1 - insetY],
     ];
     const pockets = nominal.map(([nx, ny], idx) => {
