@@ -905,9 +905,8 @@ function solveBestShots(table, cue, targets, radius, filter = {}, calibration = 
     const cutAngleRad = Math.acos(Math.min(1, dot));
     const cutAngleDeg = Number(((cutAngleRad * 180) / Math.PI).toFixed(1));
 
-    // Minimal 2D digital-billiards throw (0.002 rad) + closed-loop learned QQ 2D angle calibration!
-    const cross = vx * uy - vy * ux;
-    const throwRad = Math.sign(cross) * Math.sin(2 * cutAngleRad) * 0.002 + learnedBiasRad;
+    // Pure 2D rigid-body collision (zero fake throw bias) + optional closed-loop learned calibration
+    const throwRad = learnedBiasRad;
     if (Math.abs(throwRad) > 0.001) {
       const cosT = Math.cos(throwRad), sinT = Math.sin(throwRad);
       const adjUx = ux * cosT - uy * sinT;
@@ -1196,53 +1195,52 @@ function optimizeShotsWithPhysicsRollout(table, cue, targets, radius, shots) {
     let bestNextPos = 0;
     let bestFinalCue = null;
 
+    // STRICT GEOMETRIC LOCK: NEVER mutate baseAng away from the exact Ghost-Ball ray!
+    // Physics rollout ONLY verifies 0-scratch / 0-foul / obstacle clearance and selects optimal speed.
     for (const spdMul of [0.88, 0.98, 1.08, 1.20, 1.32]) {
       const spd = Math.min(34, baseSpeed * spdMul);
-      for (const degOff of [0, -0.35, 0.35, -0.70, 0.70]) {
-        const ang = baseAng + (degOff * Math.PI) / 180;
-        const center = rolloutShotPhysics(table, cue, targets, s.target, radius, ang, spd);
-        if (!center.ok) continue;
+      const ang = baseAng;
+      const center = rolloutShotPhysics(table, cue, targets, s.target, radius, ang, spd);
+      if (!center.ok) continue;
 
-        // Hard anti-scratch & anti-foul envelope: 0.75x / 1.30x speed + ±0.85° drift must NEVER scratch or foul!
-        const fastCheck = rolloutShotPhysics(table, cue, targets, s.target, radius, ang, Math.min(36, spd * 1.30));
-        if (fastCheck.cueScratched || fastCheck.illegalPotted) continue;
-        const slowCheck = rolloutShotPhysics(table, cue, targets, s.target, radius, ang, Math.max(9, spd * 0.75));
-        if (slowCheck.cueScratched || slowCheck.illegalPotted) continue;
-        const driftL = rolloutShotPhysics(table, cue, targets, s.target, radius, ang - (0.85 * Math.PI) / 180, spd);
-        const driftR = rolloutShotPhysics(table, cue, targets, s.target, radius, ang + (0.85 * Math.PI) / 180, spd);
-        if (driftL.cueScratched || driftR.cueScratched || driftL.illegalPotted || driftR.illegalPotted) continue;
+      // Hard anti-scratch & anti-foul envelope: 0.75x / 1.30x speed + ±0.85° drift must NEVER scratch or foul!
+      const fastCheck = rolloutShotPhysics(table, cue, targets, s.target, radius, ang, Math.min(36, spd * 1.30));
+      if (fastCheck.cueScratched || fastCheck.illegalPotted) continue;
+      const slowCheck = rolloutShotPhysics(table, cue, targets, s.target, radius, ang, Math.max(9, spd * 0.75));
+      if (slowCheck.cueScratched || slowCheck.illegalPotted) continue;
+      const driftL = rolloutShotPhysics(table, cue, targets, s.target, radius, ang - (0.85 * Math.PI) / 180, spd);
+      const driftR = rolloutShotPhysics(table, cue, targets, s.target, radius, ang + (0.85 * Math.PI) / 180, spd);
+      if (driftL.cueScratched || driftR.cueScratched || driftL.illegalPotted || driftR.illegalPotted) continue;
 
-        // Symmetric pocket-acceptance window verification (±0.50°, ±1.00°, ±1.35°)
-        let margin = 1;
-        const l05 = rolloutShotPhysics(table, cue, targets, s.target, radius, ang - (0.50 * Math.PI) / 180, spd).ok;
-        const r05 = rolloutShotPhysics(table, cue, targets, s.target, radius, ang + (0.50 * Math.PI) / 180, spd).ok;
-        if (l05) margin++;
-        if (r05) margin++;
-        if (l05 && r05) {
-          const l10 = rolloutShotPhysics(table, cue, targets, s.target, radius, ang - (1.00 * Math.PI) / 180, spd).ok;
-          const r10 = rolloutShotPhysics(table, cue, targets, s.target, radius, ang + (1.00 * Math.PI) / 180, spd).ok;
-          if (l10) margin++;
-          if (r10) margin++;
-          if (l10 && r10) {
-            if (rolloutShotPhysics(table, cue, targets, s.target, radius, ang - (1.35 * Math.PI) / 180, spd).ok) margin++;
-            if (rolloutShotPhysics(table, cue, targets, s.target, radius, ang + (1.35 * Math.PI) / 180, spd).ok) margin++;
-          }
+      // Symmetric pocket-acceptance window verification (±0.50°, ±1.00°, ±1.35°) around EXACT baseAng
+      let margin = 1;
+      const l05 = rolloutShotPhysics(table, cue, targets, s.target, radius, ang - (0.50 * Math.PI) / 180, spd).ok;
+      const r05 = rolloutShotPhysics(table, cue, targets, s.target, radius, ang + (0.50 * Math.PI) / 180, spd).ok;
+      if (l05) margin++;
+      if (r05) margin++;
+      if (l05 && r05) {
+        const l10 = rolloutShotPhysics(table, cue, targets, s.target, radius, ang - (1.00 * Math.PI) / 180, spd).ok;
+        const r10 = rolloutShotPhysics(table, cue, targets, s.target, radius, ang + (1.00 * Math.PI) / 180, spd).ok;
+        if (l10) margin++;
+        if (r10) margin++;
+        if (l10 && r10) {
+          if (rolloutShotPhysics(table, cue, targets, s.target, radius, ang - (1.35 * Math.PI) / 180, spd).ok) margin++;
+          if (rolloutShotPhysics(table, cue, targets, s.target, radius, ang + (1.35 * Math.PI) / 180, spd).ok) margin++;
         }
-        if (margin >= 3 && slowCheck.ok) margin++;
+      }
+      if (margin >= 3 && slowCheck.ok) margin++;
 
-        // 2-Ply Positional Play score from exact final resting positions of ALL balls (tie-breaker only!)
-        const nextPos = scoreNextShotPosition(table, center.finalCue, center.finalTargets, radius, s.target.color);
-        const rank = margin * 16 - Math.abs(degOff) * 2.5 - Math.abs(spdMul - 1.05) * 2.0 + nextPos * 0.12;
-        if (rank > bestRank) {
-          bestRank = rank;
-          bestAng = ang;
-          bestSpeedMul = spdMul;
-          bestMargin = margin;
-          bestNextPos = nextPos;
-          bestFinalCue = center.finalCue
-            ? { x: Number(center.finalCue.x.toFixed(1)), y: Number(center.finalCue.y.toFixed(1)) }
-            : null;
-        }
+      const nextPos = scoreNextShotPosition(table, center.finalCue, center.finalTargets, radius, s.target.color);
+      const rank = margin * 16 - Math.abs(spdMul - 1.05) * 2.0 + nextPos * 0.12;
+      if (rank > bestRank) {
+        bestRank = rank;
+        bestAng = baseAng;
+        bestSpeedMul = spdMul;
+        bestMargin = margin;
+        bestNextPos = nextPos;
+        bestFinalCue = center.finalCue
+          ? { x: Number(center.finalCue.x.toFixed(1)), y: Number(center.finalCue.y.toFixed(1)) }
+          : null;
       }
       if (bestMargin >= 7 && bestNextPos >= 55) break;
     }
