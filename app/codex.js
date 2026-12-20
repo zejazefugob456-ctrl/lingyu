@@ -24,8 +24,14 @@ const {
 const {
   expectsVisualTransition,
   smartPostActionCapture,
+  extractMilestones,
+  needsGoalContinuation,
 } = require("./lingyu/hyperflow");
-const { cleanVoiceTranscript } = require("./lingyu/voice-optimizer");
+const {
+  cleanVoiceTranscript,
+  isStrictExecutionStop,
+  isValidQueuedCommand,
+} = require("./lingyu/voice-optimizer");
 const { takeProviderEnvironment } = require("./providers");
 const { connectorPath } = require("./connector");
 
@@ -402,15 +408,16 @@ class Subscription {
                 this._preemptCtrls.delete(ctrl);
                 if (this.closed || ctrl.signal.aborted || !heard) return;
                 if (seq < this._preemptSeq) return; // stale transcript arrived after newer utterance
-                const clean = heard.trim().replace(/[。！？.!,，]+$/g, "");
+                const clean = cleanVoiceTranscript(heard).replace(/[。！？.!,，]+$/g, "").trim();
                 if (!clean) return;
-                if (STOP_ONLY_RE.test(clean)) {
+                // Execution-Phase Noise Shield: ONLY explicit multi-char stop phrases can interrupt!
+                if (isStrictExecutionStop(clean)) {
                   this.interrupt();
                   this.done("已停止");
                   return;
                 }
-                if (URGENT_GAME_RE.test(clean) || isCardCommand(clean)) {
-                  // Preempt stale turn immediately so fast game commands never stall into auto-play
+                // Card-game urgent preempt ONLY when currently playing a card game (never let background noise hijack desktop tasks!)
+                if (this.current?.isCombo && (URGENT_GAME_RE.test(clean) || isCardCommand(clean))) {
                   this.generation++;
                   for (const q of this.queue) q.pending?.controller?.abort();
                   this.queue = [];
@@ -428,6 +435,8 @@ class Subscription {
                   this._runAsk(clean, null, null, this.generation);
                   return;
                 }
+                // Drop ambient noise / invalid short sounds silently during active execution
+                if (!isValidQueuedCommand(clean)) return;
                 if (this.current || this.asking) {
                   if (this.queue.length < 10)
                     this.queue.push({ text: clean, url: null, pending: null });
@@ -472,6 +481,7 @@ class Subscription {
           }
         },
       );
+      this.speech.isExecuting = () => Boolean(this.current || this.asking);
       ready("whisper", this.request).catch(() => {});
     }
     this.ready = this.start();
@@ -505,6 +515,7 @@ class Subscription {
           }
         },
       );
+      this.speech.isExecuting = () => Boolean(this.current || this.asking);
       ready("whisper", this.request).catch(() => {});
     }
     // Recheck the live account catalog before requesting higher usage.
@@ -643,6 +654,63 @@ class Subscription {
       this._openThread().catch(() => {});
       this.done("响应超时，请检查网络或代理连接后重试。");
     }, timeoutMs);
+  }
+  async _continueToCompletion(prevActive, promptText, forceHd = false) {
+    if (this.closed || !this.threadId || !prevActive?.queryText) return false;
+    const g = this.generation;
+    this.status("⚡ 继续完成剩余目标…");
+    const semMapPromise = this.semanticMap ? this.semanticMap(true, 45).catch(() => "") : Promise.resolve("");
+    const url =
+      (forceHd ? await this.frame(false, true).catch(() => "") : "") ||
+      (await this.frame().catch(() => "")) ||
+      prevActive.lastFrameUrl ||
+      "";
+    if (this.closed || g !== this.generation || !url) return false;
+    const [hint, semMap] = await Promise.all([
+      this.observe ? this.observe(url) : Promise.resolve(""),
+      semMapPromise,
+    ]);
+    if (this.closed || g !== this.generation) return false;
+    const input = [
+      { type: "image", url },
+      ...(hint ? [{ type: "text", text: hint, text_elements: [] }] : []),
+      ...(semMap ? [{ type: "text", text: semMap, text_elements: [] }] : []),
+      { type: "text", text: promptText, text_elements: [] },
+    ];
+    const nextTurn = {
+      ...prevActive,
+      id: null,
+      autoContinueCount: (prevActive.autoContinueCount || 0) + 1,
+      reply: "",
+      pending: false,
+      lastWasWait: false,
+      lastFrame: frameHash(url),
+      lastFrameUrl: url,
+      stepFrameUrl: url,
+      lastStepAt: performance.now(),
+    };
+    this.current = nextTurn;
+    this._armTurnWatchdog(nextTurn, this.turnTimeoutMs || 45000);
+    try {
+      const { turn } = await this.server.request("turn/start", {
+        threadId: this.threadId,
+        input,
+        effort: "low",
+        ...(this.tier ? { serviceTierForTurn: this.tier } : {}),
+      });
+      if (this.closed || g !== this.generation || this.current !== nextTurn) {
+        this._clearTurnWatchdog(nextTurn);
+        if (this.current === nextTurn) this.current = null;
+        if (turn?.id) this.abort(turn.id);
+        return false;
+      }
+      nextTurn.id = turn.id;
+      return true;
+    } catch {
+      this._clearTurnWatchdog(nextTurn);
+      if (this.current === nextTurn) this.current = null;
+      return false;
+    }
   }
   _runAsk(text, url, pending, g) {
     this.asking = true;
@@ -967,7 +1035,9 @@ class Subscription {
       rounds: 0,
       maxRounds: longTask ? 120 : 50,
       longTask,
-      stuckGuard: createStuckGuard(5),
+      milestones: typeof text === "string" ? extractMilestones(text) : [],
+      autoContinueCount: 0,
+      stuckGuard: createStuckGuard(6),
       lastFrame: frameHash(url),
       lastFrameUrl: url,
       frameChanged: false,
@@ -1201,8 +1271,12 @@ class Subscription {
       // the action succeeded cleanly, AND visual change was verified (when expected),
       // finish immediately without wasting a 2-second trailing confirmation round!
       const wantsFinal = p.arguments?.final === true && !active.isCombo && !redundantWait;
+      const milestonesDone =
+        !active.milestones ||
+        active.milestones.length < 2 ||
+        active.stepCount >= active.milestones.length;
       const visualVerified = !expectsVisualTransition(steps) || !unchanged;
-      if (wantsFinal && toolOk && !this.isUnverified?.() && visualVerified) {
+      if (wantsFinal && milestonesDone && toolOk && !this.isUnverified?.() && visualVerified) {
         const finalSummary =
           typeof p.arguments?.summary === "string" && p.arguments.summary.trim()
             ? p.arguments.summary.trim()
@@ -1263,6 +1337,12 @@ class Subscription {
         if (/disconnected|stopped|launch|Sign in|timed out/i.test(msg)) throw Error(msg);
         this.done(msg);
         return;
+      }
+      // Clean same-thread goal-completion guard: never stop halfway until goal is genuinely finished!
+      const cont = needsGoalContinuation(active);
+      if (cont.continueTask && !this.closed && this.threadId) {
+        const ok = await this._continueToCompletion(active, cont.prompt, cont.forceHd);
+        if (ok) return;
       }
       if (active.longTask) this.longTask?.completeTask();
       if (active.stepCount === 1 && active.singleStep && active.queryText && active.initialUrl)

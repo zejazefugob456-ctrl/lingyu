@@ -13,7 +13,10 @@ const {
   expectsVisualTransition,
   smartPostActionCapture,
 } = require("./lingyu/hyperflow");
-const { isEmergencyStop } = require("./lingyu/voice-optimizer");
+const {
+  isStrictExecutionStop,
+  isValidQueuedCommand,
+} = require("./lingyu/voice-optimizer");
 
 // This check only adds a hint to the displayed answer. Some gateways leave
 // a closing tool tag and an extra brace after the JSON. Never dispatch it.
@@ -94,11 +97,12 @@ class ChatCompletions {
               .transcript(audio, ctrl.signal, pending)
               .then((heard) => {
                 if (this.closed || ctrl.signal.aborted || !heard) return;
-                if (isEmergencyStop(heard)) {
+                if (isStrictExecutionStop(heard)) {
                   this.interrupt();
                   this.done("已急停");
                   return;
                 }
+                if (!isValidQueuedCommand(heard)) return;
                 if (this.busyTurn) {
                   if (this.queue.length < 10) this.queue.push({ text: heard, audio: null, pending: null });
                   this.status("已记录后续指令，当前任务完成后自动执行…");
@@ -124,12 +128,7 @@ class ChatCompletions {
       },
       this.rate,
     );
-    this.speech.onEmergencyStop = () => {
-      if (this.busyTurn) {
-        this.interrupt();
-        this.done("已急停");
-      }
-    };
+    this.speech.isExecuting = () => Boolean(this.busyTurn);
   }
   audio(data) {
     if (this.closed) return;

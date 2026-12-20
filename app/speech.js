@@ -74,14 +74,11 @@ class Speech {
         const cleaned = cleanVoiceTranscript(text);
         if (!cleaned) return;
         this.lastPartial = cleaned;
-        // Zero-latency streaming emergency stop: abort running task mid-speech without waiting for tail silence!
-        if (this.onEmergencyStop && isEmergencyStop(cleaned)) {
-          const cb = this.onEmergencyStop;
-          this.reset();
-          cb();
-          return;
+        // Never abort active execution from unverified mid-speech partial chunks (noise/cough safety);
+        // only update partial UI text when not executing.
+        if (!this.isExecuting?.()) {
+          this.onPartial?.(cleaned);
         }
-        this.onPartial?.(cleaned);
       })
       .catch(() => {})
       .finally(() => {
@@ -120,15 +117,18 @@ class Speech {
     }
     const loud = isLoud(data, this.rate);
     this.parts.push(data);
+    const executing = Boolean(this.isExecuting?.());
     if (!this.active) {
       if (this.parts.length > 16) this.parts.shift();
       this.loud = loud ? this.loud + 1 : 0;
-      if (this.loud >= 4) {
+      // During active task execution, require 120ms continuous speech (6 blocks) instead of 80ms
+      // to physically reject keyboard clacks, mouse clicks, coughs, and ambient spikes!
+      if (this.loud >= (executing ? 6 : 4)) {
         const prefix = this.parts;
         this.start();
         this.parts = prefix;
         this.active = true;
-        this.voicedBlocks = 4;
+        this.voicedBlocks = executing ? 6 : 4;
         this.partialBlocks = 0;
       }
     } else {
@@ -182,7 +182,7 @@ class Speech {
         const voiced = this.voicedBlocks || 0;
         const pending = this.pending;
         this.pending = null;
-        if (voiced < 6) {
+        if (voiced < (executing ? 10 : 6)) {
           pending?.controller?.abort();
           this.reset();
           return;

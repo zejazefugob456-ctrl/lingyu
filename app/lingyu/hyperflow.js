@@ -321,6 +321,45 @@ function createGoalAnchor(goalText, interval = 3) {
   };
 }
 
+/**
+ * Clean, natural Goal-Completion Continuation Check (zero prompt bloat, zero [ALL_DONE] tags):
+ * - Intercepts halfway give-ups ("未能完成/无法完成/找不到/操作失败") unless blocked by a
+ *   true human-only gate (captcha/QR login/payment/password).
+ * - On multi-milestone compound goals, intercepts premature halfway stops when fewer actions
+ *   ran than milestones and the reply sounds like partial progress rather than full completion.
+ */
+const PARTIAL_DONE_RE = /(?:全部完成|已完成全部|都已经|已经全部|搞定了|操作完成|done|completed all)/i;
+
+function needsGoalContinuation(active) {
+  if (!active || !active.queryText || (active.autoContinueCount || 0) >= 3) {
+    return { continueTask: false, forceHd: false, prompt: "" };
+  }
+  const reply = String(active.reply || "").trim();
+  if (USER_BLOCKED_RE.test(reply)) {
+    return { continueTask: false, forceHd: false, prompt: "" };
+  }
+  if (HALFWAY_FAIL_RE.test(reply)) {
+    return {
+      continueTask: true,
+      forceHd: true,
+      prompt: `任务还未完成，请不要放弃。请仔细查看最新高清截图，换一种有效方式（如键盘快捷键、滚动页面、菜单入口或搜索框）继续把用户的完整目标做到位：「${active.queryText}」。`,
+    };
+  }
+  const milestones = active.milestones || extractMilestones(active.queryText);
+  if (
+    milestones.length >= 2 &&
+    (active.stepCount || 0) < milestones.length &&
+    !PARTIAL_DONE_RE.test(reply)
+  ) {
+    return {
+      continueTask: true,
+      forceHd: false,
+      prompt: `请对照最新截图核查用户的完整目标：「${active.queryText}」是否已经全部执行到最后一步；如果有尚未完成的步骤，请直接继续调用 desktop 工具执行完毕。`,
+    };
+  }
+  return { continueTask: false, forceHd: false, prompt: "" };
+}
+
 module.exports = {
   isInstantCommitCommand,
   expectsVisualTransition,
@@ -330,5 +369,6 @@ module.exports = {
   createGoalAnchor,
   extractMilestones,
   checkLongTaskCompletion,
+  needsGoalContinuation,
   stripCompletionTag,
 };

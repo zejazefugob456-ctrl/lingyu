@@ -9,13 +9,18 @@
 const ASR_TAG_RE = /<\|[^|<>]{1,24}\|>/g;
 const ASR_EVENT_RE = /(?:\[(?:音乐|掌声|笑声|咳嗽|噪音|静音|背景音|music|applause|laughter|noise|silence)\]|\((?:音乐|掌声|笑声|咳嗽|噪音|静音|music|laughter)\))/gi;
 
-// Pure filler / ambient noise words that should NEVER trigger an AI turn
+// Pure filler / ambient noise / common ASR hallucination phrases that should NEVER trigger or interrupt
 const PURE_FILLER_RE =
-  /^(?:嗯+|啊+|哦+|喔+|呃+|额+|唉+|诶+|哎+|嘿+|哈+|呵呵|嘻嘻|那个|这个|就是|然后|嗯嗯|啊啊|哦哦|好吧|呃呃|uh+|um+|hmm+|ah+|oh+|er+)[。！!？?,.，、…~]*$/i;
+  /^(?:嗯+|啊+|哦+|喔+|呃+|额+|唉+|诶+|哎+|嘿+|哈+|呵呵|嘻嘻|那个|这个|就是|然后|嗯嗯|啊啊|哦哦|好吧|好的|行吧|没事|是的|对啊?|可以|谢谢(?:观看|大家|收看)?|感谢观看|字幕(?:由|提供)?|请订阅|点赞|关注|uh+|um+|hmm+|ah+|oh+|er+|ok+|okay|yes|yeah|thank you|thanks for watching)[。！!？?,.，、…~]*$/i;
 
-// Emergency stop phrases (for streaming instant barge-in)
+// Strict multi-char emergency stop phrases allowed to interrupt an actively running task
+// (Single-char "停" or casual "算了" are excluded to prevent cough/noise false aborts!)
+const STRICT_EXECUTION_STOP_RE =
+  /^(?:立刻停止|马上停止|立即停止|停止操作|停止执行|停止任务|全部停止|别点了|别动了|先停一下|停一下吧|取消操作|取消任务|住手吧?|stop now|cancel task|abort task)[。！!,.，]*$/i;
+
+// Emergency stop phrases (idle or explicit stop)
 const EMERGENCY_STOP_RE =
-  /^(?:停|停下|停一下|停止|别点了|别动|住手|先停|算了|取消操作|立刻停止|马上停止|stop|cancel)[。！!,.，]*$/i;
+  /^(?:停下|停一下|停止|别点了|别动|住手|先停|取消操作|立刻停止|马上停止|停止操作|停止执行|stop now|cancel task)[。！!,.，]*$/i;
 
 // Complete atomic commands that can fire at ultra-fast 140ms (7 blocks) without waiting
 const ATOMIC_FAST_RE =
@@ -103,12 +108,34 @@ function isEmergencyStop(text) {
   return Boolean(clean && EMERGENCY_STOP_RE.test(clean));
 }
 
+function isStrictExecutionStop(text) {
+  const clean = cleanVoiceTranscript(text);
+  return Boolean(clean && STRICT_EXECUTION_STOP_RE.test(clean));
+}
+
+/**
+ * Filter out ambient noise / short hallucinations during active task execution
+ * so background sounds NEVER queue bogus commands or interrupt execution.
+ */
+function isValidQueuedCommand(text) {
+  const clean = cleanVoiceTranscript(text);
+  if (!clean) return false;
+  const body = clean.replace(/[\s，。！？,.!?、~·“”"'`]+/g, "");
+  if (body.length < 3) return false; // Ignore 1-2 char noise/filler hallucinations during execution
+  if (/^(.)\1+$/.test(body)) return false; // Repeated single char ("哈哈哈", "啊啊啊")
+  if (/^\d+$/.test(body)) return false; // Stray numbers from background audio
+  return true;
+}
+
 module.exports = {
   cleanVoiceTranscript,
   computeAdaptivePauseBlocks,
   isEmergencyStop,
+  isStrictExecutionStop,
+  isValidQueuedCommand,
   PURE_FILLER_RE,
   EMERGENCY_STOP_RE,
+  STRICT_EXECUTION_STOP_RE,
   CONTINUATION_TAIL_RE,
   ATOMIC_FAST_RE,
 };
