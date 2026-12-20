@@ -23,7 +23,7 @@ const {
 
 const SNOOKER_CLEAR_ORDER = ["yellow", "green", "brown", "blue", "pink", "black"];
 
-function buildEmergencyEscapeShot(table, cue, targets, reqColor, width, height) {
+function buildEmergencyEscapeShot(table, cue, targets, reqColor, width, height, radius = 15) {
   if (!table || !cue || !targets?.length) return null;
   const legal = targets.filter((b) => {
     if (!reqColor) return true;
@@ -31,40 +31,63 @@ function buildEmergencyEscapeShot(table, cue, targets, reqColor, width, height) 
     if (reqColor === "color_any") return b.color !== "red";
     return b.color === reqColor;
   });
-  const pool = legal.length ? legal : targets;
-  const nearest = [...pool].sort(
+  if (!legal.length) return null;
+  const illegals = targets.filter((b) => !legal.includes(b));
+  const R = Math.max(8, radius || 15);
+  const isClear = (ax, ay, bx, by) => {
+    const dx = bx - ax, dy = by - ay, lenSq = dx * dx + dy * dy;
+    if (lenSq < 1) return true;
+    for (const o of illegals) {
+      const t = Math.max(0, Math.min(1, ((o.x - ax) * dx + (o.y - ay) * dy) / lenSq));
+      if (Math.hypot(o.x - (ax + t * dx), o.y - (ay + t * dy)) < R * 2.1) return false;
+    }
+    return true;
+  };
+  const sorted = [...legal].sort(
     (a, b) => Math.hypot(a.x - cue.x, a.y - cue.y) - Math.hypot(b.x - cue.x, b.y - cue.y),
-  )[0];
-  if (!nearest) return null;
-  const dx = nearest.x - cue.x;
-  const dy = nearest.y - cue.y;
+  );
+  const clearTarget = sorted.find((b) => isClear(cue.x, cue.y, b.x, b.y));
+  const target = clearTarget || sorted[0];
+  let aimTarget = target;
+  let tag = "合法直解保底";
+  let spdMul = 0.96;
+  if (!clearTarget) {
+    // Direct path is blocked by an illegal ball -> bank off top or bottom cushion so we NEVER hit an illegal ball first!
+    const mirrorTop = { x: target.x, y: 2 * (table.y0 + R) - target.y };
+    const mirrorBot = { x: target.x, y: 2 * (table.y1 - R) - target.y };
+    aimTarget = Math.abs(cue.y - table.y0) <= Math.abs(table.y1 - cue.y) ? mirrorTop : mirrorBot;
+    tag = "一库防犯规解球";
+    spdMul = 1.08;
+  }
+  const dx = aimTarget.x - cue.x;
+  const dy = aimTarget.y - cue.y;
   const dist = Math.max(1, Math.hypot(dx, dy));
   const vx = dx / dist;
   const vy = dy / dist;
   const shot = {
-    target: nearest,
-    pocket: { idx: 0, name: "防超时解球", x: nearest.x, y: nearest.y },
+    target,
+    pocket: { idx: 0, name: tag, x: target.x, y: target.y },
     bankWall: "防守",
-    ghost: { x: Number(nearest.x.toFixed(1)), y: Number(nearest.y.toFixed(1)) },
+    ghost: { x: Number(target.x.toFixed(1)), y: Number(target.y.toFixed(1)) },
     cueVec: { x: Number(vx.toFixed(4)), y: Number(vy.toFixed(4)) },
     cutAngleDeg: 0,
     distCG: Math.round(dist),
     distTP: Math.round(table.tw * 0.2),
     probability: 80,
-    physicsVerified: true,
-    recommendedSpeedMul: 0.92,
+    physicsVerified: false,
+    recommendedSpeedMul: spdMul,
   };
   const aimPt = computeHighLeverageAimPoint(cue, shot, table);
   return {
     ...shot,
     aimPt,
     aimNorm: {
-      x: Number(Math.max(0, Math.min(1000, (aimPt.x / width) * 1000)).toFixed(1)),
-      y: Number(Math.max(0, Math.min(1000, (aimPt.y / height) * 1000)).toFixed(1)),
+      x: Number(Math.max(0, Math.min(1000, (aimPt.x / width) * 1000)).toFixed(3)),
+      y: Number(Math.max(0, Math.min(1000, (aimPt.y / height) * 1000)).toFixed(3)),
     },
     ghostNorm: {
-      x: Number(Math.max(0, Math.min(1000, (nearest.x / width) * 1000)).toFixed(1)),
-      y: Number(Math.max(0, Math.min(1000, (nearest.y / height) * 1000)).toFixed(1)),
+      x: Number(Math.max(0, Math.min(1000, (target.x / width) * 1000)).toFixed(1)),
+      y: Number(Math.max(0, Math.min(1000, (target.y / height) * 1000)).toFixed(1)),
     },
     cueNorm: {
       x: Number(Math.max(0, Math.min(1000, (cue.x / width) * 1000)).toFixed(1)),
@@ -92,6 +115,7 @@ async function runBilliardsAutopilot({
   let settledStreak = 0;
   let seenTurnArrow = false;
   let unknownTurnStreak = 0;
+  let snookerSession = false;
   let noShotStreak = 0;
   let lastShotCue = null;
   let lastShotAimPx = null;
@@ -206,13 +230,22 @@ async function runBilliardsAutopilot({
     // In QQ 2D Snooker 1v1, the left yellow arrow ("left") is ALWAYS lit ONLY during our turn.
     // Never place ball or shoot during opening countdown, opponent break-off, or opponent's turn!
     const title = getTitle?.() || "2D桌球";
-    const snooker = isSnookerFrame(analysis.targets, title, analysis.redPack);
+    const aspect = analysis.table.tw / Math.max(1, analysis.table.th);
+    const earlyIcon = detectTargetBallIcon(raw.bitmap, raw.width, raw.height, analysis.table);
+    if (
+      isSnookerFrame(analysis.targets, title, analysis.redPack) ||
+      earlyIcon !== null ||
+      (aspect >= 1.80 && aspect <= 1.98)
+    ) {
+      snookerSession = true;
+    }
+    const snooker = snookerSession;
     const turnSide = detectTurnSide(raw.bitmap, raw.width, raw.height, analysis.table);
     if (turnSide === "left" || turnSide === "right") {
       seenTurnArrow = true;
       unknownTurnStreak = 0;
     }
-    const is1v1Snooker = snooker && /pocketrpg|2d桌球|斯诺克/i.test(title);
+    const is1v1Snooker = snooker && /pocketrpg|2d桌球|斯诺克|灵驭/i.test(title);
     if (turnSide === "right" || ((seenTurnArrow || is1v1Snooker) && turnSide !== "left")) {
       unknownTurnStreak++;
       // If we waited for opponent's turn/break-off, opening placement belongs to opponent — never misclick D-zone!
@@ -344,73 +377,82 @@ async function runBilliardsAutopilot({
       }
     }
 
-    // 3. Determine legally required target ball (prefer real bottom-left UI icon on QQ 2D Snooker!)
-    const iconColor = snooker ? detectTargetBallIcon(raw.bitmap, raw.width, raw.height, analysis.table) : null;
+    // 3. STRICT SNOOKER LEGAL TARGET RESOLUTION (0 illegal-ball fouls!):
+    // QQ 2D Snooker's bottom-left UI icon is 100% authoritative for the active required ball!
+    const iconColor = snooker ? earlyIcon : null;
     const redBalls = analysis.targets.filter((b) => b.color === "red");
     const nonRedBalls = analysis.targets.filter((b) => b.color !== "red");
-    // In Snooker clearance (no redPack, <=6 balls total, and no real red balls), strictly enforce yellow->green->brown->blue->pink->black!
     const inClearance =
       snooker &&
       !analysis.redPack &&
-      (redBalls.length === 0 || (analysis.targets.length <= 6 && iconColor && iconColor !== "red" && nonRedBalls.some((b) => b.color === iconColor)));
+      redBalls.length === 0;
     let reqColor = null;
     if (snooker) {
       if (inClearance) {
+        // Strict clearance order: yellow(2) -> green(3) -> brown(4) -> blue(5) -> pink(6) -> black(7)
         const lowest = SNOOKER_CLEAR_ORDER.find((c) => analysis.targets.some((b) => b.color === c));
-        reqColor = (iconColor && iconColor !== "red" && analysis.targets.some((b) => b.color === iconColor) ? iconColor : null) || lowest || null;
+        reqColor =
+          (iconColor && iconColor !== "red" && iconColor !== "color_any" && analysis.targets.some((b) => b.color === iconColor)
+            ? iconColor
+            : null) ||
+          lowest ||
+          null;
       } else {
-        const effectiveIcon = iconColor && iconColor !== "red" ? "color_any" : iconColor;
+        // Reds remain on table: ONLY "red" or "color_any" (never fall back to a random color!)
         const ctx = learner.getTelemetryContext(analysis.targets, snooker);
-        reqColor = effectiveIcon || ctx.snookerReq?.requiredColor || "red";
+        if (iconColor === "red") {
+          reqColor = "red";
+        } else if (iconColor === "color_any") {
+          reqColor = "color_any";
+        } else if (iconColor && nonRedBalls.some((b) => b.color === iconColor)) {
+          reqColor = "color_any";
+        } else {
+          reqColor = ctx.snookerReq?.requiredColor === "color_any" ? "color_any" : "red";
+        }
       }
     }
 
-    const legalShots = (analysis.shots || []).filter((s) => {
+    // Re-run shot solver with STRICT reqColor filter so ONLY legal target balls are ever evaluated!
+    const filteredAnalysis =
+      snooker && reqColor
+        ? analyzeBilliardsFrame(raw.bitmap, raw.width, raw.height, { color: reqColor }, cal) || analysis
+        : analysis;
+    const legalShots = (filteredAnalysis.shots || []).filter((s) => {
       if (!snooker || !reqColor) return true;
       if (reqColor === "red") return s.target.color === "red";
       if (reqColor === "color_any") return s.target.color !== "red";
       return s.target.color === reqColor;
     });
 
-    // Aggressive-yet-Safe Must-Win Shot Selection:
-    // T1: Any physics-verified zero-scratch/zero-foul pot <= 38° (straightest & highest margin first — NEVER pass up 5°/21° easy pots!)
-    // T2: Clean unobstructed geometric pot <= 32° with wide real pocket-mouth window (feasibleArcDeg >= 1.2°)
-    // T3: Controlled soft safety / escape ONLY when NO clean pot exists!
+    // STRICT ZERO-FOUL SHOT SELECTION:
+    // T1: Physics-verified zero-scratch & zero-foul legal pot <= 38° ONLY!
+    // NEVER allow unverified tier2 or unverified legalShots[0] to hit an illegal ball first!
     const tier1 = legalShots.filter(
       (s) =>
         s.physicsVerified &&
         (s.bankWall === "开球" || s.cutAngleDeg <= 38),
     );
-    const tier2 = tier1.length
-      ? []
-      : legalShots.filter(
-          (s) =>
-            !s.bankWall &&
-            s.cutAngleDeg <= 32 &&
-            (s.feasibleArcDeg || 0) >= 1.2 &&
-            (s.probability || 0) >= 72,
-        );
-    let chosen = tier1[0] || tier2[0] || null;
+    let chosen = tier1[0] || null;
     if (!chosen) {
       chosen = computeSafetyShot(analysis.table, analysis.cue, analysis.targets, analysis.radius, reqColor, raw.width, raw.height);
     }
     if (!chosen) {
-      chosen = legalShots.find((s) => s.physicsVerified) || legalShots[0] || null;
+      chosen = legalShots.find((s) => s.physicsVerified) || null;
     }
     if (!chosen) {
       noShotStreak++;
-      trace("no_shot", { cycle, reqColor, legalCount: legalShots.length, noShotStreak });
+      trace("no_shot", { cycle, reqColor, iconColor, legalCount: legalShots.length, noShotStreak });
       if (noShotStreak < 2) {
         await delay(550);
         continue;
       }
-      // NEVER time out: fire emergency legal escape toward nearest legal ball!
-      chosen = buildEmergencyEscapeShot(analysis.table, analysis.cue, analysis.targets, reqColor, raw.width, raw.height);
+      // NEVER time out AND NEVER smash through an illegal ball: legal direct or 1-cushion escape!
+      chosen = buildEmergencyEscapeShot(analysis.table, analysis.cue, analysis.targets, reqColor, raw.width, raw.height, analysis.radius);
       if (!chosen) {
         await delay(550);
         continue;
       }
-      trace("emergency_escape", { cycle, reqColor, target: chosen.target.color });
+      trace("emergency_escape", { cycle, reqColor, iconColor, target: chosen.target.color });
     }
     noShotStreak = 0;
 

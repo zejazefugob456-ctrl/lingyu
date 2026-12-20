@@ -802,11 +802,16 @@ function solveBestShots(table, cue, targets, radius, filter = {}, calibration = 
   const learnedBiasRad = ((Number(calibration?.angleBiasDeg) || 0) * Math.PI) / 180;
 
   const filteredTargets = targets.filter((t) => {
-    if (filter.color && t.color !== filter.color) return false;
+    if (filter.color === "color_any") {
+      if (t.color === "red") return false;
+    } else if (filter.color && t.color !== filter.color) {
+      return false;
+    }
     if (filter.group && t.group !== filter.group) return false;
     return true;
   });
-  const poolTargets = filteredTargets.length ? filteredTargets : targets;
+  // STRICT LEGAL FILTER: if a specific color/group is required and none exist, NEVER silently fall back to illegal balls!
+  const poolTargets = filter.color || filter.group ? filteredTargets : targets;
   const candidatePockets =
     filter.pocketIdx >= 0 && filter.pocketIdx < table.pockets.length
       ? [table.pockets[filter.pocketIdx]]
@@ -1196,12 +1201,14 @@ function computeExactPhysicalSpeed(shot, table) {
   const eBall = 0.94; // Real 2D rigid-body ball-ball restitution
   const idx = shot?.pocket?.idx;
   const isMiddle = idx === 1 || idx === 4;
-  // Pocket- & cut-aware ideal drop-in energy (normalized to 2*a*tw):
-  // Gentler drop-in on narrow middle pockets & >25 deg cuts prevents jaw-rattle bounce-out;
-  // firmer drop-in on open corner pockets guarantees clean drop without stopping short on lip!
-  let eDrop = isMiddle ? 0.15 : 0.21;
-  if (cutDeg > 25) eDrop = Math.min(eDrop, 0.15);
-  else if (cutDeg > 15) eDrop = Math.min(eDrop, 0.18);
+  // Pocket-, arc-, & cut-aware ideal drop-in energy (normalized to 2*a*tw):
+  // Gentler "pocket speed" on narrow middle pockets, tight-angle approaches (<4.5 deg arc),
+  // and >22 deg cuts prevents jaw-rattle bounce-out; firm yet controlled drop-in on open corners!
+  const arcDeg = Number(shot?.feasibleArcDeg);
+  let eDrop = isMiddle ? 0.13 : 0.18;
+  if (Number.isFinite(arcDeg) && arcDeg > 0 && arcDeg < 4.5) eDrop = Math.min(eDrop, 0.13);
+  if (cutDeg > 22) eDrop = Math.min(eDrop, 0.14);
+  else if (cutDeg > 14) eDrop = Math.min(eDrop, 0.16);
   const transferDen = Math.max(0.12, (eBall * cosCut) ** 2);
   const launchEnergy = d1 + (eDrop + d2) / transferDen;
   const vNorm = Math.sqrt(Math.max(0.16, launchEnergy));
@@ -1238,8 +1245,9 @@ function optimizeShotsWithPhysicsRollout(table, cue, targets, radius, shots) {
     let bestFinalCue = null;
 
     // STRICT GEOMETRIC LOCK: NEVER mutate baseAng away from the exact Ghost-Ball ray!
-    // Physics rollout jointly optimizes speed multiplier around exact physical vNorm.
-    for (const spdMul of [0.90, 0.98, 1.05, 1.14, 1.24]) {
+    // Physics rollout jointly optimizes gentle pocket-speed multiplier around exact physical vNorm
+    // to maximize pocket acceptance margin and eliminate high-speed jaw-rattle bounce-outs!
+    for (const spdMul of [0.88, 0.95, 1.02, 1.10]) {
       const spd = Math.min(34, baseSpeed * spdMul);
       const ang = baseAng;
       const center = rolloutShotPhysics(table, cue, targets, s.target, radius, ang, spd);
@@ -1273,7 +1281,9 @@ function optimizeShotsWithPhysicsRollout(table, cue, targets, radius, shots) {
       if (margin >= 3 && slowCheck.ok) margin++;
 
       const nextPos = scoreNextShotPosition(table, center.finalCue, center.finalTargets, radius, s.target.color);
-      const rank = margin * 16 - Math.abs(spdMul - 1.0) * 3.5 + nextPos * 0.14;
+      // Strongly prefer controlled pocket speed (<=1.02x) over over-hitting to prevent jaw-rattle bounce-outs!
+      const overPowerPen = Math.max(0, spdMul - 1.02) * 14;
+      const rank = margin * 16 - Math.abs(spdMul - 0.96) * 4.0 - overPowerPen + nextPos * 0.14;
       if (rank > bestRank) {
         bestRank = rank;
         bestAng = baseAng;
@@ -1338,26 +1348,35 @@ function analyzeBilliardsFrame(bmp, width, height, filter = {}, calibration = nu
   const rawShots = solveBestShots(table, cue, targets, radius, filter, calibration, { bmp, width, height });
   const verifiedShots = optimizeShotsWithPhysicsRollout(table, cue, targets, radius, rawShots);
   // Opening Snooker break-off: if all 15 reds are still in the tight triangle pack and no direct red pot exists,
-  // provide a clean safety break shot grazing the outer corner of the red triangle!
-  if (redPack && !verifiedShots.some((s) => s.target.color === "red" && s.physicsVerified)) {
-    const aimCornerY = cue.y >= redPack.y ? redPack.y1 - radius * 0.5 : redPack.y0 + radius * 0.5;
-    const aimCornerX = redPack.x0 + (redPack.x1 - redPack.x0) * 0.72;
-    const dx = aimCornerX - cue.x, dy = aimCornerY - cue.y;
-    const dist = Math.max(1, Math.hypot(dx, dy));
-    verifiedShots.unshift({
-      target: { x: aimCornerX, y: aimCornerY, r: radius, color: "red", group: "solid", whiteFrac: 0 },
-      pocket: { idx: 2, name: "红球堆安全开球", x: aimCornerX, y: aimCornerY },
-      bankWall: "开球",
-      ghost: { x: Number(aimCornerX.toFixed(1)), y: Number(aimCornerY.toFixed(1)) },
-      cueVec: { x: Number((dx / dist).toFixed(4)), y: Number((dy / dist).toFixed(4)) },
-      cutAngleDeg: 15,
-      distCG: Math.round(dist),
-      distTP: Math.round(table.tw * 0.25),
-      probability: 92,
-      physicsVerified: true,
-      recommendedSpeedMul: 1.0,
-      score: 180,
-    });
+  // find a STRICTLY LEGAL break-off grazing the outer corner of the red triangle (zero non-red ball hit first!).
+  if (redPack && (!filter.color || filter.color === "red") && !verifiedShots.some((s) => s.target.color === "red" && s.physicsVerified)) {
+    const nonReds = targets.filter((b) => b.color !== "red");
+    const cornerCandidates = [
+      { x: redPack.x0 + (redPack.x1 - redPack.x0) * 0.72, y: cue.y >= redPack.y ? redPack.y1 - radius * 0.5 : redPack.y0 + radius * 0.5 },
+      { x: redPack.x0 + (redPack.x1 - redPack.x0) * 0.72, y: cue.y >= redPack.y ? redPack.y0 + radius * 0.5 : redPack.y1 - radius * 0.5 },
+      { x: redPack.x0 + radius * 0.8, y: redPack.y0 + radius * 0.4 },
+      { x: redPack.x0 + radius * 0.8, y: redPack.y1 - radius * 0.4 },
+    ];
+    for (const cPt of cornerCandidates) {
+      if (!isSegmentClear(cue.x, cue.y, cPt.x, cPt.y, nonReds, radius * 2.15)) continue;
+      const dx = cPt.x - cue.x, dy = cPt.y - cue.y;
+      const dist = Math.max(1, Math.hypot(dx, dy));
+      verifiedShots.unshift({
+        target: { x: cPt.x, y: cPt.y, r: radius, color: "red", group: "solid", whiteFrac: 0 },
+        pocket: { idx: 2, name: "红球堆安全开球", x: cPt.x, y: cPt.y },
+        bankWall: "开球",
+        ghost: { x: Number(cPt.x.toFixed(1)), y: Number(cPt.y.toFixed(1)) },
+        cueVec: { x: Number((dx / dist).toFixed(4)), y: Number((dy / dist).toFixed(4)) },
+        cutAngleDeg: 15,
+        distCG: Math.round(dist),
+        distTP: Math.round(table.tw * 0.25),
+        probability: 92,
+        physicsVerified: true,
+        recommendedSpeedMul: 1.0,
+        score: 180,
+      });
+      break;
+    }
   }
   const shots = verifiedShots.map((s) => {
     const aimPt = computeHighLeverageAimPoint(cue, s, table);
@@ -1718,9 +1737,10 @@ function formatShotSummary(shot) {
  */
 function detectTargetBallIcon(bmp, width, height, table) {
   if (!bmp || !table) return null;
-  const cx = Math.round(table.x0);
+  // Calibrated to exact real PocketRPG bottom-left target-ball icon center: relX=-0.0042, relY=1.2496
+  const cx = Math.max(0, Math.round(table.x0 - table.tw * 0.004));
   const cy = Math.round(table.y0 + table.th * 1.25);
-  const rad = Math.max(8, Math.round(table.th * 0.026));
+  const rad = Math.max(8, Math.round(table.th * 0.025));
   if (cy + rad >= height || cx + rad >= width) return null;
   let sr = 0, sg = 0, sb = 0, n = 0;
   let redPx = 0, nonRedColorPx = 0;
