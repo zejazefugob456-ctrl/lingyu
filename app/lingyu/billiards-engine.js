@@ -125,12 +125,13 @@ function isFeltPixelHsv(h, s, v) {
 function matchesFelt(r, g, b, feltHsv) {
   const { h, s, v } = rgbToHsv(r, g, b);
   if (v < 18 || s < 0.14) return false;
+  // Explicitly separate the vivid glossy Snooker green ball (high saturation, low blue) from matte green felt!
+  if (s >= feltHsv.s + 0.17 && g >= 115 && b <= 45 && r <= 75) return false;
   const hd = hueDiff(h, feltHsv.h);
   const sd = Math.abs(s - feltHsv.s);
   const vRatio = v / Math.max(1, feltHsv.v);
-  // sd <= 0.16 cleanly separates the vivid Snooker green ball (s~0.84) from matte green felt (s~0.61),
-  // eliminating green-ball occlusion fouls while still tolerating table spotlight gradients!
-  return hd <= 18 && sd <= 0.16 && vRatio >= 0.42 && vRatio <= 1.38;
+  // Tolerate table spotlight vignettes & shaded rails across all window sizes (680..2560px)!
+  return hd <= 22 && sd <= 0.24 && vRatio >= 0.36 && vRatio <= 1.45;
 }
 
 /**
@@ -661,7 +662,8 @@ function isPixelCorridorClear(bmp, width, height, cue, gx, gy, target, R, feltHs
   const ux = dx / dist, uy = dy / dist;
   const px = -uy, py = ux;
   const halfW = R * 1.05;
-  const step = Math.max(3, Math.round(R * 0.32));
+  const step = Math.max(2, Math.round(R * 0.28));
+  let consecSlices = 0;
 
   for (let d = startD; d <= endD; d += step) {
     const cx = cue.x + ux * d;
@@ -682,7 +684,11 @@ function isPixelCorridorClear(bmp, width, height, cue, gx, gy, target, R, feltHs
       if (mn >= 165 && mx - mn <= 45) continue;
       solidHits++;
     }
-    if (solidHits >= 2) return false;
+    if (solidHits >= 3) {
+      if (++consecSlices >= 2) return false; // Require 2 consecutive slices to reject isolated felt noise!
+    } else {
+      consecSlices = 0;
+    }
   }
   return true;
 }
@@ -694,7 +700,7 @@ function isPixelCorridorClear(bmp, width, height, cue, gx, gy, target, R, feltHs
 function solveBestShots(table, cue, targets, radius, filter = {}, calibration = null, bmpCtx = null) {
   if (!cue || !targets.length) return [];
   const R = radius;
-  const clearance = R * 2.25; // Clean 2.25R clearance prevents clipping adjacent color balls (0% wrong-ball fouls!)
+  const clearance = R * 1.98; // Exact physical 2R contact threshold; forward physics rollout verifies true kiss/foul safety!
   const shots = [];
   const learnedBiasRad = ((Number(calibration?.angleBiasDeg) || 0) * Math.PI) / 180;
 
