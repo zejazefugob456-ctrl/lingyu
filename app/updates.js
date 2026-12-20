@@ -13,9 +13,10 @@ const path = require("node:path");
 const REPO = "zejazefugob456-ctrl/lingyu";
 const RELEASE_PAGE = `https://github.com/${REPO}/releases/latest`;
 const MANIFEST_URLS = [
+  `https://gh.llkk.cc/https://github.com/${REPO}/releases/latest/download/update-manifest.json`,
+  `https://gh-proxy.com/https://github.com/${REPO}/releases/latest/download/update-manifest.json`,
   `https://github.com/${REPO}/releases/latest/download/update-manifest.json`,
   `https://ghfast.top/https://github.com/${REPO}/releases/latest/download/update-manifest.json`,
-  `https://gh-proxy.com/https://github.com/${REPO}/releases/latest/download/update-manifest.json`,
 ];
 const CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
 
@@ -97,10 +98,25 @@ async function fetchWithFallback(urls, request = defaultRequest(), timeoutMs = 1
   throw lastErr || Error("Update server unreachable.");
 }
 
-async function fetchFastest(urls, request = defaultRequest(), timeoutMs = 12000) {
+async function fetchFastestJson(urls, request = defaultRequest(), timeoutMs = 12000) {
   // If a custom mock request is passed (e.g. unit test), preserve deterministic sequential fallback
   if (request !== fetch && !request._isElectronNet) {
-    return fetchWithFallback(urls, request, timeoutMs);
+    let lastErr;
+    for (const url of urls) {
+      try {
+        const res = await request(url, {
+          headers: { "User-Agent": "Lingyu-Updater" },
+          signal: AbortSignal.timeout(timeoutMs),
+        });
+        if (!res.ok) { lastErr = Error("HTTP " + res.status); continue; }
+        const json = await res.json();
+        if (json && typeof json.version === "string") return json;
+        lastErr = Error("Invalid manifest JSON");
+      } catch (e) {
+        lastErr = e;
+      }
+    }
+    throw lastErr || Error("Update server unreachable.");
   }
   const attempts = urls.map(async (url) => {
     const res = await request(url, {
@@ -108,7 +124,9 @@ async function fetchFastest(urls, request = defaultRequest(), timeoutMs = 12000)
       signal: AbortSignal.timeout(timeoutMs),
     });
     if (!res.ok) throw Error("HTTP " + res.status);
-    return res;
+    const json = await res.json();
+    if (!json || typeof json.version !== "string") throw Error("Invalid manifest JSON");
+    return json;
   });
   return Promise.any(attempts);
 }
@@ -177,8 +195,7 @@ class Updates {
   }
 
   async latest() {
-    const res = await fetchFastest(MANIFEST_URLS, this.request, 12000);
-    const json = await res.json();
+    const json = await fetchFastestJson(MANIFEST_URLS, this.request, 12000);
     return findUpdate(this.currentVersion, json);
   }
 
@@ -215,13 +232,15 @@ class Updates {
           if (go) await this.restart();
         }
         return found;
-      } catch {
+      } catch (err) {
         this.opts.progress?.("", undefined);
         if (manual) {
-          await this.opts.ask?.({
+          const openPage = await this.opts.ask?.({
             title: "检查更新失败",
-            text: "暂时无法连接灵驭更新通道，请稍后再试。",
+            text: "暂时无法连接灵驭更新通道（请检查网络或稍后再试），也可以直接前往 GitHub 发布页下载最新版。",
+            action: "打开下载页",
           });
+          if (openPage) this.page();
         }
         return null;
       }
@@ -233,17 +252,30 @@ class Updates {
 
   async download(update) {
     const urls = [
+      `https://gh.llkk.cc/${update.asarUrl}`,
+      `https://gh-proxy.com/${update.asarUrl}`,
       update.asarUrl,
       `https://ghfast.top/${update.asarUrl}`,
-      `https://gh-proxy.com/${update.asarUrl}`,
     ];
-    const res = await fetchWithFallback(urls, this.request, 90000);
-    const buf = Buffer.from(await res.arrayBuffer());
-    verifyManifest(buf, update.sha256);
-    const staged = path.join(os.tmpdir(), `lingyu-ota-${update.version}.asar`);
-    fs.writeFileSync(staged, buf);
-    this.stagedPath = staged;
-    return staged;
+    let lastErr;
+    for (const url of urls) {
+      try {
+        const res = await this.request(url, {
+          headers: { "User-Agent": "Lingyu-Updater" },
+          signal: AbortSignal.timeout(45000),
+        });
+        if (!res.ok) { lastErr = Error("HTTP " + res.status); continue; }
+        const buf = Buffer.from(await res.arrayBuffer());
+        verifyManifest(buf, update.sha256);
+        const staged = path.join(os.tmpdir(), `lingyu-ota-${update.version}.asar`);
+        fs.writeFileSync(staged, buf);
+        this.stagedPath = staged;
+        return staged;
+      } catch (e) {
+        lastErr = e;
+      }
+    }
+    throw lastErr || Error("All update mirrors failed.");
   }
 
   async restart() {
