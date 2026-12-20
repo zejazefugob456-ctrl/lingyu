@@ -340,6 +340,12 @@ function findBestInputBox(items, preferSearch = false) {
   return best;
 }
 
+function isSemanticIntentCandidate(input) {
+  const clean = String(input || "").trim();
+  if (!clean || clean.length > 90) return false;
+  return DIRECT_SEMANTIC_CLICK_RE.test(clean) || DIRECT_SEMANTIC_SEARCH_RE.test(clean);
+}
+
 /**
  * Resolve a natural-language utterance directly against a live UIA snapshot (0ms RAM lookup, 0 Token).
  * Returns null if not confidently resolvable, or { kind, actions, label, target }.
@@ -432,11 +438,16 @@ class SemanticRadar {
     this._scriptPath = "";
     this._worker = null;
     this._ready = null;
+    this._isReady = false;
     this._queue = Promise.resolve();
     this._idleTimer = null;
     this._cachedSnap = null;
     this._cachedAt = 0;
     this._inflightPreScan = null;
+  }
+
+  isReady() {
+    return Boolean(this._isReady && this._worker && !this._worker.killed);
   }
 
   _ensureScript() {
@@ -460,6 +471,7 @@ class SemanticRadar {
       if (this._worker === child) {
         this._worker = null;
         this._ready = null;
+        this._isReady = false;
       }
     });
     this._ready = new Promise((resolve, reject) => {
@@ -473,6 +485,7 @@ class SemanticRadar {
         if (buf.includes("__RADAR_READY__")) {
           clearTimeout(timer);
           child.stdout.off("data", onData);
+          this._isReady = true;
           resolve(child);
         }
       };
@@ -545,9 +558,10 @@ class SemanticRadar {
 
   /**
    * Speculative background scan triggered the moment speech starts.
+   * NEVER starts cold compilation synchronously on the hot path.
    */
   preScan() {
-    if (process.platform !== "win32") return Promise.resolve(null);
+    if (process.platform !== "win32" || !this.isReady()) return Promise.resolve(null);
     if (this._inflightPreScan) return this._inflightPreScan;
     this._inflightPreScan = this.scan(true).finally(() => {
       this._inflightPreScan = null;
@@ -557,16 +571,21 @@ class SemanticRadar {
 
   /**
    * Get a fresh UIA snapshot. Reuses speculative pre-scan if < maxAgeMs old (0ms latency!).
+   * CRITICAL: Never blocks waiting for cold C# worker startup — returns null in 0.001ms if not ready!
    */
   async scan(force = false, maxAgeMs = 1800) {
     if (process.platform !== "win32") return null;
     if (!force && this._cachedSnap && Date.now() - this._cachedAt < maxAgeMs) {
       return this._cachedSnap;
     }
+    if (!this.isReady()) {
+      setTimeout(() => this.warmup(), 0).unref?.();
+      return null;
+    }
     if (!force && this._inflightPreScan) {
       return this._inflightPreScan;
     }
-    const snap = await this._send(`SCAN ${process.pid} 64 140`, 500);
+    const snap = await this._send(`SCAN ${process.pid} 48 110`, 220);
     if (snap && Array.isArray(snap.items)) {
       this._cachedSnap = snap;
       this._cachedAt = Date.now();
@@ -579,9 +598,9 @@ class SemanticRadar {
    * Capture Semantic UIA Anchor ({ name, role }) at normalized 0..1000 coordinates (~4ms).
    */
   async anchorAt(nx, ny) {
-    if (process.platform !== "win32") return null;
+    if (process.platform !== "win32" || !this.isReady()) return null;
     if (!Number.isFinite(nx) || !Number.isFinite(ny)) return null;
-    return this._send(`AT ${nx} ${ny}`, 250);
+    return this._send(`AT ${nx} ${ny}`, 160);
   }
 
   invalidate() {
@@ -592,6 +611,7 @@ class SemanticRadar {
   close() {
     clearTimeout(this._idleTimer);
     this._idleTimer = null;
+    this._isReady = false;
     if (this._worker) {
       try { this._worker.stdin.write("__EXIT__\n"); } catch {}
       try { this._worker.kill(); } catch {}
@@ -603,6 +623,7 @@ class SemanticRadar {
 
 module.exports = {
   SemanticRadar,
+  isSemanticIntentCandidate,
   matchSemanticControl,
   findBestInputBox,
   resolveSemanticIntent,

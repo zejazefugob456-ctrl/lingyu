@@ -122,6 +122,7 @@ const {
 } = require("./lingyu/workflow-engine");
 const {
   SemanticRadar,
+  isSemanticIntentCandidate,
   resolveSemanticIntent,
   formatSemanticMapForLLM,
 } = require("./lingyu/semantic-radar");
@@ -2011,6 +2012,7 @@ function connect() {
       (actionCache ??= new ActionCache(path.join(app.getPath("userData"), "action-cache.json"))).clear();
       (sequenceCache ??= new SequenceCache(path.join(app.getPath("userData"), "sequence-cache.json"), actionCache)).clear();
     },
+    hasSequence: (text) => sequenceCache?.hasKey(text) ?? false,
     matchSequence: (text, url, semSnap) => (sequenceCache ??= new SequenceCache(path.join(app.getPath("userData"), "sequence-cache.json"), actionCache)).match(text, url, semSnap),
     verifySeqStep: (step, url, semSnap) => sequenceCache?.verifyStep(step, url, semSnap) ?? false,
     rememberSequence: (text, steps) => (guard.unverified || guard.unverifiedClick) ? false : sequenceCache?.remember(text, steps),
@@ -3052,7 +3054,8 @@ async function runSavedLingyuWorkflow(wf) {
 
 async function trySemanticDirect(input) {
   if (process.platform !== "win32") return null;
-  if (!input || shortcuts.match(input, config.language)) return null;
+  if (!input || !isSemanticIntentCandidate(input) || !semanticRadar.isReady()) return null;
+  if (shortcuts.match(input, config.language)) return null;
   try {
     const t0 = Date.now();
     const snap = await semanticRadar.scan(false, 1800);

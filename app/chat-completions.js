@@ -144,6 +144,20 @@ class ChatCompletions {
         if (turn.signal.aborted) return;
         if (!text) return noTranscript(this);
         this.partial?.(text);
+        const step = this.shortcuts.match(text, this.language);
+        const numbered = this.numbers?.(text);
+        if (numbered) {
+          const result = await numbered;
+          if (!turn.signal.aborted) this.done(result);
+          return;
+        }
+        if (step) {
+          const result = await this.act(validate([step]), true);
+          if (turn.signal.aborted) return;
+          this.shortcuts.completed(step);
+          this.done(result || "Done · " + text);
+          return;
+        }
         const workflow = this.workflow?.(text);
         if (workflow) {
           const result = await workflow;
@@ -170,20 +184,6 @@ class ChatCompletions {
             this.done(ocrDone);
             return;
           }
-        }
-        const step = this.shortcuts.match(text, this.language);
-        const numbered = this.numbers?.(text);
-        if (numbered) {
-          const result = await numbered;
-          if (!turn.signal.aborted) this.done(result);
-          return;
-        }
-        if (step) {
-          const result = await this.act(validate([step]), true);
-          if (turn.signal.aborted) return;
-          this.shortcuts.completed(step);
-          this.done(result || "Done · " + text);
-          return;
         }
         if (this.point && (await this.point(text))) {
           if (!turn.signal.aborted) this.done("Marked");

@@ -140,6 +140,10 @@ class SequenceCache {
     }
     return false;
   }
+  hasKey(text) {
+    const key = normalizeSeqKey(text);
+    return Boolean(key && this.entries.has(key));
+  }
   // Instant (~0.2 ms) Step-0 gate: checks pixel patch first, then live Semantic Anchor fallback.
   match(text, frameUrl, semanticSnap = null) {
     const key = normalizeSeqKey(text);

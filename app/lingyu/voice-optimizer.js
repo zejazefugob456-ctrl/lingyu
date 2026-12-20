@@ -21,13 +21,13 @@ const EMERGENCY_STOP_RE =
 const ATOMIC_FAST_RE =
   /^(?:停|停下|停止|住手|别点了|不出|不要|要不起|过|过了|过牌|出牌|打出去|管上|压死|提示|托管|取消托管|解除托管|静音|取消静音|返回桌面|最小化|最大化|刷新|复制|粘贴|撤回|保存|截屏|暂停|播放|下一首|上一首|继续任务|断点续跑|结束录制|校准球桌|检测球桌|瞄准|桌球瞄准|自动打|打这杆|打球|打进|击球|出杆|轻推|中力打|大力打|微调左|微调右|分析球局)[。！!,.，]*$/i;
 
-// Trailing continuation cues: user is mid-breath in a compound/workflow sentence -> extend pauseLimit!
+// Trailing continuation cues: ONLY explicit conjunctions/commas so short complete commands never stall!
 const CONTINUATION_TAIL_RE =
-  /(?:然后再?|然后|接着|之后|随后|并且|顺便|或者|以及|如果|要是|先把|再把|再去|再帮我|帮我|给我|请你?|把|打开|启动|关闭|切到|切换|点击|点一下|双击|右键|输入|打字|搜索|查找|等待|等出现|保存工作流|运行工作流|录制工作流|新建技能|，|,|、|；|;)$/;
+  /(?:然后再?|然后|接着|之后|随后|并且|顺便|或者|以及|如果|要是|，|,|、|；|;)$/;
 
-// Spoken self-correction markers: keep ONLY the corrected clause after the marker
+// Spoken self-correction markers: ONLY unambiguous repair phrases (never mangle normal "换成/不是/改一下"!)
 const SELF_CORRECT_RE =
-  /^.+?(?:[，,\s]*(?:不对|不是|说错了|重说|算了改|改成|换成|改一下|不不不|等等不对|应该是|我的意思是)[，,：:\s]*)(.+)$/;
+  /^.+?(?:[，,\s]*(?:不对|说错了|重说|不不不|等等不对|算了改)[，,：:\s]+)(.+)$/;
 
 // High-frequency Chinese ASR homophone repairs for desktop commands & workflows
 const HOMOPHONE_FIXES = [
@@ -88,14 +88,14 @@ function cleanVoiceTranscript(raw) {
  * - Normal longer commands -> 12 blocks (240ms)
  * - Mid-breath continuation tail ("打开微信，然后…") -> 28 blocks (560ms!)
  */
-function computeAdaptivePauseBlocks(voicedBlocks, latestPartial, defaultPauseBlocks = 12) {
+function computeAdaptivePauseBlocks(voicedBlocks, latestPartial, defaultPauseBlocks = 10) {
   const clean = typeof latestPartial === "string" ? latestPartial.trim() : "";
   if (clean) {
     if (ATOMIC_FAST_RE.test(clean)) return 7; // 140ms ultra-fast reflex!
-    if (CONTINUATION_TAIL_RE.test(clean)) return 28; // 560ms breath window!
+    if (CONTINUATION_TAIL_RE.test(clean)) return 22; // 440ms breath window on explicit conjunctions
   }
   if ((voicedBlocks || 0) <= 35) return 9; // 180ms crisp short command
-  return Math.max(12, Math.min(16, defaultPauseBlocks));
+  return Math.max(10, Math.min(12, defaultPauseBlocks));
 }
 
 function isEmergencyStop(text) {

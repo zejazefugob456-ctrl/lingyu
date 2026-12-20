@@ -526,6 +526,25 @@ class Subscription {
       audio = null;
     }
     if (!audio && typeof text === "string" && text.trim()) {
+      // STRICT FASTEST-FIRST ORDER: 0.01ms shortcuts -> 3ms window focus -> 0.05ms workflow -> 0.18ms cache -> UIA/OCR
+      const step = this.shortcuts?.match(text, this.language);
+      const numbered = this.numbers?.(text);
+      if (numbered) {
+        const result = await numbered;
+        if (!this.closed && g === this.generation) this.done(result);
+        return;
+      }
+      if (/^(?:清空|清除)(?:动作|点击)?记忆[。！.!]?$/.test(text.trim())) {
+        this.clearMemory?.();
+        return this.done("已清空记忆");
+      }
+      if (navigation(step)) {
+        const result = await this.act(validate([step]), true);
+        if (this.closed || g !== this.generation) return;
+        this.shortcuts?.completed(step);
+        return this.done(result || "Done · " + text);
+      }
+      if (this._tryFocusWindow(text)) return;
       const workflow = this.workflow?.(text);
       if (workflow) {
         const result = await workflow;
@@ -549,24 +568,6 @@ class Subscription {
         if (this.closed || g !== this.generation) return;
         if (ocrDone) return this.done(ocrDone);
       }
-      const step = this.shortcuts?.match(text, this.language);
-      const numbered = this.numbers?.(text);
-      if (numbered) {
-        const result = await numbered;
-        if (!this.closed && g === this.generation) this.done(result);
-        return;
-      }
-      if (/^(?:清空|清除)(?:动作|点击)?记忆[。！.!]?$/.test(text.trim())) {
-        this.clearMemory?.();
-        return this.done("已清空记忆");
-      }
-      if (navigation(step)) {
-        const result = await this.act(validate([step]), true);
-        if (this.closed || g !== this.generation) return;
-        this.shortcuts?.completed(step);
-        return this.done(result || "Done · " + text);
-      }
-      if (this._tryFocusWindow(text)) return;
       if (this.recall) {
         const snap = localShotPromise ? await localShotPromise : await this.frame().catch(() => "");
         if (this.closed || g !== this.generation) return;
@@ -603,8 +604,9 @@ class Subscription {
           if (this.closed || g !== this.generation) return;
           return this.done(result || "秒执行 · " + text);
         }
-        const semSnap0 = await this.semanticScan?.(false).catch(() => null);
-        const seq = snap && this.matchSequence?.(text, snap, semSnap0);
+        const hasSeq = this.hasSequence?.(text);
+        const semSnap0 = hasSeq ? await this.semanticScan?.(false).catch(() => null) : null;
+        const seq = hasSeq && snap && this.matchSequence?.(text, snap, semSnap0);
         if (seq) {
           const doneDesc = [];
           let failedAt = -1;
@@ -937,15 +939,19 @@ class Subscription {
         const nonWait = steps.filter((s) => s && s.action !== "wait");
         if (nonWait.length === 1 && active.seqSteps.length < 16) {
           const singleAct = nonWait[0];
-          const anchor = (Number.isFinite(singleAct.x) && Number.isFinite(singleAct.y) && this.semanticAnchorAt)
-            ? await this.semanticAnchorAt(singleAct.x, singleAct.y).catch(() => null)
-            : null;
-          active.seqSteps.push({
+          const stepEntry = {
             act: singleAct,
             frameUrl: active.stepFrameUrl,
             elapsedMs: Math.round(nowMs - (active.lastStepAt || nowMs)),
-            anchor,
-          });
+            anchor: null,
+          };
+          active.seqSteps.push(stepEntry);
+          // Capture Semantic Anchor asynchronously in background (0.000ms hot-path blocking!)
+          if (Number.isFinite(singleAct.x) && Number.isFinite(singleAct.y) && this.semanticAnchorAt) {
+            this.semanticAnchorAt(singleAct.x, singleAct.y)
+              .then((a) => { if (a) stepEntry.anchor = a; })
+              .catch(() => {});
+          }
         } else if (nonWait.length > 1) {
           active.seqDirty = true; // only memorize clean 1-step-per-frame transitions so each has a verified pixel anchor
         }

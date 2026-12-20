@@ -46,7 +46,7 @@ class Speech {
     this.reset();
   }
   useLocalTranscription(recognize, onPartial, onEmergencyStop) {
-    this.pauseBlocks = 12;
+    this.pauseBlocks = 10;
     this.recognize = recognize;
     this.onPartial = onPartial;
     if (typeof onEmergencyStop === "function") this.onEmergencyStop = onEmergencyStop;
