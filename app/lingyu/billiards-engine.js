@@ -1428,20 +1428,21 @@ function detectTargetBallIcon(bmp, width, height, table) {
   if (!bmp || !table) return null;
   const cx = Math.round(table.x0);
   const cy = Math.round(table.y0 + table.th * 1.25);
-  const rad = Math.max(6, Math.round(table.th * 0.025));
-  if (cy + rad >= height || cx - rad < 0 || cx + rad >= width) return null;
+  const rad = Math.max(8, Math.round(table.th * 0.026));
+  if (cy + rad >= height || cx + rad >= width) return null;
   let sr = 0, sg = 0, sb = 0, n = 0;
-  for (let y = cy - rad; y <= cy + rad; y += 2) {
+  for (let y = Math.max(0, cy - rad); y <= Math.min(height - 1, cy + rad); y += 2) {
     const row = y * width * 4;
-    for (let x = cx - rad; x <= cx + rad; x += 2) {
+    for (let x = Math.max(0, cx - rad); x <= Math.min(width - 1, cx + rad); x += 2) {
       const o = row + x * 4;
       const b = bmp[o], g = bmp[o + 1], r = bmp[o + 2];
-      // Ignore dark UI background pixels
-      if (r < 42 && g < 42 && b < 42) continue;
+      // Ignore dark gray/black UI background pixels
+      const mx = Math.max(r, g, b), mn = Math.min(r, g, b);
+      if (mx < 70 || mx - mn < 25) continue;
       sr += r; sg += g; sb += b; n++;
     }
   }
-  if (n < 6) return null;
+  if (n < 5) return null;
   const c = classifyBallColor(sr / n, sg / n, sb / n, 0);
   return ["red", "yellow", "green", "brown", "blue", "pink", "black"].includes(c) ? c : null;
 }

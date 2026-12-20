@@ -289,7 +289,12 @@ function windows() {
         const hwnd = active();
         if (!hwnd) return "";
         const n = getWinText(hwnd, _txtBuf, 256);
-        return n > 0 ? _txtBuf.toString("utf16le", 0, n * 2).trim() : "";
+        const title = n > 0 ? _txtBuf.toString("utf16le", 0, n * 2).trim() : "";
+        if (title) return title;
+        // QQ 2D Billiards (桌Q角色版) runs as a borderless blank-title #32770 window under PocketRPG.exe!
+        const exe = getWindowExeLower(hwnd);
+        if (exe.endsWith("\\pocketrpg.exe")) return "QQ 2D桌球(PocketRPG)";
+        return "";
       } catch {
         return "";
       }

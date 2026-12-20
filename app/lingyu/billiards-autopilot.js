@@ -79,8 +79,19 @@ async function runBilliardsAutopilot({
     const snooker = isSnookerFrame(analysis.targets, title, analysis.redPack);
     const feedback = learner.observeFrame(analysis, raw.width, raw.height, title, snooker);
 
-    // 2. D-Zone / Ball-in-Hand placement when white cue ball is not yet on the table
-    if (!analysis.cue) {
+    // 2. D-Zone / Ball-in-Hand placement:
+    // In QQ 2D Snooker (PocketRPG), during opening Ball-in-Hand the white ball is ALREADY shown
+    // at the leftmost tip of the D-zone (~ x0 + 0.140*tw, midY) until clicked to confirm!
+    const t = analysis.table;
+    const atDefaultDZoneSpawn =
+      snooker &&
+      placements === 0 &&
+      analysis.cue &&
+      analysis.redPack &&
+      Math.abs(analysis.cue.x - (t.x0 + t.tw * 0.14)) < analysis.radius * 1.4 &&
+      Math.abs(analysis.cue.y - (t.y0 + t.th * 0.5)) < analysis.radius * 1.4;
+
+    if (!analysis.cue || atDefaultDZoneSpawn) {
       const place = solveBestCuePlacement(
         analysis.table,
         analysis.targets,
@@ -91,7 +102,7 @@ async function runBilliardsAutopilot({
       );
       if (place) {
         placements++;
-        onStatus?.(`🎱 ${snooker ? "斯诺克D区" : "自由球"}精准摆位 (${place.placeNorm.x}, ${place.placeNorm.y})…`);
+        onStatus?.(`🎱 ${snooker ? "斯诺克D区" : "自由球"}精准落位 (${place.placeNorm.x}, ${place.placeNorm.y})…`);
         await act([
           { action: "move", x: place.placeNorm.x, y: place.placeNorm.y, effect: "none" },
           { action: "wait", effect: "none" },
