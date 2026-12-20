@@ -252,6 +252,10 @@ class BilliardsLearner {
     if (potted) {
       this.hits++;
       this.streak++;
+      // Gently stabilize tiny residual angle bias when shots are potting cleanly
+      if (Math.abs(this.angleBiasDeg) < 1.2) {
+        this.angleBiasDeg = Number((this.angleBiasDeg * 0.92).toFixed(3));
+      }
       // Update Snooker state machine on successful pot!
       if (shot.snooker) {
         if (shot.target.color === "red") this.snookerPhase = "color";
@@ -290,10 +294,19 @@ class BilliardsLearner {
     const ux = idealDx / idealLen;
     const uy = idealDy / idealLen;
 
-    // Case A: Target ball did NOT move at all -> cue ball either stopped short or missed target completely!
+    // Case A: Target ball did NOT move at all -> check whether cue ball stopped SHORT or passed beside!
     if (targetStayedPut) {
-      if (cur.cue && cueMoved < shot.distCG * 0.65) {
-        this.powerScale = clamp(this.powerScale * 1.25, 0.55, 1.85);
+      let stoppedShort = false;
+      if (cur.cue) {
+        const tx = shot.target.x - shot.cue.x;
+        const ty = shot.target.y - shot.cue.y;
+        const tlen = Math.max(1, Math.hypot(tx, ty));
+        const proj = ((cur.cue.x - shot.cue.x) * tx + (cur.cue.y - shot.cue.y) * ty) / tlen;
+        // If cue ball stopped before reaching the target ball's plane, it is 100% UNDER-POWER, NEVER an angle miss!
+        if (proj < tlen - R * 0.5) stoppedShort = true;
+      }
+      if (stoppedShort || (cur.cue && cueMoved < shot.distCG * 0.92)) {
+        this.powerScale = clamp(this.powerScale * 1.15, 0.65, 1.45);
         return {
           outcome: "miss_short",
           color: shot.target.color,
@@ -301,10 +314,10 @@ class BilliardsLearner {
           cutAngleDeg: shot.cutAngleDeg,
           holdMs: shot.holdMs,
           errDeg: 0,
-          reason: `力度严重不足（白球未滚到目标球即停下），已自动提升力度倍率至 ×${this.powerScale.toFixed(2)}`,
+          reason: `力度不足（白球未滚到目标球即停下），已自动提升力度倍率至 ×${this.powerScale.toFixed(2)}`,
         };
       }
-      // Cue ball passed beside the target -> inspect signed side to nudge angleBiasDeg
+      // Cue ball genuinely passed beside the target -> gentle signed angle nudge
       let errDeg = 0;
       if (cur.cue) {
         const cvx = cur.cue.x - shot.cue.x;
@@ -315,8 +328,8 @@ class BilliardsLearner {
         const tlen = Math.max(1, Math.hypot(tx, ty));
         const cross = (tx / tlen) * (cvy / clen) - (ty / tlen) * (cvx / clen);
         const sign = cross >= 0 ? 1 : -1;
-        errDeg = sign * 2.5;
-        this.angleBiasDeg = clamp(this.angleBiasDeg - sign * 0.9, -4.5, 4.5);
+        errDeg = sign * 2.0;
+        this.angleBiasDeg = clamp(this.angleBiasDeg - sign * 0.55, -4.5, 4.5);
       }
       return {
         outcome: "miss_clean",
@@ -356,7 +369,7 @@ class BilliardsLearner {
 
     // Subcase B1: Straight line toward pocket (|errDeg| <= 4.5°) but stopped short!
     if (Math.abs(errDeg) <= 4.5 && dot > 0.85 && distToPocket < idealLen * 0.55) {
-      this.powerScale = clamp(this.powerScale * 1.18, 0.55, 1.85);
+      this.powerScale = clamp(this.powerScale * 1.12, 0.65, 1.45);
       return {
         outcome: "miss_underpower",
         color: shot.target.color,
@@ -370,7 +383,7 @@ class BilliardsLearner {
 
     // Subcase B2: Over-power rebound off pocket jaws (ball bounced back after travelling > 85% distance)
     if (dot < -0.25 && distToPocket < idealLen * 0.65) {
-      this.powerScale = clamp(this.powerScale * 0.88, 0.55, 1.85);
+      this.powerScale = clamp(this.powerScale * 0.90, 0.65, 1.45);
       return {
         outcome: "miss_overpower",
         color: shot.target.color,
@@ -382,9 +395,20 @@ class BilliardsLearner {
       };
     }
 
-    // Subcase B3: Angular miss (over-cut / under-cut) -> damped counter-correction!
-    // Apply 38% of measured error (clamped to ±1.4° per shot) so calibration converges smoothly in 2-3 shots
-    const stepDeg = clamp(-errDeg * 0.38, -1.4, 1.4);
+    // Subcase B3: Angular miss (only calibrate on clean direct shots <=35° cut & <=16° deviation so bounces/thin-cuts never pollute bias!)
+    if (Math.abs(errDeg) > 16 || shot.cutAngleDeg > 35) {
+      return {
+        outcome: "miss_rebound",
+        color: shot.target.color,
+        pocket: shot.pocket.name,
+        cutAngleDeg: shot.cutAngleDeg,
+        holdMs: shot.holdMs,
+        errDeg,
+        reason: `大角度切球或撞库反弹(${errDeg}°)，不污染角度校准，保持当前补偿(${this.angleBiasDeg >= 0 ? "+" : ""}${this.angleBiasDeg.toFixed(2)}°)`,
+      };
+    }
+    // Apply 16% of measured error (clamped to ±0.65° per shot) for ultra-stable zero-overshoot convergence
+    const stepDeg = clamp(-errDeg * 0.16, -0.65, 0.65);
     this.angleBiasDeg = clamp(this.angleBiasDeg + stepDeg, -4.5, 4.5);
     const sideLabel = errDeg > 0 ? "偏右" : "偏左";
     return {
