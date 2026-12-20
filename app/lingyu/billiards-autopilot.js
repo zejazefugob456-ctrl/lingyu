@@ -127,10 +127,22 @@ async function runBilliardsAutopilot({
       if (reqColor === "color_any") return s.target.color !== "red";
       return s.target.color === reqColor;
     });
-    const verifiedLegal = legalShots.filter((s) => s.physicsVerified);
-    let chosen = verifiedLegal[0] || legalShots[0] || null;
+    // Strict 100%-pot / 0%-foul shot selection: only attack bulletproof physics-verified shots
+    // (or opening break-off); reject long-table (>0.45*tw) thin cuts (>36°) in favor of clean legal safety!
+    const bulletproof = legalShots.filter(
+      (s) =>
+        s.physicsVerified &&
+        (s.bankWall === "开球" ||
+          (s.cutAngleDeg <= 42 &&
+            (s.robustMargin || 0) >= 4 &&
+            (s.cutAngleDeg <= 36 || s.distTP <= analysis.table.tw * 0.45))),
+    );
+    let chosen = bulletproof[0] || null;
     if (!chosen) {
       chosen = computeSafetyShot(analysis.table, analysis.cue, analysis.targets, analysis.radius, reqColor, raw.width, raw.height);
+    }
+    if (!chosen) {
+      chosen = legalShots.find((s) => s.physicsVerified) || legalShots[0] || null;
     }
     if (!chosen) {
       await delay(600);

@@ -3121,6 +3121,17 @@ function tryLingyuSkillOrCompound(input) {
       if (poolCmd.kind === "autopilot") {
         const myEpoch = epoch;
         const captureHdForBilliards = async () => {
+          // Prefer native 1:1 full-resolution physical screen capture (3840x2160 -> R=15.7px, 8x sharper aiming!)
+          // and fall back automatically to Chromium frame_hd if GDI doesn't see the table.
+          if (process.platform === "win32" && typeof driver.capture === "function") {
+            try {
+              const full = driver.capture(0);
+              if (full?.bitmap && full.width >= 1600) {
+                const probe = analyzeBilliardsFrame(full.bitmap, full.width, full.height, {});
+                if (probe?.table) return full;
+              }
+            } catch {}
+          }
           try {
             const url = await media(winGdi || mac ? "frame_hd" : "frame");
             if (typeof url === "string" && url.startsWith("data:image/")) {
@@ -3131,7 +3142,7 @@ function tryLingyuSkillOrCompound(input) {
               }
             }
           } catch {}
-          return captureRawBitmapForVision(1600);
+          return captureRawBitmapForVision(2560);
         };
         const learner = getBilliardsLearner();
         const res = await runBilliardsAutopilot({

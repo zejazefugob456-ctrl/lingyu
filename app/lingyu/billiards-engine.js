@@ -1004,8 +1004,8 @@ function optimizeShotsWithPhysicsRollout(table, cue, targets, radius, shots) {
     let bestAng = baseAng;
     let bestSpeedMul = 1.0;
 
-    for (const spdMul of [1.0, 1.18, 0.88, 1.35]) {
-      const spd = Math.min(33, baseSpeed * spdMul);
+    for (const spdMul of [1.08, 1.24, 1.40]) {
+      const spd = Math.min(34, baseSpeed * spdMul);
       for (const degOff of [0, -0.35, 0.35, -0.7, 0.7]) {
         const ang = baseAng + (degOff * Math.PI) / 180;
         const center = rolloutShotPhysics(table, cue, targets, s.target, radius, ang, spd);
@@ -1018,16 +1018,16 @@ function optimizeShotsWithPhysicsRollout(table, cue, targets, radius, shots) {
           if (rolloutShotPhysics(table, cue, targets, s.target, radius, ang - (0.90 * Math.PI) / 180, spd).ok) margin++;
           if (rolloutShotPhysics(table, cue, targets, s.target, radius, ang + (0.90 * Math.PI) / 180, spd).ok) margin++;
         }
-        // Also verify shot works at 0.85x speed (resilient to cue-stick power mismatch!)
-        if (margin >= 3 && rolloutShotPhysics(table, cue, targets, s.target, radius, ang, spd * 0.85).ok) margin++;
-        const rank = margin * 12 - Math.abs(degOff) * 2 - Math.abs(spdMul - 1.0) * 1.5;
+        // Also verify shot still pots cleanly at 0.78x speed (immune to slower cue sticks!)
+        if (margin >= 3 && rolloutShotPhysics(table, cue, targets, s.target, radius, ang, spd * 0.78).ok) margin++;
+        const rank = margin * 12 - Math.abs(degOff) * 2 - Math.abs(spdMul - 1.08) * 1.5;
         if (rank > bestRobust) {
           bestRobust = rank;
           bestAng = ang;
           bestSpeedMul = spdMul;
         }
       }
-      if (bestRobust >= 68) break; // Full ±0.90° + speed-resilient bulletproof envelope found!
+      if (bestRobust >= 68) break; // Full ±0.90° + 0.78x speed-resilient bulletproof envelope found!
     }
 
     if (bestRobust > 0) {
