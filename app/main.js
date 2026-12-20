@@ -121,6 +121,11 @@ const {
   parseWorkflowEngineCommand,
 } = require("./lingyu/workflow-engine");
 const {
+  SemanticRadar,
+  resolveSemanticIntent,
+  formatSemanticMapForLLM,
+} = require("./lingyu/semantic-radar");
+const {
   parseWatchCommand,
   ScreenWatcher,
 } = require("./lingyu/screen-watcher");
@@ -147,6 +152,7 @@ const workflowStore = new WorkflowStore(
 const longTaskManager = new LongTaskManager(
   path.join(app.getPath("userData"), "long-task-checkpoint.json"),
 );
+const semanticRadar = new SemanticRadar();
 const mcpBridge = new McpBridge(
   path.join(app.getPath("userData"), "mcp.json"),
 );
@@ -250,6 +256,7 @@ app.on("before-quit", () => {
   sequenceCache?.flush();
   screenWatcher?.stop("quit");
   closeOcrWorker?.();
+  semanticRadar?.close();
   mcpBridge?.closeAll();
   try { catSanctuary?.save(); } catch {}
   try { if (petRunesWin && !petRunesWin.isDestroyed()) petRunesWin.destroy(); } catch {}
@@ -1940,7 +1947,15 @@ function connect() {
       if (skillPromise) return skillPromise;
       return isWorkflow(text) ? runWorkflow(text, true) : undefined;
     },
+    fastSemantic: (text) => trySemanticDirect(text),
     fastOcrClick: (text) => tryDirectOcrClick(text),
+    preScanSemantic: () => semanticRadar.preScan(),
+    semanticScan: (force = false) => semanticRadar.scan(force),
+    semanticMap: async (force = false) => {
+      const snap = await semanticRadar.scan(force, 1500);
+      return formatSemanticMapForLLM(snap);
+    },
+    semanticAnchorAt: (nx, ny) => semanticRadar.anchorAt(nx, ny),
     longTask: longTaskManager,
     recordWorkflowAction: (steps) => workflowStore.recordAction(steps),
     observe: (frame, share = true) =>
@@ -1955,8 +1970,8 @@ function connect() {
       (actionCache ??= new ActionCache(path.join(app.getPath("userData"), "action-cache.json"))).clear();
       (sequenceCache ??= new SequenceCache(path.join(app.getPath("userData"), "sequence-cache.json"), actionCache)).clear();
     },
-    matchSequence: (text, url) => (sequenceCache ??= new SequenceCache(path.join(app.getPath("userData"), "sequence-cache.json"), actionCache)).match(text, url),
-    verifySeqStep: (step, url) => sequenceCache?.verifyStep(step, url) ?? false,
+    matchSequence: (text, url, semSnap) => (sequenceCache ??= new SequenceCache(path.join(app.getPath("userData"), "sequence-cache.json"), actionCache)).match(text, url, semSnap),
+    verifySeqStep: (step, url, semSnap) => sequenceCache?.verifyStep(step, url, semSnap) ?? false,
     rememberSequence: (text, steps) => (guard.unverified || guard.unverifiedClick) ? false : sequenceCache?.remember(text, steps),
     reportSequence: (key, ok) => sequenceCache?.report(key, ok),
     isUnverified: () => !!(guard.unverified || guard.unverifiedClick),
@@ -1967,8 +1982,10 @@ function connect() {
       if (command !== undefined) return navigate(command);
       numbers.clear();
     },
-    act: (steps, localOnly) =>
-      act(steps, !!localOnly && !steps.some((s) => needsReview(s))),
+    act: (steps, localOnly) => {
+      semanticRadar.invalidate();
+      return act(steps, !!localOnly && !steps.some((s) => needsReview(s)));
+    },
     // After doing something, a few words are enough. An answer stays open.
     done: (message) =>
       message.startsWith("Paused · ")
@@ -2919,6 +2936,30 @@ async function runSavedLingyuWorkflow(wf) {
   return { handoffText: `请完整执行工作流「${wf.name}」：${joined}` };
 }
 
+async function trySemanticDirect(input) {
+  if (process.platform !== "win32") return null;
+  if (!input || shortcuts.match(input, config.language)) return null;
+  try {
+    const t0 = Date.now();
+    const snap = await semanticRadar.scan(false, 1800);
+    const resolved = resolveSemanticIntent(input, snap);
+    if (!resolved) return null;
+    semanticRadar.invalidate();
+    await act(resolved.actions, true);
+    const elapsed = Math.max(1, Date.now() - t0);
+    skillStore.recordZeroTokenHit(`灵瞳:${resolved.label}`, elapsed, 2200);
+    playground.recordAction({
+      elapsedMs: elapsed,
+      zeroToken: true,
+      skillCount: skillStore.list().length,
+      voiceprintOn: config.voiceprintEnabled === true && voiceprint.enrolled(),
+    });
+    return `👁️ 灵瞳直达「${resolved.label}」(${elapsed}ms · 0 Token)`;
+  } catch {
+    return null;
+  }
+}
+
 async function tryDirectOcrClick(input) {
   const directText = parseDirectTextClick(input);
   if (!directText || shortcuts.match(input, config.language)) return null;
@@ -2982,6 +3023,11 @@ async function run(input) {
     }
   }
   input = await grabSelectionForMagic(input);
+  const semMsg = await trySemanticDirect(input);
+  if (semMsg) {
+    finish(semMsg, "done");
+    return;
+  }
   const ocrMsg = await tryDirectOcrClick(input);
   if (ocrMsg) {
     finish(ocrMsg, "done");
@@ -3163,7 +3209,9 @@ else
     }
     packagedWhisper();
     useConnectorFolder(path.join(app.getPath("userData"), "connector"));
-    // Silently pre-warm WinRT OCR worker after startup so even the first OCR click is ~60ms
+    // Silently pre-warm Semantic Radar & WinRT OCR workers after startup so even the first click is instant
+    const radarWarmTimer = setTimeout(() => semanticRadar.warmup(), 1800);
+    radarWarmTimer.unref?.();
     const ocrWarmTimer = setTimeout(() => warmupOcrWorker?.(), 2500);
     ocrWarmTimer.unref?.();
     // Voice works with every model here. Keep the choice of anyone who made one.

@@ -287,6 +287,7 @@ class Subscription {
       () => {
         if (!this.current && !this.asking) {
           this.prepare?.();
+          this.preScanSemantic?.();
           if (this.localVoice && !this.closed && this.threadId) {
             this._preShot = { at: performance.now(), promise: this.frame().catch(() => "") };
           }
@@ -521,6 +522,11 @@ class Subscription {
           return;
         }
       }
+      if (this.fastSemantic) {
+        const semDone = await this.fastSemantic(text);
+        if (this.closed || g !== this.generation) return;
+        if (semDone) return this.done(semDone);
+      }
       if (this.fastOcrClick) {
         const ocrDone = await this.fastOcrClick(text);
         if (this.closed || g !== this.generation) return;
@@ -580,28 +586,34 @@ class Subscription {
           if (this.closed || g !== this.generation) return;
           return this.done(result || "秒执行 · " + text);
         }
-        const seq = snap && this.matchSequence?.(text, snap);
+        const semSnap0 = await this.semanticScan?.(false).catch(() => null);
+        const seq = snap && this.matchSequence?.(text, snap, semSnap0);
         if (seq) {
           const doneDesc = [];
           let failedAt = -1;
           for (let si = 0; si < seq.steps.length; si++) {
             if (this.closed || g !== this.generation) return;
             const st = seq.steps[si];
-            if (si > 0 && st.buf) {
+            if (si > 0 && (st.buf || st.anchor)) {
               const deadline = performance.now() + st.maxWaitMs;
               let matched = false;
+              let tries = 0;
               while (performance.now() <= deadline) {
                 if (this.closed || g !== this.generation) return;
                 const curSnap = await this.frame(true).catch(() => "");
-                if (curSnap && this.verifySeqStep?.(st, curSnap)) { matched = true; break; }
+                const curSem = (st.anchor && tries % 2 === 1) ? await this.semanticScan?.(true).catch(() => null) : null;
+                if (curSnap && this.verifySeqStep?.(st, curSnap, curSem)) { matched = true; break; }
+                tries++;
                 await new Promise((r) => setTimeout(r, 35));
               }
               if (!matched) { failedAt = si; break; }
             }
             try {
               this.status(`连放 ${si + 1}/${seq.steps.length}…`);
-              await this.act(validate([st.act]), true);
-              doneDesc.push(describeStep(st.act));
+              const execAct = st._healedAct || st.act;
+              st._healedAct = null;
+              await this.act(validate([execAct]), true);
+              doneDesc.push(describeStep(execAct));
             } catch {
               failedAt = si;
               break;
@@ -651,6 +663,11 @@ class Subscription {
           return;
         }
       }
+      if (this.fastSemantic) {
+        const semDone = await this.fastSemantic(text);
+        if (this.closed || g !== this.generation) return;
+        if (semDone) return this.done(semDone);
+      }
       if (this.fastOcrClick) {
         const ocrDone = await this.fastOcrClick(text);
         if (this.closed || g !== this.generation) return;
@@ -680,7 +697,10 @@ class Subscription {
     const url = (isCardCmd ? await this.frame(false, true).catch(() => "") : "") || prefetchedUrl || (localShotPromise ? await localShotPromise : "") || (await this.frame());
     if (this.closed || g !== this.generation) return;
     this.status("Thinking…");
-    const hint = this.observe && (await this.observe(url));
+    const [hint, semMap] = await Promise.all([
+      this.observe ? this.observe(url) : Promise.resolve(""),
+      !isCardCmd && this.semanticMap ? this.semanticMap(false).catch(() => "") : Promise.resolve(""),
+    ]);
     if (this.closed || g !== this.generation) return;
     const playHint = isCardCmd ? this.hintCoords?.("出牌") : null;
     const longTask = typeof text === "string" && isLongTask(text);
@@ -688,6 +708,7 @@ class Subscription {
     const input = [
       { type: "image", url },
       ...(hint ? [{ type: "text", text: hint, text_elements: [] }] : []),
+      ...(semMap ? [{ type: "text", text: semMap, text_elements: [] }] : []),
       audio
         ? { type: "audio", url: audio }
         : {
@@ -840,7 +861,10 @@ class Subscription {
       this.arm();
       let imageUrl = ""; try { imageUrl = await this.frame(false, !!active.isCombo); } catch {}
       if (this.current !== active) return;
-      const hint = this.observe && (await this.observe(imageUrl));
+      const [hint, semMap] = await Promise.all([
+        this.observe ? this.observe(imageUrl) : Promise.resolve(""),
+        !active.isCombo && this.semanticMap ? this.semanticMap(true).catch(() => "") : Promise.resolve(""),
+      ]);
       if (this.current !== active) return;
       const hash = frameHash(imageUrl);
       const unchanged = hash && hash === active.lastFrame;
@@ -869,6 +893,7 @@ class Subscription {
               "Fresh screenshot is unchanged. Refer to the last image in this turn.",
             stuck?.directive,
             hint,
+            semMap,
             active.isCombo && (() => {
               const ph = this.hintCoords?.("出牌");
               const slots = this.cardSlots?.() || "";
@@ -886,10 +911,15 @@ class Subscription {
       if (!active.seqDirty && Array.isArray(steps)) {
         const nonWait = steps.filter((s) => s && s.action !== "wait");
         if (nonWait.length === 1 && active.seqSteps.length < 16) {
+          const singleAct = nonWait[0];
+          const anchor = (Number.isFinite(singleAct.x) && Number.isFinite(singleAct.y) && this.semanticAnchorAt)
+            ? await this.semanticAnchorAt(singleAct.x, singleAct.y).catch(() => null)
+            : null;
           active.seqSteps.push({
-            act: nonWait[0],
+            act: singleAct,
             frameUrl: active.stepFrameUrl,
             elapsedMs: Math.round(nowMs - (active.lastStepAt || nowMs)),
+            anchor,
           });
         } else if (nonWait.length > 1) {
           active.seqDirty = true; // only memorize clean 1-step-per-frame transitions so each has a verified pixel anchor

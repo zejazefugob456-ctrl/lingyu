@@ -6,6 +6,7 @@
 const { readFileSync, writeFile, writeFileSync, rename, renameSync, mkdirSync } = require("node:fs");
 const { dirname } = require("node:path");
 const { samplePatch, comparePatch, normalize } = require("./action-cache");
+const { resolveSemanticAnchor } = require("./semantic-radar");
 
 const MAX_SEQUENCES = 100;
 const MIN_STEPS = 2;
@@ -69,6 +70,7 @@ class SequenceCache {
             maxWaitMs: Math.min(1200, Math.max(450, Number(s.maxWaitMs) || 700)),
             patch: typeof s.patch === "string" ? s.patch : null,
             buf: typeof s.patch === "string" ? Buffer.from(s.patch, "base64") : null,
+            anchor: s.anchor && typeof s.anchor.name === "string" ? { name: s.anchor.name, role: s.anchor.role || "Control" } : null,
           };
           if (CLICK_ACTIONS.has(s.act.action) && (!item.buf || item.buf.length !== 256)) { ok = false; break; }
           steps.push(item);
@@ -81,7 +83,12 @@ class SequenceCache {
     const obj = {};
     for (const [k, v] of this.entries) {
       obj[k] = {
-        steps: v.steps.map(({ act, maxWaitMs, patch }) => ({ act, maxWaitMs, ...(patch ? { patch } : {}) })),
+        steps: v.steps.map(({ act, maxWaitMs, patch, anchor }) => ({
+          act,
+          maxWaitMs,
+          ...(patch ? { patch } : {}),
+          ...(anchor ? { anchor } : {}),
+        })),
         fails: v.fails || 0,
         hits: v.hits || 0,
         ts: v.ts || Date.now(),
@@ -113,20 +120,33 @@ class SequenceCache {
       renameSync(tmp, this.filePath);
     } catch {}
   }
-  verifyStep(step, frameUrl) {
-    if (!step?.buf) return true; // non-click step (open/press/scroll)
-    const frame = this.actionCache?._getFrame(frameUrl);
-    if (!frame) return false;
-    const cur = samplePatch(frame.bitmap, frame.width, frame.height, step.act.x, step.act.y);
-    return comparePatch(cur, step.buf).ok;
+  verifyStep(step, frameUrl, semanticSnap = null) {
+    if (!step?.buf && !step?.anchor) return true; // non-click step (open/press/scroll)
+    if (step.buf) {
+      const frame = this.actionCache?._getFrame(frameUrl);
+      if (frame) {
+        const cur = samplePatch(frame.bitmap, frame.width, frame.height, step.act.x, step.act.y);
+        if (comparePatch(cur, step.buf).ok) return true;
+      }
+    }
+    // Cross-layout Neuro-Symbolic self-healing: even if window moved/resized/dark-mode toggled,
+    // resolve the exact live UIA control by its saved semantic anchor!
+    if (step.anchor && semanticSnap) {
+      const healed = resolveSemanticAnchor(step.anchor, semanticSnap);
+      if (healed) {
+        step._healedAct = { ...step.act, x: healed.x, y: healed.y };
+        return true;
+      }
+    }
+    return false;
   }
-  // Instant (~0.2 ms) Step-0 gate: if Step 0 doesn't match the already-captured frame, return null with 0 wait penalty.
-  match(text, frameUrl) {
+  // Instant (~0.2 ms) Step-0 gate: checks pixel patch first, then live Semantic Anchor fallback.
+  match(text, frameUrl, semanticSnap = null) {
     const key = normalizeSeqKey(text);
     if (!key) return null;
     const entry = this.entries.get(key);
     if (!entry) return null;
-    if (!this.verifyStep(entry.steps[0], frameUrl)) return null;
+    if (!this.verifyStep(entry.steps[0], frameUrl, semanticSnap)) return null;
     return entry;
   }
   remember(text, recordedSteps) {
@@ -160,7 +180,10 @@ class SequenceCache {
       }
       const elapsed = Number(r.elapsedMs) || 400;
       const maxWaitMs = Math.min(1200, Math.max(450, Math.round(elapsed * 1.8)));
-      cleanSteps.push({ act: copyAct, maxWaitMs, patch, buf });
+      const anchor = r.anchor && typeof r.anchor.name === "string"
+        ? { name: String(r.anchor.name).slice(0, 48), role: String(r.anchor.role || "Control") }
+        : null;
+      cleanSteps.push({ act: copyAct, maxWaitMs, patch, buf, anchor });
     }
     // Require at least 1 click step with a visual anchor so we don't blindly replay pure blind key/open chains
     if (!seenClicks.length) return false;

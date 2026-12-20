@@ -79,7 +79,10 @@ class ChatCompletions {
         this.interrupt();
         return this.ask(null, audio, pending);
       },
-      this.prepare,
+      () => {
+        this.prepare?.();
+        this.preScanSemantic?.();
+      },
       this.rate,
     );
   }
@@ -110,6 +113,14 @@ class ChatCompletions {
             text = result.handoffText;
           } else {
             this.done(result);
+            return;
+          }
+        }
+        if (this.fastSemantic) {
+          const semDone = await this.fastSemantic(text);
+          if (turn.signal.aborted) return;
+          if (semDone) {
+            this.done(semDone);
             return;
           }
         }
@@ -166,7 +177,10 @@ class ChatCompletions {
           this.status(longTask && i > 0 ? `⚡ 长任务推进中 · 第 ${i + 1} 轮…` : "Looking…");
           const url = await this.frame();
           if (turn.signal.aborted) return;
-          const hint = this.observe && (await this.observe(url));
+          const [hint, semMap] = await Promise.all([
+            this.observe ? this.observe(url) : Promise.resolve(""),
+            this.semanticMap ? this.semanticMap(i > 0).catch(() => "") : Promise.resolve(""),
+          ]);
           if (turn.signal.aborted) return;
           const curHash = typeof url === "string" ? createHash("sha256").update(url).digest("hex") : "";
           const unchanged = Boolean(i > 0 && curHash && curHash === lastFrameHash);
@@ -190,6 +204,7 @@ class ChatCompletions {
                 }
               : prompt,
             ...(hint ? [{ type: "text", text: hint }] : []),
+            ...(semMap ? [{ type: "text", text: semMap }] : []),
             { type: "image_url", image_url: { url } },
           ];
           messages.push({ role: "user", content });
