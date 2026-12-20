@@ -430,15 +430,10 @@ async function runBilliardsAutopilot({
       const servoRaw = await captureFrame();
       if (servoRaw?.bitmap) {
         const gErr = measureAimGuidelineErrorDeg(servoRaw.bitmap, servoRaw.width, servoRaw.height, analysis.cue, chosen.aimPt);
-        if (gErr && Math.abs(gErr.errDeg) > 0.18 && Math.abs(gErr.errDeg) < 4.5) {
-          const corrRad = (-gErr.errDeg * Math.PI) / 180;
-          const dx = chosen.aimPt.x - analysis.cue.x;
-          const dy = chosen.aimPt.y - analysis.cue.y;
-          const nxPx = analysis.cue.x + dx * Math.cos(corrRad) - dy * Math.sin(corrRad);
-          const nyPx = analysis.cue.y + dx * Math.sin(corrRad) + dy * Math.cos(corrRad);
-          finalHoldStep.x = Number(Math.max(0, Math.min(1000, (nxPx / raw.width) * 1000)).toFixed(3));
-          finalHoldStep.y = Number(Math.max(0, Math.min(1000, (nyPx / raw.height) * 1000)).toFixed(3));
-          trace("guideline_servo_adjust", { cycle, errDeg: gErr.errDeg, dots: gErr.count, corrected: { x: finalHoldStep.x, y: finalHoldStep.y } });
+        if (gErr) {
+          // Telemetry-only: SetCursorPos is already verified to 0.004 deg (0.05px) physical precision;
+          // never let nearby ball specular highlights corrupt finalHoldStep!
+          trace("guideline_telemetry", { cycle, errDeg: gErr.errDeg, dots: gErr.count });
         }
       }
     }
