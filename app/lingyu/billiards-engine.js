@@ -1443,7 +1443,8 @@ function detectTargetBallIcon(bmp, width, height, table) {
     }
   }
   if (n < 5) return null;
-  const c = classifyBallColor(sr / n, sg / n, sb / n, 0);
+  const rawColor = classifyBallColor(sr / n, sg / n, sb / n, 0);
+  const c = rawColor === "orange" ? "red" : rawColor; // Snooker has no orange ball; warm highlight on red icon reads as orange-red
   return ["red", "yellow", "green", "brown", "blue", "pink", "black"].includes(c) ? c : null;
 }
 
