@@ -1033,11 +1033,12 @@ class Subscription {
       id: null,
       reply: "",
       rounds: 0,
-      maxRounds: longTask ? 120 : 50,
+      maxRounds: longTask ? 200 : 60,
       longTask,
       milestones: typeof text === "string" ? extractMilestones(text) : [],
       autoContinueCount: 0,
-      stuckGuard: createStuckGuard(6),
+      wantHdNext: false,
+      stuckGuard: createStuckGuard(longTask ? 20 : 12),
       lastFrame: frameHash(url),
       lastFrameUrl: url,
       frameChanged: false,
@@ -1195,7 +1196,7 @@ class Subscription {
       if (!active.isCombo) this.preScanSemantic?.();
       const semMapPromise = !active.isCombo && this.semanticMap ? this.semanticMap(true, 45).catch(() => "") : Promise.resolve("");
       const imageUrl = await smartPostActionCapture({
-        capture: () => this.frame(false, !!active.isCombo),
+        capture: () => this.frame(false, Boolean(active.isCombo || active.wantHdNext)),
         prevFrameUrl: active.lastFrameUrl,
         frameDelta: this.frameDelta,
         steps,
@@ -1211,6 +1212,7 @@ class Subscription {
       const delta = this.frameDelta?.(active.lastFrameUrl, imageUrl);
       const unchanged = Boolean((hash && hash === active.lastFrame) || delta?.unchanged);
       const stuck = active.stuckGuard?.observe(Boolean(unchanged));
+      active.wantHdNext = Boolean(stuck?.needHd);
       if (stuck?.abort) {
         if (active.longTask) this.longTask?.pauseTask(stuck.directive);
         active.pending = false;

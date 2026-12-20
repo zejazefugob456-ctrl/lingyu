@@ -583,7 +583,7 @@ class LongTaskManager {
  * Per-turn Stuck-Screen Anti-Loop Guard.
  * Tracks consecutive identical frame hashes and emits escalating recovery directives.
  */
-function createStuckGuard(maxStreak = 5) {
+function createStuckGuard(maxStreak = 20) {
   let streak = 0;
   return {
     observe(unchanged) {
@@ -592,18 +592,28 @@ function createStuckGuard(maxStreak = 5) {
       if (streak >= maxStreak) {
         return {
           abort: true,
+          needHd: false,
           streak,
-          directive: `连续 ${streak} 轮画面无变化，已自动保存任务断点暂停。可手动调整后说「继续任务」断点续跑。`,
+          directive: `连续 ${streak} 轮画面完全冻结，已自动保存任务断点暂停。可检查窗口后说「继续任务」断点续跑。`,
         };
       }
-      if (streak >= 2) {
+      if (streak >= 6) {
         return {
           abort: false,
+          needHd: true,
           streak,
-          directive: `⚠️ 破局提示：画面已连续 ${streak} 轮未变化！严禁再次点击刚才的坐标，请立刻换用快捷键（如 Enter/Esc/Tab/Ctrl+L/Alt+Tab）、滚动页面，或改点界面中其他清晰可见的按钮/标签页。`,
+          directive: `画面连续 ${streak} 轮变化极小（已自动切高清截图）：若在等待对手回合/加载中可稍候观察；若刚才的点击或拖拽未生效，请换用拖拽(drag)、快捷键、滚动或调整目标坐标继续完成任务！`,
         };
       }
-      return { abort: false, streak, directive: "" };
+      if (streak >= 3) {
+        return {
+          abort: false,
+          needHd: false,
+          streak,
+          directive: `提示：画面已连续 ${streak} 轮变化不大。请仔细核对最新截图，若需换位置/拖拽/快捷键请直接调整策略继续推进。`,
+        };
+      }
+      return { abort: false, needHd: false, streak, directive: "" };
     },
     reset() {
       streak = 0;

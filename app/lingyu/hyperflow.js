@@ -331,7 +331,8 @@ function createGoalAnchor(goalText, interval = 3) {
 const PARTIAL_DONE_RE = /(?:全部完成|已完成全部|都已经|已经全部|搞定了|操作完成|done|completed all)/i;
 
 function needsGoalContinuation(active) {
-  if (!active || !active.queryText || (active.autoContinueCount || 0) >= 3) {
+  const maxContinues = active?.longTask ? 8 : 3;
+  if (!active || !active.queryText || (active.autoContinueCount || 0) >= maxContinues) {
     return { continueTask: false, forceHd: false, prompt: "" };
   }
   const reply = String(active.reply || "").trim();

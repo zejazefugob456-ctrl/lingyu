@@ -258,8 +258,8 @@ class ChatCompletions {
           }
         : { type: "text", text };
       const longTask = typeof text === "string" && isLongTask(text);
-      const maxRounds = longTask ? 80 : 30;
-      const stuckGuard = createStuckGuard(5);
+      const maxRounds = longTask ? 120 : 40;
+      const stuckGuard = createStuckGuard(longTask ? 20 : 12);
       let lastFrameHash = "";
       let lastFrameUrl = "";
       let lastSteps = null;

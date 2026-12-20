@@ -72,7 +72,7 @@ function compareFrameSignatures(prevSig, curSig) {
   for (let gy = 0; gy < GRID_Y; gy++) {
     for (let gx = 0; gx < GRID_X; gx++) {
       const d = Math.abs(curSig[gy * GRID_X + gx] - prevSig[gy * GRID_X + gx]);
-      if (d >= 10) {
+      if (d >= 6) {
         changed++;
         if (gx < minGx) minGx = gx;
         if (gx > maxGx) maxGx = gx;
@@ -81,8 +81,9 @@ function compareFrameSignatures(prevSig, curSig) {
       }
     }
   }
-  // Ignore <= 1 cell tiny noise (blinking text cursor or taskbar clock second tick)
-  if (changed <= 1) {
+  // Ignore 0 changes, or a single changed cell strictly inside the bottom-right taskbar clock zone
+  const onlyClockTick = changed === 1 && minGy === GRID_Y - 1 && minGx >= GRID_X - 2;
+  if (changed === 0 || onlyClockTick) {
     return { unchanged: true, changedCells: changed, regionHint: "" };
   }
   if (changed >= CELL_COUNT * 0.55) {
