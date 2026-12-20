@@ -385,10 +385,50 @@ function refineBall1px(bmp, width, height, approxX, approxY, approxR, feltHsv) {
     }
   }
   if (count < 12) return null;
-  const cx = sumX / count;
-  const cy = sumY / count;
+  let cx = sumX / count;
+  let cy = sumY / count;
   // Equivalent circle radius from area A = pi * r^2 -> immune to single-pixel jaggedness!
   const rArea = Math.sqrt(count / Math.PI);
+
+  // 24-ray symmetric felt-boundary refinement (inspired by yxdragon/qq-snooker-helper):
+  // Eliminates 3D lower-right drop-shadow bias by finding exact ball-to-felt boundary pairs (θ, θ+180°)!
+  if (!isDarkBall && rArea >= 6 && rArea <= 26) {
+    const maxRay = Math.ceil(rArea + 5);
+    const rayD = new Float32Array(24);
+    for (let k = 0; k < 24; k++) {
+      const ang = (k * Math.PI) / 12;
+      const ux = Math.cos(ang), uy = Math.sin(ang);
+      let hit = -1;
+      for (let d = Math.max(3, Math.floor(rArea * 0.55)); d <= maxRay; d++) {
+        const rx = Math.round(cx + ux * d);
+        const ry = Math.round(cy + uy * d);
+        if (rx < 0 || rx >= width || ry < 0 || ry >= height) break;
+        const o = (ry * width + rx) * 4;
+        const b = bmp[o], g = bmp[o + 1], r = bmp[o + 2];
+        const luma = (b * 29 + g * 150 + r * 77) >> 8;
+        if (matchesFelt(r, g, b, feltHsv) || (g > r * 1.15 && g > b * 1.15 && g < 92) || luma < 38) {
+          hit = d - 0.5;
+          break;
+        }
+      }
+      rayD[k] = hit;
+    }
+    let shiftX = 0, shiftY = 0, pairN = 0;
+    for (let k = 0; k < 12; k++) {
+      const d1 = rayD[k], d2 = rayD[k + 12];
+      if (d1 > 0 && d2 > 0 && Math.abs(d1 + d2 - 2 * rArea) <= 3.2) {
+        const ang = (k * Math.PI) / 12;
+        const delta = (d1 - d2) * 0.5;
+        shiftX += Math.cos(ang) * delta;
+        shiftY += Math.sin(ang) * delta;
+        pairN++;
+      }
+    }
+    if (pairN >= 5) {
+      cx += Math.max(-2.0, Math.min(2.0, shiftX / pairN));
+      cy += Math.max(-2.0, Math.min(2.0, shiftY / pairN));
+    }
+  }
 
   // Sample inner 55% core radius around (cx, cy) so 3D outer rim shadows never darken red/white/pink!
   const coreR = Math.max(2, rArea * 0.55);
@@ -775,15 +815,71 @@ function solveBestShots(table, cue, targets, radius, filter = {}, calibration = 
       ? [table.pockets[filter.pocketIdx]]
       : table.pockets;
 
-  const evalDirect = (target, pocket, bankWall = null) => {
-    const tpx = pocket.x - target.x;
-    const tpy = pocket.y - target.y;
-    const distTP = Math.hypot(tpx, tpy);
-    if (distTP < R * 1.2) return null;
-    const ux = tpx / distTP;
-    const uy = tpy / distTP;
+  // Exact Pocket-Mouth Feasible Angular Interval (ported from yxdragon/qq-snooker-helper):
+  // Models each pocket as a real mouth segment, deducts jaw clearance, subtracts obstacle shadows,
+  // and aims at the exact geometric center of the unobstructed pocket-mouth window!
+  const TWO_PI = Math.PI * 2;
+  const normA = (a) => { let r = a % TWO_PI; return r < 0 ? r + TWO_PI : r; };
+  const spanA = (a1, a2) => { const dv = normA(a2 - a1); return dv < Math.PI ? dv : dv - TWO_PI; };
+  const hasA = (a1, a2, v) => Math.abs(normA(v - a1) + normA(a2 - v) - normA(a2 - a1)) < 1e-4;
+  const computeFeasibleAim = (target, pocket, others) => {
+    const halfM = (table.th / 100) * 2.85;
+    const idx = pocket.idx;
+    let p1, p2;
+    if (idx === 0) { p1 = { x: pocket.x - halfM * 0.65, y: pocket.y + halfM * 0.65 }; p2 = { x: pocket.x + halfM * 0.65, y: pocket.y - halfM * 0.65 }; }
+    else if (idx === 1) { p1 = { x: pocket.x + halfM, y: pocket.y }; p2 = { x: pocket.x - halfM, y: pocket.y }; }
+    else if (idx === 2) { p1 = { x: pocket.x + halfM * 0.65, y: pocket.y + halfM * 0.65 }; p2 = { x: pocket.x - halfM * 0.65, y: pocket.y - halfM * 0.65 }; }
+    else if (idx === 3) { p1 = { x: pocket.x + halfM * 0.65, y: pocket.y + halfM * 0.65 }; p2 = { x: pocket.x - halfM * 0.65, y: pocket.y - halfM * 0.65 }; }
+    else if (idx === 4) { p1 = { x: pocket.x - halfM, y: pocket.y }; p2 = { x: pocket.x + halfM, y: pocket.y }; }
+    else { p1 = { x: pocket.x + halfM * 0.65, y: pocket.y - halfM * 0.65 }; p2 = { x: pocket.x - halfM * 0.65, y: pocket.y + halfM * 0.65 }; }
+    const l1 = Math.hypot(p1.x - target.x, p1.y - target.y);
+    const l2 = Math.hypot(p2.x - target.x, p2.y - target.y);
+    if (l1 < R * 1.1 || l2 < R * 1.1) return null;
+    let a1 = normA(Math.atan2(p1.y - target.y, p1.x - target.x));
+    let a2 = normA(Math.atan2(p2.y - target.y, p2.x - target.x));
+    if (spanA(a1, a2) < 0) { const tmp = a1; a1 = a2; a2 = tmp; }
+    a1 = normA(a1 + Math.asin(Math.min(0.95, (R * 0.88) / l1)));
+    a2 = normA(a2 - Math.asin(Math.min(0.95, (R * 0.88) / l2)));
+    const distTP = (l1 + l2) * 0.5;
+    if (spanA(a1, a2) <= 0.002) {
+      return { aimAng: normA(Math.atan2(pocket.y - target.y, pocket.x - target.x)), arcDeg: 0.5, distTP: Math.hypot(pocket.x - target.x, pocket.y - target.y) };
+    }
+    for (const b of others) {
+      const db = Math.hypot(b.x - target.x, b.y - target.y);
+      if (db <= 1e-3 || db > distTP) continue;
+      const ba = normA(Math.atan2(b.y - target.y, b.x - target.x));
+      const da = Math.asin(Math.min(1, (R * 2.04) / db));
+      const s1 = normA(ba - da), s2 = normA(ba + da);
+      if (hasA(s1, s2, a1) && hasA(s1, s2, a2)) return null;
+      if (hasA(s1, s2, a1)) a1 = s2;
+      if (hasA(s1, s2, a2)) a2 = s1;
+      if (spanA(a1, a2) <= 0.002) return null;
+    }
+    const sp = spanA(a1, a2);
+    if (sp <= 0.002) return null;
+    return { aimAng: normA(a1 + sp * 0.5), arcDeg: Number(((sp * 180) / Math.PI).toFixed(2)), distTP };
+  };
 
-    // Exact Ghost Ball center: G = T - 2R * unit(P - T)
+  const evalDirect = (target, pocket, bankWall = null) => {
+    const others = targets.filter((b) => b !== target);
+    let ux, uy, distTP, feasibleArcDeg = 1.5;
+    if (!bankWall) {
+      const feas = computeFeasibleAim(target, pocket, others);
+      if (!feas) return null;
+      ux = Math.cos(feas.aimAng);
+      uy = Math.sin(feas.aimAng);
+      distTP = feas.distTP;
+      feasibleArcDeg = feas.arcDeg;
+    } else {
+      const tpx = pocket.x - target.x;
+      const tpy = pocket.y - target.y;
+      distTP = Math.hypot(tpx, tpy);
+      if (distTP < R * 1.2) return null;
+      ux = tpx / distTP;
+      uy = tpy / distTP;
+    }
+
+    // Exact Ghost Ball center: G = T - 2R * unit(FeasiblePocketAim)
     let gx = target.x - 2 * R * ux;
     let gy = target.y - 2 * R * uy;
 
@@ -824,9 +920,8 @@ function solveBestShots(table, cue, targets, radius, filter = {}, calibration = 
       vy = cgy / distCG;
     }
 
-    const others = targets.filter((b) => b !== target);
     const cgClear = isSegmentClear(cue.x, cue.y, gx, gy, others, clearance);
-    const tpClear = bankWall ? true : isSegmentClear(target.x, target.y, pocket.x, pocket.y, others, clearance);
+    const tpClear = bankWall ? true : isSegmentClear(target.x, target.y, target.x + ux * distTP, target.y + uy * distTP, others, clearance);
     if (!cgClear || !tpClear) return null;
     if (
       bmpCtx &&
@@ -851,13 +946,15 @@ function solveBestShots(table, cue, targets, radius, filter = {}, calibration = 
     }
 
     const normDist = (distCG * 0.9 + distTP * 1.45) / table.tw;
-    const baseScore = dot * 68 + Math.max(0, 32 - normDist * 22) - scratchRisk - kissPenalty - (bankWall ? 22 : 0);
+    const arcBonus = Math.min(18, feasibleArcDeg * 2.2);
+    const baseScore = dot * 64 + arcBonus + Math.max(0, 26 - normDist * 22) - scratchRisk - kissPenalty - (bankWall ? 22 : 0);
     const probability = Math.max(12, Math.min(99, Math.round(baseScore)));
 
     return {
       target,
       pocket: { idx: pocket.idx, name: pocket.name, x: pocket.x, y: pocket.y },
       bankWall,
+      feasibleArcDeg,
       ghost: { x: Number(gx.toFixed(1)), y: Number(gy.toFixed(1)) },
       cueVec: { x: Number(vx.toFixed(4)), y: Number(vy.toFixed(4)) },
       cutAngleDeg,
