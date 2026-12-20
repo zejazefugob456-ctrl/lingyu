@@ -328,7 +328,7 @@ class Subscription {
     }
     // Recheck the live account catalog before requesting higher usage.
     this.tier = model.tiers.find((t) => t.id === this.speed)?.id || model.tiers[0]?.id;
-    this.speech.pauseBlocks = this.localVoice ? 11 : 16;
+    this.speech.pauseBlocks = this.localVoice ? 9 : 14;
     this.selected?.(model.id);
     this.modelId = model.id;
     this.turns = 0;

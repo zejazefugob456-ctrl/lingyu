@@ -1784,7 +1784,7 @@ async function execute(steps, localOnly, resolveStep) {
           await check();
         }
         await driver.click(
-          last,
+          compositor ? last : screen.dipToScreenPoint(last),
           a === "right_click" ? "right" : "left",
           a === "double_click" ? 2 : 1,
         );
@@ -2854,23 +2854,26 @@ async function run(input) {
   if (directText && !shortcuts.match(input, config.language)) {
     try {
       const t0 = Date.now();
+      const targetText = typeof directText === "string" ? directText : directText.text;
+      const targetAction = typeof directText === "string" ? "click" : (directText.action || "click");
       const frame = await captureScreenForOcr();
       if (frame?.image && frame.width && frame.height) {
         const boxes = await recognizeScreenText(frame.image);
-        const hit = findTextMatch(boxes, directText);
+        const hit = findTextMatch(boxes, targetText);
         if (hit) {
-          const nx = Math.max(0, Math.min(1000, Math.round((hit.x / frame.width) * 1000)));
-          const ny = Math.max(0, Math.min(1000, Math.round((hit.y / frame.height) * 1000)));
-          await act([{ action: "click", x: nx, y: ny }], true);
+          // 0.1 sub-pixel precision in 0..1000 space for 2K/4K pinpoint accuracy
+          const nx = Math.max(0, Math.min(1000, Math.round((hit.x / frame.width) * 10000) / 10));
+          const ny = Math.max(0, Math.min(1000, Math.round((hit.y / frame.height) * 10000) / 10));
+          await act([{ action: targetAction, x: nx, y: ny }], true);
           const elapsed = Math.max(1, Date.now() - t0);
-          skillStore.recordZeroTokenHit(`文字直达:${directText}`, elapsed, 2000);
+          skillStore.recordZeroTokenHit(`文字直达:${targetText}`, elapsed, 2000);
           playground.recordAction({
             elapsedMs: elapsed,
             zeroToken: true,
             skillCount: skillStore.list().length,
             voiceprintOn: config.voiceprintEnabled === true && voiceprint.enrolled(),
           });
-          finish(`🎯 文字直达「${directText}」(${elapsed}ms · 0 Token)`, "done");
+          finish(`🎯 文字直达「${targetText}」(${elapsed}ms · 0 Token)`, "done");
           return;
         }
       }

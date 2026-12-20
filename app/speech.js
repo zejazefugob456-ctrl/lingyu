@@ -41,7 +41,7 @@ class Speech {
     this.reset();
   }
   useLocalTranscription(recognize, onPartial) {
-    this.pauseBlocks = 13;
+    this.pauseBlocks = 10;
     this.recognize = recognize;
     this.onPartial = onPartial;
   }

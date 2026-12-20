@@ -12,7 +12,7 @@ const { promisify } = require("node:util");
 
 const execFileAsync = promisify(execFile);
 
-const DIRECT_CLICK_TEXT_RE = /^(?:帮我)?(?:点一下|点击|点|按一下|按下|click(?:\s+on)?)\s*[「「"']?([^\s，。！？,.!?「」"']{1,12})[」」"']?$/i;
+const DIRECT_CLICK_TEXT_RE = /^(?:帮我)?(双击|右键(?:点击?)?|右击|点一下|点击|点|按一下|按下|double\s*click|right\s*click|click(?:\s+on)?)\s*[「「"']?([^\s，。！？,.!?「」"']{1,12})[」」"']?$/i;
 // Words that should NOT be hijacked by pure OCR click (card game ranks/combos, abstract icons)
 const OCR_SKIP_RE = /^(?:出牌|不出|要不起|管上|提示|托管|取消托管|炸弹|王炸|顺子|连对|飞机|三带一|三带二|对子|单张|左上角|右上角|左下角|右下角|中间|这里|那里|上面|下面|左边|右边|第一个|第二个|最后一个)$/;
 
@@ -20,8 +20,11 @@ function parseDirectTextClick(input) {
   const clean = String(input || "").trim();
   const m = DIRECT_CLICK_TEXT_RE.exec(clean);
   if (!m) return null;
-  const target = m[1].trim();
+  const verb = m[1].trim().toLowerCase();
+  const target = m[2].trim();
   if (!target || target.length < 1 || OCR_SKIP_RE.test(target)) return null;
+  if (/双击|double/.test(verb)) return { action: "double_click", text: target };
+  if (/右|right/.test(verb)) return { action: "right_click", text: target };
   return target;
 }
 

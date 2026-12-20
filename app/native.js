@@ -412,7 +412,8 @@ function windows() {
           this._gdi = { dw, dh, mdc, bmp, old, bi, bitmap: Buffer.allocUnsafe(dw * dh * 4) };
         }
         const { mdc, bmp, bi, bitmap } = this._gdi;
-        setStretch(mdc, maxDim >= 1920 || maxDim === 0 ? 4 : 3);
+        // HALFTONE(4) keeps thin 1px button borders and small CJK text razor-sharp on 2K/4K -> 1280px downscales
+        setStretch(mdc, 4);
         if (!stretchBlt(mdc, 0, 0, dw, dh, sdc, 0, 0, sw, sh, 0x00CC0020))
           throw Error("Opensky couldn’t see the screen.");
         if (!getDIBits(mdc, bmp, 0, dh, bitmap, bi, 0))
@@ -462,8 +463,9 @@ function windows() {
     async click(p, button, count = 1) {
       const flag = button === "right" ? 8 : 2;
       const [left, top, width, height] = [76, 77, 78, 79].map((i) => metric(i));
-      const ax = Math.max(0, Math.min(65535, Math.floor(((p.x - left) * 65536) / Math.max(1, width)) + 1));
-      const ay = Math.max(0, Math.min(65535, Math.floor(((p.y - top) * 65536) / Math.max(1, height)) + 1));
+      // Official Win32 exact virtual-desktop coordinate mapping (zero 1-2px drift on small buttons)
+      const ax = Math.max(0, Math.min(65535, Math.round(((p.x - left) * 65535) / Math.max(1, width - 1))));
+      const ay = Math.max(0, Math.min(65535, Math.round(((p.y - top) * 65535) / Math.max(1, height - 1))));
       const emitMouse = (f, abs = false) => {
         const b = Buffer.alloc(40);
         if (abs) {
@@ -496,12 +498,12 @@ function windows() {
       } catch {}
       move(p.x, p.y);
       emitMouse(0x0001, true); // MOUSEEVENTF_MOVE at exact absolute virtual desktop position
-      await pause(10); // let target window settle WM_MOUSEMOVE / hover state
+      await pause(6); // crisp hover settle
       for (let i = 0; i < count; i++) {
         emitMouse(flag, false);
-        await pause(30);
+        await pause(18);
         emitMouse(flag * 2, false);
-        if (i + 1 < count) await pause(55);
+        if (i + 1 < count) await pause(38);
       }
     },
     scroll: (dy) => mouse(2048, 0, 0, -dy >>> 0, 0),
