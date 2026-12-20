@@ -1021,6 +1021,7 @@ class Subscription {
     const longTask = Boolean((typeof text === "string" && isLongTask(text)) || gameProfile?.continuous);
     if (longTask) this.longTask?.startTask(text);
     const gameDirective = gameProfile ? this.formatGameDirective?.(gameProfile) || "" : "";
+    const gameMastery = gameProfile ? this.gameLearnStart?.(gameProfile) || "" : "";
     const billiardsInfo =
       gameProfile?.id === "billiards" && this.billiardsTelemetry
         ? await this.billiardsTelemetry().catch(() => "")
@@ -1030,6 +1031,7 @@ class Subscription {
       ...(hint ? [{ type: "text", text: hint, text_elements: [] }] : []),
       ...(semMap ? [{ type: "text", text: semMap, text_elements: [] }] : []),
       ...(gameDirective ? [{ type: "text", text: gameDirective, text_elements: [] }] : []),
+      ...(gameMastery ? [{ type: "text", text: gameMastery, text_elements: [] }] : []),
       ...(billiardsInfo ? [{ type: "text", text: billiardsInfo, text_elements: [] }] : []),
       audio
         ? { type: "audio", url: audio }
@@ -1251,6 +1253,10 @@ class Subscription {
       const unchanged = Boolean((hash && hash === active.lastFrame) || delta?.unchanged);
       // Intentional wait actions (opponent turn, loading, ball rolling) must NEVER count as frozen/stuck!
       const stuck = active.stuckGuard?.observe(Boolean(unchanged && !isPureWait));
+      const gameLearnHint =
+        active.gameProfile && !isPureWait
+          ? this.gameLearnStep?.(active.gameProfile, { unchanged, deltaRatio: delta?.ratio || 0 }) || ""
+          : "";
       active.wantHdNext = Boolean(active.gameProfile?.hd || stuck?.needHd);
       if (stuck?.abort) {
         if (active.longTask) this.longTask?.pauseTask(stuck.directive);
@@ -1268,6 +1274,7 @@ class Subscription {
             stuck?.directive,
             hint,
             semMap,
+            gameLearnHint,
             billiardsInfo,
             active.isCombo && (() => {
               const ph = this.hintCoords?.("出牌");
@@ -1404,6 +1411,7 @@ class Subscription {
       }
       if (this.turns >= 10 && !this.queue.length && !this.closed && !this.asking)
         this._openThread().catch(() => { this.turns = 8; });
+      if (active.gameProfile) this.gameLearnFinish?.(active.gameProfile);
       if (active.longTask) this.longTask?.completeTask();
       if (active.stepCount === 1 && active.singleStep && active.queryText && active.initialUrl)
         this.remember?.(active.queryText, active.singleStep, active.initialUrl);

@@ -83,6 +83,8 @@ const GAME_PROFILES = [
 
 const CONTINUOUS_PLAY_RE =
   /(?:打完|玩完|通关|赢下|赢一局|帮我赢|完整(?:完成|打完|玩)|一直打|继续打|自动打|自动玩|帮我玩|代打|挂机打|打到底|打赢)/i;
+const SINGLE_STEP_ONLY_RE =
+  /^(?:看看|看一眼|分析|截图|暂停|停止|退出|关闭|校准|测一下|怎么玩|这是什么游戏|只打一|打一杆|点一下)/i;
 
 /**
  * Detect active game profile from foreground window title and/or user utterance (<0.05ms).
@@ -93,6 +95,8 @@ function detectActiveGame(windowTitle = "", userText = "") {
   const text = String(userText || "").trim();
   if (!title && !text) return null;
 
+  const autoContinuous = Boolean(text && (CONTINUOUS_PLAY_RE.test(text) || !SINGLE_STEP_ONLY_RE.test(text)));
+
   // 1. Check specific game genres against foreground window title first (most accurate)
   for (const p of GAME_PROFILES) {
     if (p.id === "generic_game") continue;
@@ -100,7 +104,7 @@ function detectActiveGame(windowTitle = "", userText = "") {
       return {
         ...p,
         windowTitle: title,
-        continuous: CONTINUOUS_PLAY_RE.test(text),
+        continuous: autoContinuous,
       };
     }
   }
@@ -111,7 +115,7 @@ function detectActiveGame(windowTitle = "", userText = "") {
       return {
         ...p,
         windowTitle: title,
-        continuous: CONTINUOUS_PLAY_RE.test(text),
+        continuous: autoContinuous,
       };
     }
   }
@@ -121,7 +125,7 @@ function detectActiveGame(windowTitle = "", userText = "") {
     return {
       ...generic,
       windowTitle: title,
-      continuous: CONTINUOUS_PLAY_RE.test(text),
+      continuous: autoContinuous,
     };
   }
   return null;
@@ -129,7 +133,7 @@ function detectActiveGame(windowTitle = "", userText = "") {
 
 function formatGameDirective(profile) {
   if (!profile) return "";
-  return `【王者适配·${profile.label}】${profile.tactics}${profile.continuous ? "（请全程自主推进直至本局/本关彻底获胜或完成，切勿只操作一步就停！）" : ""}`;
+  return `【王者适配·${profile.label}】${profile.tactics}${profile.continuous ? "（通用闭环铁律：每步根据画面变化自动学习最快有效玩法、避开无效操作，确定连招单轮打包最多4步极速推进，全程自主打到本局/本关真正获胜或通关为止，绝不中途停止！）" : ""}`;
 }
 
 module.exports = {

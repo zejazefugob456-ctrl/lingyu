@@ -143,6 +143,11 @@ const {
   detectActiveGame,
   formatGameDirective,
 } = require("./lingyu/game-master");
+const { GameLearner } = require("./lingyu/game-learner");
+let gameLearner = null;
+let activeGameRef = null;
+const getGameLearner = () =>
+  (gameLearner ??= new GameLearner(path.join(app.getPath("userData"), "game-mastery.json")));
 const {
   sampleFrameSignature,
   compareFrameSignatures,
@@ -2056,8 +2061,26 @@ function connect() {
     isUnverified: () => !!(guard.unverified || guard.unverifiedClick),
     focusWindow: (q) => driver.focusWindow?.(q) || null,
     listMinimized: () => driver.listMinimizedWindows?.() || [],
-    detectGame: (text) => detectActiveGame(driver.activeTitle?.() || "", text),
+    detectGame: (text) => {
+      const prof = detectActiveGame(driver.activeTitle?.() || "", text);
+      activeGameRef = prof;
+      return prof;
+    },
     formatGameDirective,
+    gameLearnStart: (profile) => {
+      if (!profile) return "";
+      activeGameRef = profile;
+      return getGameLearner().formatForLLM(driver.activeTitle?.() || profile.windowTitle || "", profile);
+    },
+    gameLearnStep: (profile, outcome) => {
+      if (!profile) return "";
+      return getGameLearner().observeOutcome(driver.activeTitle?.() || profile.windowTitle || "", profile, outcome || {});
+    },
+    gameLearnFinish: (profile) => {
+      if (!profile) return;
+      getGameLearner().observeOutcome(driver.activeTitle?.() || profile.windowTitle || "", profile, { finished: true });
+      activeGameRef = null;
+    },
     billiardsTelemetry: async () => {
       try {
         const raw = await captureRawBitmapForVision(2560);
@@ -2087,6 +2110,9 @@ function connect() {
     act: (steps, localOnly) => {
       semanticRadar.invalidate();
       billiardsLearner?.recordExecutedShot(steps);
+      if (activeGameRef) {
+        gameLearner?.recordAction(driver.activeTitle?.() || activeGameRef.windowTitle || "", activeGameRef, steps);
+      }
       return act(steps, !!localOnly && !steps.some((s) => needsReview(s)));
     },
     // After doing something, a few words are enough. An answer stays open.

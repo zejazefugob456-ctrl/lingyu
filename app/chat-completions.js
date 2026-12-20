@@ -260,6 +260,7 @@ class ChatCompletions {
         : { type: "text", text };
       const gameProfile = typeof text === "string" ? this.detectGame?.(text) || null : null;
       const gameDirective = gameProfile ? this.formatGameDirective?.(gameProfile) || "" : "";
+      const gameMastery = gameProfile ? this.gameLearnStart?.(gameProfile) || "" : "";
       const longTask = Boolean((typeof text === "string" && isLongTask(text)) || gameProfile?.continuous);
       const maxRounds = longTask || gameProfile ? 200 : 60;
       const stuckGuard = createStuckGuard(longTask || gameProfile ? 60 : 18);
@@ -305,6 +306,10 @@ class ChatCompletions {
           lastFrameHash = curHash;
           if (url) lastFrameUrl = url;
           const stuck = i > 0 ? stuckGuard.observe(Boolean(unchanged && !lastWasWait)) : { abort: false, directive: "" };
+          const gameLearnHint =
+            i > 0 && gameProfile && !lastWasWait
+              ? this.gameLearnStep?.(gameProfile, { unchanged, deltaRatio: delta?.ratio || 0 }) || ""
+              : "";
           if (stuck.abort) {
             if (longTask) this.longTask?.pauseTask(stuck.directive);
             this.done("Paused · " + stuck.directive);
@@ -328,6 +333,8 @@ class ChatCompletions {
             ...(hint ? [{ type: "text", text: hint }] : []),
             ...(semMap ? [{ type: "text", text: semMap }] : []),
             ...(i === 0 && gameDirective ? [{ type: "text", text: gameDirective }] : []),
+            ...(i === 0 && gameMastery ? [{ type: "text", text: gameMastery }] : []),
+            ...(gameLearnHint ? [{ type: "text", text: gameLearnHint }] : []),
             ...(billiardsInfo ? [{ type: "text", text: billiardsInfo }] : []),
             // Always attach fresh screenshot so the model never asks the user for screenshots
             ...(url ? [{ type: "image_url", image_url: { url } }] : []),
@@ -432,6 +439,7 @@ class ChatCompletions {
               "These steps came back as text and didn’t run. Choose a model that supports native tool calls.";
             answer += "\n\n" + (this.tr?.(hint) ?? hint);
           }
+          if (gameProfile) this.gameLearnFinish?.(gameProfile);
           if (longTask) this.longTask?.completeTask();
           if (totalSteps === 1 && singleStep && typeof text === "string" && text && initialUrl) {
             this.remember?.(text, singleStep, initialUrl);
@@ -520,7 +528,8 @@ class ChatCompletions {
               { role: "user", content: text || "Previous spoken request" },
               { role: "assistant", content: finalSummary },
             ].slice(-8);
-            if (longTask) this.longTask?.completeTask();
+            if (gameProfile) this.gameLearnFinish?.(gameProfile);
+          if (longTask) this.longTask?.completeTask();
             if (totalSteps === 1 && singleStep && typeof text === "string" && text && initialUrl) {
               this.remember?.(text, singleStep, initialUrl);
             }
