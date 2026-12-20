@@ -11,6 +11,10 @@ const { spawn } = require("node:child_process");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const {
+  isSpatialSemanticCandidate,
+  resolveSpatialSemanticIntent,
+} = require("./precognition");
 
 const WIN_UIA_DAEMON_PS = `
 $ErrorActionPreference = 'Stop'
@@ -353,7 +357,11 @@ function findBestInputBox(items, preferSearch = false) {
 function isSemanticIntentCandidate(input) {
   const clean = String(input || "").trim();
   if (!clean || clean.length > 90) return false;
-  return DIRECT_SEMANTIC_CLICK_RE.test(clean) || DIRECT_SEMANTIC_SEARCH_RE.test(clean);
+  return (
+    DIRECT_SEMANTIC_CLICK_RE.test(clean) ||
+    DIRECT_SEMANTIC_SEARCH_RE.test(clean) ||
+    isSpatialSemanticCandidate(clean)
+  );
 }
 
 /**
@@ -410,6 +418,10 @@ function resolveSemanticIntent(input, snapshot) {
       };
     }
   }
+
+  // 3. Spatial-quadrant & synonym 4K UIA compiler ("点右上角的设置" / "关掉这个弹窗")
+  const spatial = resolveSpatialSemanticIntent(clean, snapshot);
+  if (spatial) return spatial;
 
   return null;
 }

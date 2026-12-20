@@ -177,6 +177,9 @@ class Speech {
                 if (cleaned) {
                   this.lastPartial = cleaned;
                   pending.text = cleaned;
+                  if (this.pending === pending && !controller.signal.aborted) {
+                    this.onSpeculative?.(cleaned);
+                  }
                 }
               }
               return txt;
