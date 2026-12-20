@@ -3285,12 +3285,13 @@ function tryLingyuSkillOrCompound(input) {
                 // release the instant fill reaches targetPowerPct (with safe min/max holdMs guardrails)!
                 const baseSnap = driver.capture(0);
                 const baseDark = baseSnap?.bitmap ? countPowerBarDarkPx(baseSnap.bitmap, baseSnap.width, baseSnap.height, s.tableBox) : 0;
-                const targetPct = Math.max(0.18, Math.min(0.75, Number(s.power_pct) || 0.46));
-                const minMs = Math.max(180, Math.round(s.hold_ms * 0.55));
-                const maxMs = Math.min(760, Math.round(s.hold_ms * 1.18));
+                const targetPct = Math.max(0.18, Math.min(0.68, Number(s.power_pct) || 0.44));
+                const minMs = Math.max(180, Math.round(s.hold_ms * 0.60));
+                const maxMs = Math.min(640, Math.round(s.hold_ms));
                 const tStart = Date.now();
-                let releasedReason = "max_guard";
+                let releasedReason = "target_ms";
                 let finalFill = 0;
+                let peakFill = 0;
                 driver.mouseDown(pt, "left");
                 try {
                   while (Date.now() - tStart < maxMs) {
@@ -3301,14 +3302,19 @@ function tryLingyuSkillOrCompound(input) {
                       const curSnap = driver.capture(0);
                       if (curSnap?.bitmap) {
                         const curDark = countPowerBarDarkPx(curSnap.bitmap, curSnap.width, curSnap.height, s.tableBox);
-                        // Calibrated to live PocketRPG curved meter (~360 fillable pixels = baseDark * 0.25)
                         finalFill = Math.max(0, (baseDark - curDark) / Math.max(80, baseDark * 0.25));
+                        if (finalFill > peakFill) peakFill = finalFill;
                         if (finalFill >= targetPct) {
                           releasedReason = "power_bar_hit";
                           break;
                         }
+                        // Release immediately if power bar peaked and started bouncing back down!
+                        if (peakFill >= 0.30 && finalFill < peakFill - 0.05) {
+                          releasedReason = "peak_rebound_guard";
+                          break;
+                        }
                       }
-                    } else if (baseDark < 200 && elapsed >= s.hold_ms) {
+                    } else if (baseDark < 200 && elapsed >= maxMs) {
                       releasedReason = "fallback_ms";
                       break;
                     }

@@ -187,13 +187,14 @@ async function runBilliardsAutopilot({
     }
     const motion = diffTableMotionSamples(prevSample, curSample);
     prevSample = curSample;
-    if (motion > 8) {
+    // Live PocketRPG still-table micro-shimmer is 0..16px; any rolling ball produces 40..1900px!
+    if (motion > 22) {
       if (settledStreak === 0 && cycle % 4 === 0) {
         trace("balls_rolling", { cycle, motionPx: motion });
       }
       settledStreak = 0;
       onStatus?.(`🎱 球体滚动中，等待完全停稳…`);
-      await delay(380);
+      await delay(360);
       continue;
     }
     if (++settledStreak < 2) {
