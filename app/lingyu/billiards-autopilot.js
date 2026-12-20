@@ -344,14 +344,20 @@ async function runBilliardsAutopilot({
       }
     }
 
-    // 3. Determine legally required target ball (auto-switch to clearance if no reds remain!)
+    // 3. Determine legally required target ball (prefer real bottom-left UI icon on QQ 2D Snooker!)
     const iconColor = snooker ? detectTargetBallIcon(raw.bitmap, raw.width, raw.height, analysis.table) : null;
-    const hasReds = Boolean(analysis.redPack || analysis.targets.some((b) => b.color === "red"));
+    const redBalls = analysis.targets.filter((b) => b.color === "red");
+    const nonRedBalls = analysis.targets.filter((b) => b.color !== "red");
+    // In Snooker clearance (no redPack, <=6 balls total, and no real red balls), strictly enforce yellow->green->brown->blue->pink->black!
+    const inClearance =
+      snooker &&
+      !analysis.redPack &&
+      (redBalls.length === 0 || (analysis.targets.length <= 6 && iconColor && iconColor !== "red" && nonRedBalls.some((b) => b.color === iconColor)));
     let reqColor = null;
     if (snooker) {
-      if (!hasReds) {
+      if (inClearance) {
         const lowest = SNOOKER_CLEAR_ORDER.find((c) => analysis.targets.some((b) => b.color === c));
-        reqColor = (iconColor && iconColor !== "red" ? iconColor : null) || lowest || null;
+        reqColor = (iconColor && iconColor !== "red" && analysis.targets.some((b) => b.color === iconColor) ? iconColor : null) || lowest || null;
       } else {
         const effectiveIcon = iconColor && iconColor !== "red" ? "color_any" : iconColor;
         const ctx = learner.getTelemetryContext(analysis.targets, snooker);
