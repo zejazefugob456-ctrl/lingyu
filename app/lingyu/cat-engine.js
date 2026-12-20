@@ -276,6 +276,11 @@ class CatSanctuary {
       lootBag: migratedBag,
       squadHeroIds: Array.isArray(rlRaw.squadHeroIds) && rlRaw.squadHeroIds.length ? rlRaw.squadHeroIds : rlDef.squadHeroIds,
     };
+    // One-time v3.8.0 migration: ensure existing saves default to stay-on-current-stage farming!
+    if (!roguelike.autoAdvanceMigrated38) {
+      roguelike.autoAdvance = false;
+      roguelike.autoAdvanceMigrated38 = true;
+    }
     return {
       ...def,
       ...raw,

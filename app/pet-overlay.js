@@ -244,6 +244,12 @@
     chestBtn.classList.toggle("chest-hot", totalChests > 0);
 
     document.getElementById("tb-endless").textContent = rl.playMode === "endless" ? "🗺️推关" : "♾️无尽";
+    const curStageIdx = ((rl.chapter || 1) - 1) * 12 + (rl.stage || 1);
+    const nextBtn = document.getElementById("tb-next");
+    if (nextBtn) {
+      const canAdvance = rl.playMode !== "endless" && curStageIdx < (rl.maxStageIdx || 1);
+      nextBtn.hidden = !canAdvance;
+    }
     const spBtn = document.getElementById("tb-speed");
     if (spBtn) {
       spBtn.textContent = rl.battleSpeed === 2 ? "2×" : "1×";
@@ -1150,6 +1156,16 @@
   bindDrag(document.getElementById("tb-drag"));
   bindDrag(stage);
 
+  document.getElementById("tb-next").onclick = async () => {
+    const rl = snap?.roguelike || {};
+    const curIdx = ((rl.chapter || 1) - 1) * 12 + (rl.stage || 1);
+    if (curIdx >= (rl.maxStageIdx || 1)) return;
+    const nextIdx = curIdx + 1;
+    const nCh = Math.ceil(nextIdx / 12);
+    const nSt = ((nextIdx - 1) % 12) + 1;
+    const r = await window.pet.invoke("pet:rlSelectStage", nCh, nSt, "stage");
+    if (r?.message) { lootToast = r.message; lootToastUntil = performance.now() + 2400; }
+  };
   document.getElementById("tb-map").onclick = () => window.pet.invoke("pet:openSanctuary", "roguelike:map");
   document.getElementById("tb-runes").onclick = () => window.pet.invoke("pet:openRunes");
   document.getElementById("tb-chests").onclick = () => window.pet.invoke("pet:openSanctuary", "roguelike:chests");

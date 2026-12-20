@@ -339,6 +339,9 @@ function defaultRoguelikeState() {
     stage: 1,
     maxStageIdx: 1,
     autoAdvance: false, // Default: stay & farm current stage; unlock next stage for player to choose!
+    chestPity: 0,       // Guaranteed chest at 18 dry normal clears
+    dailyBonusDate: "",
+    dailyBonusLeft: 5,  // 5 daily clears with 2x chest chance & 2x chips!
     endlessWave: 1,
     bestEndless: 0,
     heroes: {
@@ -496,13 +499,14 @@ function generateStagePack(rl, rng = Math.random) {
   const isMiniBoss = isEndless ? (st % 5 === 0) : (st === 4 || st === 8);
   const isBoss = isChapterBoss || isMiniBoss;
 
-  // Mathematically balanced exponential curve across all 84 stages (1-1 to 7-12) for 7-slot gear!
-  const hpScale = Math.pow(1.132, Math.max(0, effIdx - 1));
-  const atkScale = Math.pow(1.128, Math.max(0, effIdx - 1));
+  // 30-Day True Idle-RPG Progression Curve across all 84 stages (1-1 -> 7-12):
+  // Day 1: Ch1 | Week 1: Ch2-3 | Week 2: Ch4 | Week 3: Ch5-6 | Day 27-30: Ch7 Final Boss!
+  const hpScale = Math.pow(1.176, Math.max(0, effIdx - 1));
+  const atkScale = Math.pow(1.162, Math.max(0, effIdx - 1));
   const enemies = [];
 
   if (isBoss) {
-    const bossHp = Math.round(1950 * hpScale * (isChapterBoss ? 1.55 : 1.0));
+    const bossHp = Math.round(2100 * hpScale * (isChapterBoss ? 1.65 : 1.05));
     enemies.push({
       id: `boss-${effIdx}`,
       sprite: "mon_boss.png",
@@ -510,29 +514,29 @@ function generateStagePack(rl, rng = Math.random) {
       isBoss: true,
       hp: bossHp,
       maxHp: bossHp,
-      atk: Math.round((isChapterBoss ? 108 : 74) * atkScale),
+      atk: Math.round((isChapterBoss ? 112 : 76) * atkScale),
       affix: isChapterBoss ? "👑章节Boss" : "⚡精英首领",
       affixColor: isChapterBoss ? "#fbbf24" : "#c084fc",
     });
     for (let i = 0; i < 2; i++) {
       const isDrone = i % 2 === 1;
-      const mhp = Math.round(440 * hpScale);
+      const mhp = Math.round(460 * hpScale);
       enemies.push({
         id: `min-${effIdx}-${i}`,
         sprite: isDrone ? "mon_drone.png" : "mon_hound.png",
         name: isDrone ? "电磁蜂无人机" : "机甲猎犬",
         type: isDrone ? "drone" : "hound",
         hp: mhp, maxHp: mhp,
-        atk: Math.round(40 * atkScale),
+        atk: Math.round(42 * atkScale),
         affix: null,
       });
     }
   } else {
     const cnt = 3 + (effIdx >= 15 ? 1 : 0);
-    const hasGoblin = rng() < 0.14;
+    const hasGoblin = rng() < 0.06; // Rare exciting 6% Golden Goblin spawn!
     for (let i = 0; i < cnt; i++) {
       if (hasGoblin && i === cnt - 1) {
-        const ghp = Math.round(480 * hpScale);
+        const ghp = Math.round(520 * hpScale);
         enemies.push({
           id: `gob-${effIdx}`,
           sprite: "mon_drone.png",
@@ -544,14 +548,14 @@ function generateStagePack(rl, rng = Math.random) {
         });
       } else {
         const isDrone = i % 2 === 1;
-        const mhp = Math.round((isDrone ? 350 : 420) * hpScale);
+        const mhp = Math.round((isDrone ? 370 : 440) * hpScale);
         enemies.push({
           id: `mob-${effIdx}-${i}`,
           sprite: isDrone ? "mon_drone.png" : "mon_hound.png",
           name: isDrone ? "赛博蜂无人机" : "装甲机械犬",
           type: isDrone ? "drone" : "hound",
           hp: mhp, maxHp: mhp,
-          atk: Math.round((isDrone ? 32 : 38) * atkScale),
+          atk: Math.round((isDrone ? 34 : 40) * atkScale),
           affix: null,
         });
       }
@@ -630,11 +634,11 @@ function openTreasureChest(rl, chestTierId, rng = Math.random) {
   const slotDef = GEAR_SLOTS[Math.floor(rng() * GEAR_SLOTS.length)];
   const iLv = Math.max(1, Math.min(120, (rl.maxStageIdx || 1) + (rBonus.ilvBonus || 0) + Math.floor(rng() * 3)));
   const name = slotDef.names[Math.min(slotDef.names.length - 1, Math.floor(rarityIdx / 1.4))];
-  // 7-slot balanced exponential iLv curve (total 7-piece budget matches 84-stage enemy curve!)
-  const lvFactor = Math.pow(1.095, Math.max(0, iLv - 1));
-  const atk = Math.max(1, Math.round(12 * slotDef.wAtk * lvFactor * rar.mult));
-  const hp = Math.max(6, Math.round(84 * slotDef.wHp * lvFactor * rar.mult));
-  const def = Math.max(1, Math.round(11 * slotDef.wDef * lvFactor * rar.mult));
+  // 30-Day 7-slot exponential iLv curve cleanly matched to 1.168^idx stage curve!
+  const lvFactor = Math.pow(1.115, Math.max(0, iLv - 1));
+  const atk = Math.max(1, Math.round(11 * slotDef.wAtk * lvFactor * rar.mult));
+  const hp = Math.max(6, Math.round(80 * slotDef.wHp * lvFactor * rar.mult));
+  const def = Math.max(1, Math.round(10 * slotDef.wDef * lvFactor * rar.mult));
 
   const affixes = rollAffixesForItem(rarityIdx, rBonus, rng);
   const item = {
@@ -769,20 +773,30 @@ function resolveStageClear(sanctuary, { rng = Math.random, hadGoblin = false } =
   const ocActive = Date.now() < (rl.overclockUntil || 0);
 
   const scale = Math.pow(1.115, Math.max(0, idx - 1));
-  const fish = Math.round((26 + idx * 5) * scale * (1 + (rBonus.fishPct + relBonus.lootPct) / 100) * (isBoss ? 2.2 : 1));
+  const fish = Math.round((24 + idx * 5) * scale * (1 + (rBonus.fishPct + relBonus.lootPct) / 100) * (isBoss ? 2.1 : 1));
   const ocChipMult = ocActive ? (1 + (rBonus.ocChipPct || 0) / 100) : 1;
   const isFirstClear = !isEndless && idx >= (rl.maxStageIdx || 1);
-  const firstClearChips = isFirstClear ? (isChapterBoss ? 65 + ch * 25 : isBoss ? 28 + ch * 10 : 12 + ch * 4) : 0;
-  const chips = Math.round((8 + idx * 1.8) * (1 + (rBonus.chipPct + relBonus.lootPct) / 100) * ocChipMult * (isBoss ? 2.4 : 1)) + firstClearChips;
-  const gem = isChapterBoss ? Math.round((45 + ch * 18) * (1 + (rBonus.gemPct || 0) / 100)) : (isBoss ? Math.round(14 + idx * 0.5) : (rng() < 0.25 ? 3 : 0));
+  // Daily 5x double-bonus check
+  const today = new Date().toISOString().slice(0, 10);
+  if (rl.dailyBonusDate !== today) {
+    rl.dailyBonusDate = today;
+    rl.dailyBonusLeft = 5;
+  }
+  const hasDailyBonus = (rl.dailyBonusLeft || 0) > 0;
+  if (hasDailyBonus) rl.dailyBonusLeft--;
+  const dailyMult = hasDailyBonus ? 2.0 : 1.0;
+
+  const firstClearChips = isFirstClear ? (isChapterBoss ? 70 + ch * 28 : isBoss ? 28 + ch * 10 : 10 + ch * 4) : 0;
+  const chips = Math.round((5 + idx * 1.2) * (1 + (rBonus.chipPct + relBonus.lootPct) / 100) * ocChipMult * dailyMult * (isBoss ? 2.2 : 1)) + firstClearChips;
+  const gem = isChapterBoss && isFirstClear ? Math.round((60 + ch * 25) * (1 + (rBonus.gemPct || 0) / 100)) : (isBoss ? Math.round(8 + idx * 0.4) : (rng() < 0.14 ? 2 : 0));
 
   sanctuary.state.currencies.fish += fish;
   sanctuary.state.currencies.gem += gem;
   rl.chips = (rl.chips || 0) + chips;
   rl.totalKills = (rl.totalKills || 0) + (isBoss ? 3 : 4);
 
-  // Grant balanced Hero EXP (Ch1 clear naturally brings starter trio to Lv.5-6!)
-  const heroExpGain = Math.round((78 + idx * 18) * (isBoss ? 1.8 : 1) * (1 + (rBonus.expPct || 0) / 100));
+  // 30-Day Hero EXP pace (Day 1: Lv.4-5, Week 1: Lv.18, Week 4: Lv.60+)
+  const heroExpGain = Math.round((52 + idx * 14) * (isBoss ? 1.7 : 1) * (1 + (rBonus.expPct || 0) / 100));
   for (const hid of rl.squadHeroIds || []) {
     const h = rl.heroes?.[hid];
     if (!h) continue;
@@ -793,10 +807,24 @@ function resolveStageClear(sanctuary, { rng = Math.random, hadGoblin = false } =
     }
   }
 
+  // Balanced 30-Day Chest Drop Rate + 18-Clear Anti-Bad-Luck Pity!
   let droppedChest = null;
   const ocChestAdd = ocActive ? (rBonus.ocChestPct || 0) : 0;
-  const chestChance = (isBoss || hadGoblin) ? 1.0 : Math.min(0.88, 0.34 + (rBonus.chestPct + relBonus.chestPct + ocChestAdd) / 100);
-  if (rng() < chestChance) {
+  const bonusRateMult = 1 + (rBonus.chestPct + relBonus.chestPct + ocChestAdd) / 100;
+  let chestChance;
+  if (hadGoblin || (isChapterBoss && isFirstClear)) {
+    chestChance = 1.0;
+  } else if (isChapterBoss) {
+    chestChance = Math.min(0.75, 0.45 * bonusRateMult);
+  } else if (isBoss) {
+    chestChance = Math.min(0.65, 0.30 * bonusRateMult);
+  } else {
+    chestChance = Math.min(0.32, 0.065 * bonusRateMult * dailyMult);
+  }
+  rl.chestPity = (rl.chestPity || 0) + 1;
+  const pityHit = rl.chestPity >= 18;
+  if (pityHit || rng() < chestChance) {
+    rl.chestPity = 0;
     const tierId = rollChestTier(ch, isChapterBoss, rBonus, rng);
     rl.chests = rl.chests || { wood: 0, silver: 0, purple: 0, gold: 0, star: 0 };
     rl.chests[tierId] = (rl.chests[tierId] || 0) + 1;
@@ -888,18 +916,20 @@ function computeSquadStats(sanctuary) {
   const dps = Math.max(24, Math.round(totalAtk * dmgMult * spdMult));
   const critChance = ocActive ? 100 : Math.min(95, Number((maxCrit + priestCritAdd + rBonus.crit + relBonus.crit).toFixed(1)));
   const critMult = Number((Math.max(150, maxCdmg + (relBonus.cdmg || 0)) / 100).toFixed(2));
-  // Stage-scaled Armor Mitigation (stays meaningful 35%-75% from 1-1 all the way to 7-12!)
+  // Stage-scaled Armor Mitigation matched to 30-day 1.158^idx enemy ATK curve!
   const curIdx = rl.playMode === "endless" ? Math.round((rl.endlessWave || 1) * 1.35) : stageIndex(rl.chapter || 1, rl.stage || 1);
-  const stageArmorRef = 220 * Math.pow(1.115, Math.max(0, curIdx - 1));
+  const stageArmorRef = 220 * Math.pow(1.142, Math.max(0, curIdx - 1));
   const defMit = totalDef / (totalDef + stageArmorRef);
   const dmgReduction = Math.min(0.75, Number((defMit + (hasPaladin ? 0.12 : 0)).toFixed(3)));
   // Balanced Priest passive heal (1.6%/s) + active skill burst heal
   const healPerSec = Math.round(totalHp * (hasPriest ? 0.016 : 0.006));
   const totalChests = Object.values(rl.chests || {}).reduce((a, b) => a + (b || 0), 0);
+  const recommendedDps = Math.round(145 * Math.pow(1.176, Math.max(0, curIdx - 1)) * (curIdx % 12 === 0 ? 1.55 : (curIdx % 4 === 0 ? 1.2 : 1.0)));
 
   return {
     members,
     dps,
+    recommendedDps,
     teamDmgMult: Number(dmgMult.toFixed(3)),
     sanctuaryBoostPct: Math.round((sanctuaryBoost - 1) * 100),
     totalHp,

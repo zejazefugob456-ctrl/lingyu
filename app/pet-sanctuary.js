@@ -560,6 +560,9 @@
         const isElite = st === 4 || st === 8;
         const tag = isBoss ? "👑 Boss" : isElite ? "⚡ 精英" : "⚔️ 普通";
         const unlockHint = isBoss && rlChap === 1 ? "解锁影刃" : isBoss && rlChap === 2 ? "解锁猎手" : isBoss && rlChap === 3 ? "解锁焚天" : "";
+        const recDps = Math.round(145 * Math.pow(1.176, Math.max(0, idx - 1)) * (isBoss ? 1.55 : isElite ? 1.2 : 1.0));
+        const ratio = (sq.dps || 120) / Math.max(1, recDps);
+        const diffDot = !unlocked ? "" : ratio >= 1.05 ? "🟢稳过" : ratio >= 0.72 ? "🟡苦战" : "🔴极险";
         return `
           <button class="item-row" data-select-stage="${rlChap}-${st}" ${unlocked ? "" : "disabled"}
             style="flex-direction:column;align-items:flex-start;gap:3px;padding:8px 10px;cursor:${unlocked ? "pointer" : "not-allowed"};
@@ -567,11 +570,11 @@
             background:${isCurrent ? "rgba(56,217,181,0.14)" : "rgba(255,255,255,0.03)"};opacity:${unlocked ? 1 : 0.42};text-align:left">
             <div style="width:100%;display:flex;justify-content:space-between;align-items:center">
               <b style="font-size:13px;color:${isCurrent ? "#5ef5d3" : isBoss ? "#fde047" : "#eef2ff"}">${rlChap}-${st}</b>
-              <span style="font-size:10px;color:${isBoss ? "#fbbf24" : isElite ? "#c084fc" : "#94a3b8"}">${tag}</span>
+              <span style="font-size:10px;color:${isBoss ? "#fbbf24" : isElite ? "#c084fc" : "#94a3b8"}">${tag} ${diffDot}</span>
             </div>
+            <div style="font-size:10px;color:#94a3b8">推荐DPS ${formatNum(recDps)}${unlockHint ? ` · <span style="color:#5ef5d3">${unlockHint}</span>` : ""}</div>
             <div style="font-size:10.5px;color:#a7b4cc">
-              ${isCurrent ? "🎯 挂机战斗中" : cleared ? "✅ 已通关(可刷箱)" : unlocked ? "🚀 点击进入" : "🔒 未解锁"}
-              ${unlockHint ? ` · <span style="color:#5ef5d3">${unlockHint}</span>` : ""}
+              ${isCurrent ? "🎯 挂机刷宝中" : cleared ? "✅ 已通(可刷)" : unlocked ? "🚀 点击挑战" : "🔒 未解锁"}
             </div>
           </button>`;
       }).join("");
@@ -581,7 +584,7 @@
           ${subBar}
           <div style="font-size:12px;color:#cfd8ea;margin-bottom:8px;display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px">
             <span>最高解锁 <b>${Math.ceil(maxIdx / 12)}-${((maxIdx - 1) % 12) + 1}</b> · 小队 DPS <b style="color:#f6d38b">${formatNum(sq.dps || 120)}</b> · 血量 <b style="color:#4ade80">${formatNum(sq.totalHp || 1350)}</b> · 减伤 <b>${Math.round((sq.dmgReduction || 0) * 100)}%</b> · 回复 <b>+${formatNum(sq.healPerSec || 25)}/s</b></span>
-            <span style="color:#5ef5d3">💡 语音控电脑触发⚡超频×2 · 点战带放⚡天降神雷</span>
+            <span style="color:#5ef5d3">🎁 宝箱保底 <b>${rl.chestPity || 0}/18</b> · 🔥 今日双倍爆率剩余 <b>${rl.dailyBonusLeft ?? 5}/5</b> 关</span>
           </div>
           <div style="display:flex;gap:5px;flex-wrap:wrap;margin-bottom:10px">
             ${chapters.map((c) => {
