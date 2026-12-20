@@ -44,50 +44,13 @@
   let floatNums = [];
   let ultEnergy = 0;
   let attackCounter = 0;
+  let squadHp = 1350;
+  let squadMaxHp = 1350;
+  let lastHealAt = 0;
   let lootToast = "";
   let lootToastUntil = 0;
   let lastAttackAt = 0;
   let lastEnemyActAt = 0;
-
-  // Zero-dependency procedural Web Audio SFX
-  let audioCtx = null;
-  function playSfx(type) {
-    if (snap?.roguelike?.soundEnabled === false) return;
-    try {
-      audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
-      const now = audioCtx.currentTime;
-      const osc = audioCtx.createOscillator();
-      const g = audioCtx.createGain();
-      if (type === "crit") {
-        osc.type = "triangle";
-        osc.frequency.setValueAtTime(740, now);
-        osc.frequency.exponentialRampToValueAtTime(1180, now + 0.08);
-        g.gain.setValueAtTime(0.035, now);
-        g.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
-      } else if (type === "zap") {
-        osc.type = "sawtooth";
-        osc.frequency.setValueAtTime(520, now);
-        osc.frequency.exponentialRampToValueAtTime(140, now + 0.14);
-        g.gain.setValueAtTime(0.055, now);
-        g.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
-      } else if (type === "ult") {
-        osc.type = "sine";
-        osc.frequency.setValueAtTime(280, now);
-        osc.frequency.exponentialRampToValueAtTime(880, now + 0.28);
-        g.gain.setValueAtTime(0.08, now);
-        g.gain.exponentialRampToValueAtTime(0.001, now + 0.30);
-      } else if (type === "chest") {
-        osc.type = "triangle";
-        osc.frequency.setValueAtTime(587, now);
-        osc.frequency.setValueAtTime(784, now + 0.07);
-        osc.frequency.setValueAtTime(1046, now + 0.14);
-        g.gain.setValueAtTime(0.06, now);
-        g.gain.exponentialRampToValueAtTime(0.001, now + 0.26);
-      }
-      osc.connect(g); g.connect(audioCtx.destination);
-      osc.start(now); osc.stop(now + 0.32);
-    } catch {}
-  }
 
   // Single-cat state
   const stage = document.getElementById("stage");
@@ -133,12 +96,18 @@
       if (key !== packKey || !enemies.length) {
         packKey = key;
         hadGoblinInWave = pack.enemies.some((e) => e.isGoblin);
+        squadMaxHp = Math.max(400, sq.totalHp || 1350);
+        squadHp = squadMaxHp;
+        enemyBolts = [];
         enemies = pack.enemies.map((e, i) => ({
           ...e,
           x: tbCanvas.width + 65 + i * 96,
           targetX: tbCanvas.width - 118 - i * 116,
           hitUntil: 0,
         }));
+      } else {
+        squadMaxHp = Math.max(400, sq.totalHp || squadMaxHp);
+        squadHp = Math.min(squadMaxHp, squadHp);
       }
       const badge = pack.playMode === "endless"
         ? `♾️ 无尽 Lv.${rl.endlessWave || 1}${pack.isBoss ? "👑" : ""}`
@@ -153,7 +122,13 @@
     chestBtn.classList.toggle("chest-hot", totalChests > 0);
 
     document.getElementById("tb-endless").textContent = rl.playMode === "endless" ? "🗺️推关" : "♾️无尽";
-    document.getElementById("tb-sound").textContent = rl.soundEnabled === false ? "🔇" : "🔊";
+    document.getElementById("tb-bgm").textContent = rl.bgmEnabled === false ? "🔇" : "🎵";
+    document.getElementById("tb-sound").textContent = rl.soundEnabled === false ? "🔕" : "🔊";
+    window.petAudio?.sync({
+      bgm: rl.bgmEnabled !== false,
+      sfx: rl.soundEnabled !== false,
+      intense: !!(pack?.isBoss || sq.overclockActive),
+    });
     const ocEl = document.getElementById("tb-oc");
     const ocOn = !!sq.overclockActive;
     ocEl.hidden = !ocOn;
@@ -240,6 +215,7 @@
     });
     if (en.hp <= 0) {
       spawnShatter(en.x, tbCanvas.height - 52, en.color, en.isBoss ? 24 : 13);
+      window.petAudio?.playKill(!!en.isBoss);
       if (en.isGoblin || en.isBoss) spawnLootPillar(en.x, en.isBoss ? "#fbbf24" : "#c084fc");
     }
   }
@@ -331,30 +307,76 @@
       tctx.fillText(`${m.roleIcon || ""}${shortName} Lv.${m.lv || 1}`, cx, H - 4);
     }
 
-    // Move & render living enemies
     const alive = enemies.filter((e) => e.hp > 0);
+
+    // Squad HP Bar above heroes (real survivability & gear check!)
+    const hpRatio = Math.max(0, Math.min(1, squadHp / Math.max(1, squadMaxHp)));
+    tctx.fillStyle = "rgba(0,0,0,0.62)";
+    tctx.beginPath(); tctx.roundRect(18, 6, 250, 12, 6); tctx.fill();
+    tctx.fillStyle = hpRatio > 0.45 ? "#38d9b5" : hpRatio > 0.2 ? "#fbbf24" : "#fb7185";
+    tctx.beginPath(); tctx.roundRect(18, 6, Math.max(0, 250 * hpRatio), 12, 6); tctx.fill();
+    tctx.fillStyle = "#ffffff";
+    tctx.font = "bold 11px sans-serif";
+    tctx.textAlign = "left";
+    tctx.fillText(`❤️ ${Math.ceil(squadHp)} / ${Math.ceil(squadMaxHp)} (减伤${Math.round((sq.dmgReduction || 0) * 100)}%)`, 26, 16);
+
+    // Passive / Priest Healing per second
+    if (alive.length && now - lastHealAt > 1000) {
+      lastHealAt = now;
+      const heal = sq.healPerSec || 25;
+      if (squadHp > 0 && squadHp < squadMaxHp) {
+        squadHp = Math.min(squadMaxHp, squadHp + heal);
+        floatNums.push({ x: 150, y: H - 108, vy: -1.1, alpha: 0.9, text: `+${heal}💚`, color: "#4ade80" });
+      }
+    }
+
+    // Move & render living enemies
     for (const en of alive) {
       if (en.x > en.targetX) en.x = Math.max(en.targetX, en.x - 4.8);
       drawMonsterSprite(tctx, en, now);
     }
 
-    // Enemy counter-fire
-    if (alive.length && now - lastEnemyActAt > 1450) {
+    // Real Enemy Counter-Fire dealing real damage to Squad HP!
+    if (alive.length && !clearing && now - lastEnemyActAt > 1350) {
       lastEnemyActAt = now;
-      const shooter = alive.find((e) => e.type === "drone" || e.isBoss);
-      if (shooter) {
-        enemyBolts.push({ x: shooter.x - 28, y: H - 58, vx: -11.5, color: "#fb7185" });
+      for (const en of alive.slice(0, 2)) {
+        enemyBolts.push({
+          x: en.x - 28,
+          y: H - 56 + (Math.random() - 0.5) * 18,
+          vx: -11.5,
+          atk: en.atk || 25,
+          color: en.isBoss ? "#fbbf24" : "#fb7185",
+        });
       }
     }
-    enemyBolts = enemyBolts.filter((b) => b.x > 180);
+    const nextEnemyBolts = [];
     for (const b of enemyBolts) {
       b.x += b.vx;
+      if (b.x <= 245) {
+        const taken = Math.max(3, Math.round((b.atk || 25) * (1 - (sq.dmgReduction || 0))));
+        squadHp = Math.max(0, squadHp - taken);
+        floatNums.push({ x: 110 + Math.random() * 120, y: H - 94, vy: -1.3, alpha: 1, text: `-${taken}`, color: "#fb7185" });
+        if (squadHp <= 0 && !clearing) {
+          // Defeated! Gear-check wall: reset current wave & prompt player to upgrade gear/runes
+          window.petAudio?.playDefeat();
+          lootToast = "⚠️ 战力不足！请开箱换装 / 强化装备 / 点亮星穹符文！";
+          lootToastUntil = now + 3600;
+          squadHp = squadMaxHp;
+          ultEnergy = 0;
+          enemyBolts = [];
+          for (const en of enemies) { en.hp = en.maxHp; en.x = en.targetX + 90; }
+          break;
+        }
+        continue;
+      }
       tctx.fillStyle = b.color;
-      tctx.beginPath(); tctx.arc(b.x, b.y, 5, 0, Math.PI * 2); tctx.fill();
+      tctx.beginPath(); tctx.arc(b.x, b.y, 5.5, 0, Math.PI * 2); tctx.fill();
+      nextEnemyBolts.push(b);
     }
+    enemyBolts = nextEnemyBolts;
 
-    // Squad auto-fire with class-colored projectiles, Ultimate Energy Bar & Orbital Laser Capstone
-    const interval = Math.max(200, Math.round(680 / (sq.spdMult || 1) / (sq.overclockActive ? 1.55 : 1)));
+    // Squad auto-fire with true balanced per-hit damage, 6-class SFX, Ultimate Energy Bar & Orbital Laser Capstone
+    const interval = Math.max(220, Math.round(700 / (sq.spdMult || 1) / (sq.overclockActive ? 1.55 : 1)));
     if (alive.length && !clearing && !(rl.pendingRelicObjs?.length) && now - lastAttackAt > interval) {
       lastAttackAt = now;
       attackCounter++;
@@ -363,8 +385,10 @@
       heroLungeUntil[shooterIdx] = now + 130;
       const target = alive[0];
       const isCrit = Math.random() * 100 < (sq.critChance || 15);
-      const dmg = Math.max(16, Math.round((sq.dps || 120) * (isCrit ? 1.75 : 1.0) * (0.9 + Math.random() * 0.2)));
-      if (isCrit) playSfx("crit");
+      const critM = isCrit ? (sq.critMult || 1.65) : 1.0;
+      const bossM = target.isBoss ? (sq.bossDmgMult || 1.0) : 1.0;
+      const dmg = Math.max(12, Math.round((sq.dps || 120) * 0.52 * critM * bossM * (0.92 + Math.random() * 0.16)));
+      window.petAudio?.playAttack(shooter?.id, isCrit);
       projectiles.push({
         x: 96 + shooterIdx * 90, y: H - 66, vx: 20,
         targetId: target.id, dmg, isCrit,
@@ -374,16 +398,16 @@
       // Capstone: 星穹轨道炮 (every 5th attack)
       if (sq.orbitalLaser && attackCounter % 5 === 0) {
         orbitalBeams.push({ x: target.x, alpha: 1 });
-        damageEnemy(target, Math.round((sq.dps || 120) * 2.8), true, now);
+        damageEnemy(target, Math.round((sq.dps || 120) * 1.9), true, now);
       }
 
       // Charge Squad Ultimate Energy Bar (0 -> 100%)
-      ultEnergy = Math.min(100, ultEnergy + 9 * (sq.ultChargeMult || 1));
+      ultEnergy = Math.min(100, ultEnergy + 8 * (sq.ultChargeMult || 1));
       if (ultEnergy >= 100) {
         ultEnergy = 0;
-        playSfx("ult");
+        window.petAudio?.playUlt();
         shockwaves.push({ x: 180, alpha: 1 });
-        const ultDmg = Math.round((sq.dps || 120) * 3.4);
+        const ultDmg = Math.round((sq.dps || 120) * 2.1);
         for (const en of alive) damageEnemy(en, ultDmg, true, now);
         lootToast = "⚡ 终极奥义 · 星穹猫神连携斩！";
         lootToastUntil = now + 1700;
@@ -412,7 +436,7 @@
     if (enemies.length && !enemies.some((e) => e.hp > 0) && !clearing) {
       clearing = true;
       window.pet.invoke("pet:rlWaveClear", { hadGoblin: hadGoblinInWave }).then((res) => {
-        if (res?.droppedChest) { spawnLootPillar(W - 220, res.droppedChest.color); playSfx("chest"); }
+        if (res?.droppedChest) { spawnLootPillar(W - 220, res.droppedChest.color); window.petAudio?.playChest(); }
         if (res?.note) { lootToast = res.note; lootToastUntil = performance.now() + 3000; }
         if (res?.snapshot) applySnapshot(res.snapshot);
         clearing = false;
@@ -513,12 +537,12 @@
     const alive = enemies.filter((e) => e.hp > 0);
     if (!alive.length || clearing) return;
     const sq = snap?.roguelike?.squad || { dps: 120 };
-    playSfx("zap");
+    window.petAudio?.playLightning();
     const now = performance.now();
     const targets = sq.aoeLightning ? alive : alive.slice(0, 2);
     for (const en of targets) {
       lightnings.push({ x: en.x, alpha: 1 });
-      damageEnemy(en, Math.round((sq.dps || 120) * (sq.aoeLightning ? 1.1 : 0.78)), true, now);
+      damageEnemy(en, Math.round((sq.dps || 120) * (sq.aoeLightning ? 0.9 : 0.55)), true, now);
     }
     if (sq.aoeLightning) {
       window.pet.invoke("pet:rlMiniOverclock").catch(() => {});
@@ -573,6 +597,7 @@
   document.getElementById("tb-runes").onclick = () => window.pet.invoke("pet:openRunes");
   // Clicking 🎁箱 opens the Chest Opener in Sanctuary!
   document.getElementById("tb-chests").onclick = () => window.pet.invoke("pet:openSanctuary", "roguelike:chests");
+  document.getElementById("tb-bgm").onclick = () => window.pet.invoke("pet:rlToggleBgm");
   document.getElementById("tb-sound").onclick = () => window.pet.invoke("pet:rlToggleSound");
   document.getElementById("tb-endless").onclick = async () => {
     const isEndless = snap?.roguelike?.playMode === "endless";

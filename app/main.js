@@ -2185,6 +2185,7 @@ if (!waylandOnly) {
   ipcMain.handle("pet:rlLoadPreset", (_, slot) => { const r = catSanctuary.roguelikeLoadPreset(slot); broadcastPet(r.snapshot); return r; });
   ipcMain.handle("pet:rlClaimAchievement", (_, achId) => { const r = catSanctuary.roguelikeClaimAchievement(achId); broadcastPet(r.snapshot); return r; });
   ipcMain.handle("pet:rlToggleSound", () => { const r = catSanctuary.roguelikeToggleSound(); broadcastPet(r.snapshot); return r; });
+  ipcMain.handle("pet:rlToggleBgm", () => { const r = catSanctuary.roguelikeToggleBgm(); broadcastPet(r.snapshot); return r; });
   ipcMain.handle("pet:rlMiniOverclock", () => { const s = catSanctuary.roguelikeTriggerMiniOverclock(); broadcastPet(s); return s; });
   ipcMain.handle("pet:rlResetRun", () => { const r = catSanctuary.roguelikeResetRun(); broadcastPet(r.snapshot); return r; });
   ipcMain.handle("pet:rlClaimOffline", () => { const r = catSanctuary.roguelikeClaimOffline(); broadcastPet(r.snapshot); return r; });

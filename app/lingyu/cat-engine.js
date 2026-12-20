@@ -1517,6 +1517,13 @@ class CatSanctuary {
     return { message: rl.soundEnabled ? "🔊 赛博战斗音效已开启" : "🔇 赛博战斗音效已静音", snapshot: this.snapshot() };
   }
 
+  roguelikeToggleBgm() {
+    const rl = this.state.roguelike;
+    rl.bgmEnabled = rl.bgmEnabled === false;
+    this.save();
+    return { message: rl.bgmEnabled ? "🎵 赛博猫域背景音乐已开启" : "🔇 背景音乐已关闭", snapshot: this.snapshot() };
+  }
+
   roguelikeTriggerMiniOverclock() {
     const rl = this.state.roguelike;
     const rBonus = computeRuneBonuses(rl.runes);

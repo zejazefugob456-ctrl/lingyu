@@ -40,6 +40,7 @@ const ALLOWED_INVOKE = [
   "pet:rlLoadPreset",
   "pet:rlClaimAchievement",
   "pet:rlToggleSound",
+  "pet:rlToggleBgm",
   "pet:rlMiniOverclock",
   "pet:rlResetRun",
   "pet:rlClaimOffline",

@@ -316,6 +316,7 @@ function defaultRoguelikeState() {
   return {
     overlayMode: "taskbar",
     playMode: "stage",
+    bgmEnabled: true,
     soundEnabled: true,
     chapter: 1,
     stage: 1,
@@ -472,11 +473,14 @@ function generateStagePack(rl, rng = Math.random) {
   const isMiniBoss = isEndless ? (st % 5 === 0) : (st === 4 || st === 8);
   const isBoss = isChapterBoss || isMiniBoss;
 
-  const scale = Math.pow(1.135, Math.max(0, effIdx - 1));
+  // Mathematically balanced exponential curve across all 84 stages (1-1 to 7-12)
+  // 1-1 pack ~1,140 HP (~7-8s naked); 1-4 & 1-8 & 1-12 require opening chests, equipping & enhancing gear!
+  const hpScale = Math.pow(1.132, Math.max(0, effIdx - 1));
+  const atkScale = Math.pow(1.122, Math.max(0, effIdx - 1));
   const enemies = [];
 
   if (isBoss) {
-    const bossHp = Math.round(290 * scale * (isChapterBoss ? 2.1 : 1.45));
+    const bossHp = Math.round(1850 * hpScale * (isChapterBoss ? 1.55 : 1.0));
     enemies.push({
       id: `boss-${effIdx}`,
       sprite: "mon_boss.png",
@@ -484,20 +488,20 @@ function generateStagePack(rl, rng = Math.random) {
       isBoss: true,
       hp: bossHp,
       maxHp: bossHp,
-      atk: Math.round(22 * Math.pow(1.11, effIdx)),
+      atk: Math.round((isChapterBoss ? 78 : 54) * atkScale),
       affix: isChapterBoss ? "👑章节Boss" : "⚡精英首领",
       affixColor: isChapterBoss ? "#fbbf24" : "#c084fc",
     });
     for (let i = 0; i < 2; i++) {
       const isDrone = i % 2 === 1;
-      const mhp = Math.round(90 * scale);
+      const mhp = Math.round(420 * hpScale);
       enemies.push({
         id: `min-${effIdx}-${i}`,
         sprite: isDrone ? "mon_drone.png" : "mon_hound.png",
         name: isDrone ? "电磁蜂无人机" : "机甲猎犬",
         type: isDrone ? "drone" : "hound",
         hp: mhp, maxHp: mhp,
-        atk: Math.round(10 * Math.pow(1.1, effIdx)),
+        atk: Math.round(30 * atkScale),
         affix: null,
       });
     }
@@ -506,26 +510,26 @@ function generateStagePack(rl, rng = Math.random) {
     const hasGoblin = rng() < 0.14;
     for (let i = 0; i < cnt; i++) {
       if (hasGoblin && i === cnt - 1) {
-        const ghp = Math.round(100 * scale);
+        const ghp = Math.round(460 * hpScale);
         enemies.push({
           id: `gob-${effIdx}`,
           sprite: "mon_drone.png",
           name: "黄金宝箱运输机",
           type: "goblin",
           isGoblin: true,
-          hp: ghp, maxHp: ghp, atk: 5,
+          hp: ghp, maxHp: ghp, atk: Math.round(14 * atkScale),
           affix: "🎁必掉宝箱", affixColor: "#fde047",
         });
       } else {
         const isDrone = i % 2 === 1;
-        const mhp = Math.round((isDrone ? 76 : 95) * scale);
+        const mhp = Math.round((isDrone ? 340 : 410) * hpScale);
         enemies.push({
           id: `mob-${effIdx}-${i}`,
           sprite: isDrone ? "mon_drone.png" : "mon_hound.png",
           name: isDrone ? "赛博蜂无人机" : "装甲机械犬",
           type: isDrone ? "drone" : "hound",
           hp: mhp, maxHp: mhp,
-          atk: Math.round(9 * Math.pow(1.1, effIdx)),
+          atk: Math.round((isDrone ? 26 : 30) * atkScale),
           affix: null,
         });
       }
@@ -604,10 +608,11 @@ function openTreasureChest(rl, chestTierId, rng = Math.random) {
   const slotDef = GEAR_SLOTS[Math.floor(rng() * GEAR_SLOTS.length)];
   const iLv = Math.max(1, Math.min(120, (rl.maxStageIdx || 1) + (rBonus.ilvBonus || 0) + Math.floor(rng() * 3)));
   const name = slotDef.names[Math.min(slotDef.names.length - 1, Math.floor(rarityIdx / 1.4))];
-  const lvFactor = 1 + (iLv - 1) * 0.10;
-  const atk = slotDef.slot === "weapon" ? Math.round(14 * lvFactor * rar.mult) : Math.round(4 * lvFactor * rar.mult);
-  const hp = slotDef.slot === "armor" ? Math.round(85 * lvFactor * rar.mult) : Math.round(28 * lvFactor * rar.mult);
-  const def = slotDef.slot === "armor" ? Math.round(12 * lvFactor * rar.mult) : Math.round(4 * lvFactor * rar.mult);
+  // Exponential iLv curve matched cleanly to 84-stage enemy HP/ATK scaling!
+  const lvFactor = Math.pow(1.095, Math.max(0, iLv - 1));
+  const atk = slotDef.slot === "weapon" ? Math.round(24 * lvFactor * rar.mult) : Math.round(7 * lvFactor * rar.mult);
+  const hp = slotDef.slot === "armor" ? Math.round(165 * lvFactor * rar.mult) : Math.round(52 * lvFactor * rar.mult);
+  const def = slotDef.slot === "armor" ? Math.round(22 * lvFactor * rar.mult) : Math.round(8 * lvFactor * rar.mult);
 
   const affixes = rollAffixesForItem(rarityIdx, rBonus, rng);
   const item = {
@@ -800,18 +805,22 @@ function computeSquadStats(sanctuary) {
   const sanctuaryBoost = 1 + Math.min(2.5, activeCatPower / 2500);
 
   const squadIds = (rl.squadHeroIds || ["hero_paladin", "hero_mage", "hero_priest"]).filter((id) => rl.heroes?.[id]);
+  const hasPaladin = squadIds.includes("hero_paladin");
   const hasPriest = squadIds.includes("hero_priest");
   const priestAtkMult = hasPriest ? 1.14 : 1.0;
   const priestCritAdd = hasPriest ? 6 : 0;
 
-  let totalAtk = 0, totalHp = 0, maxCrit = 10;
+  let totalAtk = 0, totalHp = 0, totalDef = 0, maxCrit = 10, maxCdmg = 150, bossPct = 0;
   const members = squadIds.slice(0, 3).map((id) => {
     const tpl = HERO_CLASSES.find((h) => h.id === id);
     const st = computeHeroStats(rl, id, sanctuaryBoost);
     const inst = rl.heroes[id];
     totalAtk += st.atk;
     totalHp += st.hp;
+    totalDef += st.def;
     if (st.crit > maxCrit) maxCrit = st.crit;
+    if (st.cdmg > maxCdmg) maxCdmg = st.cdmg;
+    bossPct += st.bossPct || 0;
     return {
       id, name: tpl.name, role: tpl.role, roleIcon: tpl.roleIcon,
       sprite: tpl.sprite, projColor: tpl.projColor,
@@ -824,13 +833,22 @@ function computeSquadStats(sanctuary) {
   const spdMult = 1 + (rBonus.spdPct + relBonus.spdPct) / 100;
   const dps = Math.max(24, Math.round(totalAtk * dmgMult * spdMult));
   const critChance = ocActive ? 100 : Math.min(95, Number((maxCrit + priestCritAdd + rBonus.crit + relBonus.crit).toFixed(1)));
+  const critMult = Number((Math.max(150, maxCdmg + (relBonus.cdmg || 0)) / 100).toFixed(2));
+  const defMit = totalDef / (totalDef + 260);
+  const dmgReduction = Math.min(0.78, Number((defMit + (hasPaladin ? 0.15 : 0)).toFixed(3)));
+  const healPerSec = Math.round(totalHp * (hasPriest ? 0.036 : 0.012));
   const totalChests = Object.values(rl.chests || {}).reduce((a, b) => a + (b || 0), 0);
 
   return {
     members,
     dps,
     totalHp,
+    totalDef,
+    dmgReduction,
+    healPerSec,
     critChance,
+    critMult,
+    bossDmgMult: Number((1 + (bossPct + (relBonus.bossDmgPct || 0)) / 100).toFixed(2)),
     spdMult: Number(spdMult.toFixed(2)),
     ultChargeMult: Number((1 + (rBonus.ultChargePct || 0) / 100).toFixed(2)),
     orbitalLaser: rBonus.orbitalLaser > 0,

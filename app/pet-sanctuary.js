@@ -568,7 +568,7 @@
         <div class="card">
           ${subBar}
           <div style="font-size:12px;color:#cfd8ea;margin-bottom:8px;display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px">
-            <span>当前进度：最高解锁 <b>${Math.ceil(maxIdx / 12)}-${((maxIdx - 1) % 12) + 1}</b>（共 84 关） · 小队 DPS <b style="color:#f6d38b">${sq.dps || 120}</b> · 暴击 <b>${sq.critChance || 15}%</b></span>
+            <span>最高解锁 <b>${Math.ceil(maxIdx / 12)}-${((maxIdx - 1) % 12) + 1}</b> · 小队 DPS <b style="color:#f6d38b">${sq.dps || 120}</b> · 血量 <b style="color:#4ade80">${sq.totalHp || 1350}</b> · 减伤 <b>${Math.round((sq.dmgReduction || 0) * 100)}%</b> · 回复 <b>+${sq.healPerSec || 25}/s</b></span>
             <span style="color:#5ef5d3">💡 语音控电脑触发⚡超频×2 · 点战带放⚡天降神雷</span>
           </div>
           <div style="display:flex;gap:5px;flex-wrap:wrap;margin-bottom:10px">
