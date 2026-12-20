@@ -1257,11 +1257,13 @@ function solveBestCuePlacement(
   const isLegalPos = (px, py) => {
     if (px < minX || px > maxX || py < minY || py > maxY) return false;
     if (snookerD) {
-      if (px > baulkX - R * 0.15) return false;
-      if (Math.hypot(px - baulkX, py - midY) > Math.max(R, dRadius - R * 0.35)) return false;
+      // Strictly keep the ENTIRE cue-ball disk inside the D-zone semicircle (never touch baulk line or arc!)
+      if (px > baulkX - R * 1.15) return false;
+      if (Math.hypot(px - baulkX, py - midY) > Math.max(R * 0.5, dRadius - R * 1.15)) return false;
     }
+    const minBallGap = snookerD ? R * 2.45 : clearance;
     for (const o of targets) {
-      if (Math.hypot(o.x - px, o.y - py) < clearance) return false;
+      if (Math.hypot(o.x - px, o.y - py) < minBallGap) return false;
     }
     return true;
   };

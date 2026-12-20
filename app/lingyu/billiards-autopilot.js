@@ -92,6 +92,7 @@ async function runBilliardsAutopilot({
   let unknownTurnStreak = 0;
   let noShotStreak = 0;
   let lastShotCue = null;
+  let lastShotAimPx = null;
   let stuckCueStreak = 0;
 
   const trace = (event, data = {}) => {
@@ -218,33 +219,41 @@ async function runBilliardsAutopilot({
     const snooker = isSnookerFrame(analysis.targets, title, analysis.redPack);
     const feedback = learner.observeFrame(analysis, raw.width, raw.height, title, snooker);
 
-    // 2. D-Zone / Ball-in-Hand placement & Stuck-Cue Self-Healing:
-    // If the previous strike left the cue ball completely unmoved (< 5px), the game is either
-    // still in "Place Ball-in-Hand" mode or lost focus — re-focus and click a safe interior D-zone spot!
+    // 2. D-Zone / Ball-in-Hand placement & Ball-Following-Mouse Detection:
+    // In QQ 2D Snooker, during opening Ball-in-Hand (redPack intact) or after an opponent foul,
+    // the white ball FOLLOWS the mouse cursor until left-clicked cleanly inside the D-zone!
     const t = analysis.table;
-    let cueStuck = false;
-    if (lastShotCue && analysis.cue) {
-      const moved = Math.hypot(analysis.cue.x - lastShotCue.x, analysis.cue.y - lastShotCue.y);
-      if (moved < 5) {
+    let needsBallPlacement = false;
+    let placementReason = "";
+
+    if (!analysis.cue) {
+      needsBallPlacement = true;
+      placementReason = "no_cue";
+    } else if (snooker && analysis.redPack && placements === 0) {
+      // Opening rack with intact 15-red triangle: ALWAYS place cue ball cleanly in D-zone first!
+      needsBallPlacement = true;
+      placementReason = "opening_dzone";
+    } else if (lastShotCue && analysis.cue) {
+      const movedFromLast = Math.hypot(analysis.cue.x - lastShotCue.x, analysis.cue.y - lastShotCue.y);
+      const jumpedToMouse = lastShotAimPx
+        ? Math.hypot(analysis.cue.x - lastShotAimPx.x, analysis.cue.y - lastShotAimPx.y) < analysis.radius * 3.2
+        : false;
+      if (movedFromLast < 5 || jumpedToMouse) {
+        // Shot did NOT actually fire — game is still in Ball-in-Hand! Roll back phantom shot counter.
+        if (shotsFired > 0) shotsFired--;
         stuckCueStreak++;
-        cueStuck = true;
-        trace("cue_unmoved_after_shot", { cycle, moved: Number(moved.toFixed(1)), stuckCueStreak });
+        needsBallPlacement = true;
+        placementReason = jumpedToMouse ? "cue_followed_mouse" : "cue_unmoved";
+        trace("ball_in_hand_detected", { cycle, placementReason, movedFromLast: Number(movedFromLast.toFixed(1)), stuckCueStreak });
       } else {
         stuckCueStreak = 0;
       }
       lastShotCue = null;
+      lastShotAimPx = null;
     }
 
-    const atDefaultDZoneSpawn =
-      snooker &&
-      placements === 0 &&
-      analysis.cue &&
-      analysis.redPack &&
-      Math.abs(analysis.cue.x - (t.x0 + t.tw * 0.14)) < analysis.radius * 1.4 &&
-      Math.abs(analysis.cue.y - (t.y0 + t.th * 0.5)) < analysis.radius * 1.4;
-
-    if (!analysis.cue || atDefaultDZoneSpawn || cueStuck) {
-      const place = solveBestCuePlacement(
+    if (needsBallPlacement) {
+      let place = solveBestCuePlacement(
         analysis.table,
         analysis.targets,
         analysis.radius,
@@ -252,25 +261,44 @@ async function runBilliardsAutopilot({
         raw.height,
         { snookerD: snooker, color: snooker ? "red" : null },
       );
+      // Guaranteed rock-solid fallback spot strictly inside the D-zone semicircle if solver returns null
+      if (!place && snooker) {
+        const baulkX = t.x0 + t.tw * 0.2255;
+        const midY = (t.y0 + t.y1) * 0.5;
+        const dRadius = t.th * 0.162;
+        const px = baulkX - dRadius * 0.42;
+        const py = midY - dRadius * 0.32;
+        place = {
+          placePx: { x: px, y: py },
+          placeNorm: {
+            x: Number(((px / raw.width) * 1000).toFixed(3)),
+            y: Number(((py / raw.height) * 1000).toFixed(3)),
+          },
+        };
+      }
       if (place) {
         placements++;
-        trace("place_cue", { cycle, placeNorm: place.placeNorm, atDefaultDZoneSpawn, cueStuck });
-        onStatus?.(`🎱 ${cueStuck ? "重新确认放球" : snooker ? "斯诺克D区" : "自由球"}精准落位…`);
-        // Silently ensure PocketRPG window is focused via Win32 API (NEVER click the game toolbar!)
-        if (cueStuck) {
+        trace("place_cue", { cycle, placeNorm: place.placeNorm, placementReason });
+        onStatus?.(`🎱 ${snooker ? "斯诺克D区" : "自由球"}精准落位确认中…`);
+        if (placementReason !== "opening_dzone") {
           try { focusGame?.(); } catch {}
           await delay(120);
         }
+        // Move cleanly into D-zone -> wait 160ms -> left-click to lock ball -> nudge cursor 90px right to verify lock!
+        const verifyX = Number(Math.min(990, ((place.placePx.x + analysis.radius * 6) / raw.width) * 1000).toFixed(3));
+        const verifyY = place.placeNorm.y;
         const steps = [
           { action: "move", x: place.placeNorm.x, y: place.placeNorm.y, effect: "none" },
-          { action: "wait", ms: 140, effect: "none" },
+          { action: "wait", ms: 160, effect: "none" },
           { action: "click", x: place.placeNorm.x, y: place.placeNorm.y, effect: "none" },
+          { action: "wait", ms: 120, effect: "none" },
+          { action: "move", x: verifyX, y: verifyY, effect: "none" },
         ];
         const st = await safeAct(steps, "place_cue");
         if (st === "cancelled") {
           return { done: true, message: `🎱 已停止自动驾驶（共击球 ${shotsFired} 杆 · 进袋 ${learner.hits}/${learner.hits + learner.misses}）` };
         }
-        await delay(650);
+        await delay(450);
         prevBmp = null;
         settledStreak = 0;
         continue;
@@ -356,6 +384,7 @@ async function runBilliardsAutopilot({
     );
 
     lastShotCue = { x: analysis.cue.x, y: analysis.cue.y };
+    lastShotAimPx = chosen.aimPt ? { x: chosen.aimPt.x, y: chosen.aimPt.y } : null;
     learner.recordExecutedShot([actCfg.shootHold], chosen);
     const st = await safeAct([{ ...actCfg.shootHold, effect: "none" }], "shoot");
     if (st === "cancelled") {
