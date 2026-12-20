@@ -175,6 +175,7 @@ class BilliardsLearner {
       cutAngleDeg: matched.cutAngleDeg,
       distCG: matched.distCG,
       distTP: matched.distTP,
+      predictedCueRest: matched.predictedCueRest ? { ...matched.predictedCueRest } : null,
       holdMs,
       aimNorm: { x: strike.x, y: strike.y },
       preColorCount: countColor(analysis.targets, matched.target.color),
@@ -266,6 +267,22 @@ class BilliardsLearner {
         else if (countColor(curTargets, "red") > 0) this.snookerPhase = "red";
         else this.snookerPhase = "clearance";
       }
+      // Online Digital-Twin Resting-Position Micro-Calibration:
+      // Compare actual cue resting position against physics-predicted resting position and gently tune powerScale!
+      let restInfo = "";
+      if (curCue && shot.predictedCueRest) {
+        const restErr = Math.hypot(curCue.x - shot.predictedCueRest.x, curCue.y - shot.predictedCueRest.y);
+        const predTravel = Math.hypot(shot.predictedCueRest.x - shot.cue.x, shot.predictedCueRest.y - shot.cue.y);
+        const realTravel = Math.hypot(curCue.x - shot.cue.x, curCue.y - shot.cue.y);
+        if (predTravel > R * 4 && realTravel > R * 2 && restErr < R * 12) {
+          const ratio = realTravel / predTravel;
+          if (ratio >= 0.72 && ratio <= 1.38 && Math.abs(ratio - 1) > 0.06) {
+            const adj = 1 + (1 / ratio - 1) * 0.15;
+            this.powerScale = clamp(this.powerScale * adj, 0.78, 1.22);
+          }
+        }
+        restInfo = ` · 停球偏差 ${Math.round(restErr)}px`;
+      }
       entry = {
         outcome: "potted",
         color: shot.target.color,
@@ -273,7 +290,7 @@ class BilliardsLearner {
         cutAngleDeg: shot.cutAngleDeg,
         holdMs: shot.holdMs,
         errDeg: 0,
-        reason: `进袋成功！保持当前角度补偿(${this.angleBiasDeg >= 0 ? "+" : ""}${this.angleBiasDeg.toFixed(2)}°)与力度倍率(×${this.powerScale.toFixed(2)})`,
+        reason: `进袋成功${restInfo}！保持角度补偿(${this.angleBiasDeg >= 0 ? "+" : ""}${this.angleBiasDeg.toFixed(2)}°)与力度倍率(×${this.powerScale.toFixed(2)})`,
       };
     } else {
       this.misses++;
