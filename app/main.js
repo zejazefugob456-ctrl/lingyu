@@ -2067,9 +2067,15 @@ function connect() {
       activeGameRef = prof;
       return prof;
     },
-    probeBilliardsOnScreen: async () => {
+    probeBilliardsOnScreen: async (frameUrl = "") => {
       try {
-        const raw = await captureRawBitmapForVision(2560);
+        let raw = null;
+        if (typeof frameUrl === "string" && frameUrl.startsWith("data:image/")) {
+          const img = nativeImage.createFromDataURL(frameUrl);
+          const sz = img.getSize();
+          if (sz.width > 0 && sz.height > 0) raw = { bitmap: img.toBitmap(), width: sz.width, height: sz.height };
+        }
+        if (!raw?.bitmap) raw = await captureRawBitmapForVision(2560);
         if (!raw?.bitmap || !raw.width || !raw.height) return null;
         const learner = getBilliardsLearner();
         const analysis = analyzeBilliardsFrame(raw.bitmap, raw.width, raw.height, {}, learner.getCalibration());
@@ -2087,20 +2093,22 @@ function connect() {
           learner.getTelemetryContext(analysis.targets, snooker),
         );
         try {
-          fs.writeFileSync(
-            path.join(app.getPath("userData"), "billiards-live-diag.json"),
-            JSON.stringify({
-              at: new Date().toISOString(),
-              source: "visual_probe",
-              title,
-              snooker,
-              table: { tw: analysis.table.tw, th: analysis.table.th },
-              cue: analysis.cue ? { x: analysis.cue.x, y: analysis.cue.y } : null,
-              targets: analysis.targets.length,
-              shots: analysis.shots.length,
-              topShot: analysis.shots[0] ? { color: analysis.shots[0].target.color, pocket: analysis.shots[0].pocket.name, prob: analysis.shots[0].probability, aim: analysis.shots[0].aimNorm } : null,
-            }, null, 2),
-          );
+          const diagPath = path.join(app.getPath("userData"), "billiards-live-diag.jsonl");
+          let lines = fs.existsSync(diagPath) ? fs.readFileSync(diagPath, "utf8").split(/\r?\n/).filter(Boolean).slice(-29) : [];
+          lines.push(JSON.stringify({
+            at: new Date().toISOString(),
+            status: "OK",
+            source: frameUrl ? "visual_probe_url" : "visual_probe_gdi",
+            title,
+            rawSize: `${raw.width}x${raw.height}`,
+            snooker,
+            table: { tw: analysis.table.tw, th: analysis.table.th },
+            cue: analysis.cue ? { x: analysis.cue.x, y: analysis.cue.y } : null,
+            targets: analysis.targets.length,
+            shots: analysis.shots.length,
+            topShot: analysis.shots[0] ? { color: analysis.shots[0].target.color, pocket: analysis.shots[0].pocket.name, prob: analysis.shots[0].probability, pv: analysis.shots[0].physicsVerified, aim: analysis.shots[0].aimNorm } : null,
+          }));
+          fs.writeFileSync(diagPath, lines.join("\n") + "\n", "utf8");
         } catch {}
         return { profile: prof, telemetry };
       } catch {
@@ -2122,7 +2130,7 @@ function connect() {
       getGameLearner().observeOutcome(driver.activeTitle?.() || profile.windowTitle || "", profile, { finished: true });
       activeGameRef = null;
     },
-    billiardsTelemetry: async () => {
+    billiardsTelemetry: async (frameUrl = "") => {
       const diagPath = path.join(app.getPath("userData"), "billiards-live-diag.jsonl");
       const writeDiag = (obj) => {
         try {
@@ -2136,23 +2144,33 @@ function connect() {
         } catch {}
       };
       try {
-        const raw = await captureRawBitmapForVision(2560);
+        let raw = null;
+        let capSrc = "gdi";
+        if (typeof frameUrl === "string" && frameUrl.startsWith("data:image/")) {
+          const img = nativeImage.createFromDataURL(frameUrl);
+          const sz = img.getSize();
+          if (sz.width > 0 && sz.height > 0) {
+            raw = { bitmap: img.toBitmap(), width: sz.width, height: sz.height };
+            capSrc = "frame_url";
+          }
+        }
+        if (!raw?.bitmap) raw = await captureRawBitmapForVision(2560);
         if (!raw?.bitmap || !raw.width || !raw.height) {
-          writeDiag({ status: "NO_RAW_BITMAP", hasDriverCapture: typeof driver.capture === "function" });
+          writeDiag({ status: "NO_RAW_BITMAP", capSrc });
           return "";
         }
         const learner = getBilliardsLearner();
         const analysis = analyzeBilliardsFrame(raw.bitmap, raw.width, raw.height, {}, learner.getCalibration());
         const title = driver.activeTitle?.() || "";
         if (!analysis) {
-          writeDiag({ status: "NO_TABLE_DETECTED", title, rawSize: `${raw.width}x${raw.height}` });
+          writeDiag({ status: "NO_TABLE_DETECTED", capSrc, title, rawSize: `${raw.width}x${raw.height}` });
           return "";
         }
         const snooker = isSnookerFrame(analysis.targets, title);
         learner.observeFrame(analysis, raw.width, raw.height, title, snooker);
         writeDiag({
           status: "OK",
-          source: "telemetry",
+          source: capSrc,
           title,
           rawSize: `${raw.width}x${raw.height}`,
           snooker,

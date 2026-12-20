@@ -300,7 +300,7 @@ class ChatCompletions {
             this.observe ? this.observe(url) : Promise.resolve(""),
             semMapPromise,
             gameProfile?.id === "billiards" && this.billiardsTelemetry
-              ? this.billiardsTelemetry().catch(() => "")
+              ? this.billiardsTelemetry(url).catch(() => "")
               : Promise.resolve(""),
           ]);
           if (turn.signal.aborted) return;
@@ -420,7 +420,7 @@ class ChatCompletions {
             const freshUrl = await this.frame(false, Boolean(cont.forceHd || gameProfile?.hd)).catch(() => "");
             const billiardsInfo =
               gameProfile?.id === "billiards" && this.billiardsTelemetry
-                ? await this.billiardsTelemetry().catch(() => "")
+                ? await this.billiardsTelemetry(freshUrl).catch(() => "")
                 : "";
             messages.push({
               role: "user",

@@ -686,7 +686,7 @@ class Subscription {
       this.observe ? this.observe(url) : Promise.resolve(""),
       semMapPromise,
       prevActive.gameProfile?.id === "billiards" && this.billiardsTelemetry
-        ? this.billiardsTelemetry().catch(() => "")
+        ? this.billiardsTelemetry(url).catch(() => "")
         : Promise.resolve(""),
     ]);
     if (this.closed || g !== this.generation) return false;
@@ -1007,20 +1007,19 @@ class Subscription {
     this.status("Looking…");
     const isCardCmd = isCardCommand(text);
     let gameProfile = typeof text === "string" ? this.detectGame?.(text) || null : null;
+    const useHdFrame = Boolean(isCardCmd || gameProfile?.hd);
+    const semMapPromise = !isCardCmd && this.semanticMap ? this.semanticMap(false, 45).catch(() => "") : Promise.resolve("");
+    const url = (useHdFrame ? await this.frame(false, true).catch(() => "") : "") || prefetchedUrl || (localShotPromise ? await localShotPromise : "") || (await this.frame());
+    if (this.closed || g !== this.generation) return;
     let probedBilliardsInfo = "";
-    // Unconditional 4ms visual safety net: if a pool/snooker table is visible on the primary screen,
-    // ALWAYS activate billiards mode regardless of blank window title or ASR wording!
+    // Unconditional 4ms visual safety net on the EXACT same frame url Codex sees!
     if ((!gameProfile || gameProfile.id === "generic_game") && this.probeBilliardsOnScreen) {
-      const probed = await this.probeBilliardsOnScreen().catch(() => null);
+      const probed = await this.probeBilliardsOnScreen(url).catch(() => null);
       if (probed?.profile) {
         gameProfile = probed.profile;
         probedBilliardsInfo = probed.telemetry || "";
       }
     }
-    const useHdFrame = Boolean(isCardCmd || gameProfile?.hd);
-    const semMapPromise = !isCardCmd && this.semanticMap ? this.semanticMap(false, 45).catch(() => "") : Promise.resolve("");
-    const url = (useHdFrame ? await this.frame(false, true).catch(() => "") : "") || prefetchedUrl || (localShotPromise ? await localShotPromise : "") || (await this.frame());
-    if (this.closed || g !== this.generation) return;
     this.status(gameProfile ? `🎮 王者适配·${gameProfile.label}…` : "Thinking…");
     const [hint, semMap] = await Promise.all([
       this.observe ? this.observe(url) : Promise.resolve(""),
@@ -1035,7 +1034,7 @@ class Subscription {
     const billiardsInfo =
       probedBilliardsInfo ||
       (gameProfile?.id === "billiards" && this.billiardsTelemetry
-        ? await this.billiardsTelemetry().catch(() => "")
+        ? await this.billiardsTelemetry(url).catch(() => "")
         : "");
     const input = [
       { type: "image", url },
@@ -1255,7 +1254,7 @@ class Subscription {
         this.observe ? this.observe(imageUrl) : Promise.resolve(""),
         semMapPromise,
         active.gameProfile?.id === "billiards" && this.billiardsTelemetry
-          ? this.billiardsTelemetry().catch(() => "")
+          ? this.billiardsTelemetry(imageUrl).catch(() => "")
           : Promise.resolve(""),
       ]);
       if (this.current !== active) return;
