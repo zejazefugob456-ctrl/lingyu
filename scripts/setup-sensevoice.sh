@@ -83,37 +83,64 @@ else
     || "$VENV_PY" -m pip install --disable-pip-version-check --upgrade sherpa-onnx numpy
 fi
 
-# 4. Download SenseVoiceSmall int8 multilingual model (~165 MB, China mirror fallback)
+# 4. Download SenseVoiceSmall int8 multilingual model (China ModelScope CDN ~50MB/s first, zero tar extraction!)
 MODEL_FILE="$SV_DIR/model.int8.onnx"
 TOKENS_FILE="$SV_DIR/tokens.txt"
 if [[ -f "$MODEL_FILE" && -f "$TOKENS_FILE" ]]; then
   echo "[4/4] SenseVoiceSmall 中文模型已存在，跳过下载。"
 else
-  ARC="sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2025-09-09.tar.bz2"
-  FOLDER="sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2025-09-09"
-  BASE_URL="https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/$ARC"
-  TMP_DIR="$(mktemp -d)"
-  trap 'rm -rf "$TMP_DIR"' EXIT
-  echo "[4/4] 正在下载 SenseVoiceSmall 中文模型（约 165 MB）..."
   DL_OK=0
-  for url in "https://ghfast.top/$BASE_URL" "$BASE_URL" "https://gh-proxy.com/$BASE_URL"; do
-    rm -f "$TMP_DIR/$ARC"
-    if curl -L --fail --connect-timeout 15 --retry 2 --progress-bar -o "$TMP_DIR/$ARC" "$url"; then
-      SIZE=$(stat -f%z "$TMP_DIR/$ARC" 2>/dev/null || wc -c < "$TMP_DIR/$ARC")
-      if [[ "${SIZE:-0}" -gt 100000000 ]]; then
+  for base in \
+    "https://www.modelscope.cn/models/Mr7Cat/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2025-09-09/resolve/master" \
+    "https://www.modelscope.cn/models/pengzhendong/sherpa-onnx-sense-voice-zh-en-ja-ko-yue/resolve/master" \
+    "https://hf-mirror.com/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2025-09-09/resolve/main"; do
+    echo "[4/4] 正在通过国内高速节点极速下载 SenseVoiceSmall 中文模型（免解压）..."
+    rm -f "$MODEL_FILE.part" "$TOKENS_FILE.part"
+    if curl -L --fail --connect-timeout 10 --speed-limit 204800 --speed-time 12 --progress-bar -o "$TOKENS_FILE.part" "$base/tokens.txt" \
+      && curl -L --fail --connect-timeout 10 --speed-limit 204800 --speed-time 12 --progress-bar -o "$MODEL_FILE.part" "$base/model.int8.onnx"; then
+      MSIZE=$(stat -f%z "$MODEL_FILE.part" 2>/dev/null || wc -c < "$MODEL_FILE.part")
+      TSIZE=$(stat -f%z "$TOKENS_FILE.part" 2>/dev/null || wc -c < "$TOKENS_FILE.part")
+      if [[ "${MSIZE:-0}" -gt 180000000 && "${TSIZE:-0}" -gt 50000 ]]; then
+        mv -f "$MODEL_FILE.part" "$MODEL_FILE"
+        mv -f "$TOKENS_FILE.part" "$TOKENS_FILE"
         DL_OK=1
         break
       fi
     fi
+    rm -f "$MODEL_FILE.part" "$TOKENS_FILE.part"
   done
+
+  if [[ "$DL_OK" -ne 1 ]]; then
+    ARC="sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2025-09-09.tar.bz2"
+    FOLDER="sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2025-09-09"
+    BASE_URL="https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/$ARC"
+    TMP_DIR="$(mktemp -d)"
+    trap 'rm -rf "$TMP_DIR"' EXIT
+    echo "[4/4] 正在通过备用高速镜像下载 SenseVoiceSmall 压缩包（约 158 MB）..."
+    for url in \
+      "https://hk.gh-proxy.org/$BASE_URL" \
+      "https://edgeone.gh-proxy.org/$BASE_URL" \
+      "https://gh-proxy.org/$BASE_URL" \
+      "https://gh-proxy.com/$BASE_URL" \
+      "$BASE_URL"; do
+      rm -f "$TMP_DIR/$ARC"
+      if curl -L --fail --connect-timeout 12 --speed-limit 153600 --speed-time 12 --progress-bar -o "$TMP_DIR/$ARC" "$url"; then
+        SIZE=$(stat -f%z "$TMP_DIR/$ARC" 2>/dev/null || wc -c < "$TMP_DIR/$ARC")
+        if [[ "${SIZE:-0}" -gt 100000000 ]]; then
+          echo "      正在解压模型权重..."
+          tar -xjf "$TMP_DIR/$ARC" -C "$TMP_DIR"
+          cp -f "$TMP_DIR/$FOLDER/model.int8.onnx" "$MODEL_FILE"
+          cp -f "$TMP_DIR/$FOLDER/tokens.txt" "$TOKENS_FILE"
+          DL_OK=1
+          break
+        fi
+      fi
+    done
+  fi
   if [[ "$DL_OK" -ne 1 ]]; then
     echo "[错误] 模型下载失败，请检查网络连接后重试。"
     exit 1
   fi
-  echo "      正在解压模型权重..."
-  tar -xjf "$TMP_DIR/$ARC" -C "$TMP_DIR"
-  cp -f "$TMP_DIR/$FOLDER/model.int8.onnx" "$MODEL_FILE"
-  cp -f "$TMP_DIR/$FOLDER/tokens.txt" "$TOKENS_FILE"
 fi
 
 # Seed clean default preferences ONLY on fresh macOS machines

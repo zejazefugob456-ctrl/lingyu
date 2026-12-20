@@ -236,42 +236,75 @@ if (-not $SkipVoice) {
 
     $ModelFile = Join-Path $SvDir "model.int8.onnx"
     $TokensFile = Join-Path $SvDir "tokens.txt"
-    if ((Test-Path $ModelFile) -and (Test-Path $TokensFile)) {
+    if ((Test-Path $ModelFile) -and (Test-Path $TokensFile) -and (Get-Item $ModelFile).Length -gt 180000000) {
       Write-Host "      SenseVoiceSmall 中文语音模型已存在，跳过下载。" -ForegroundColor Green
     } else {
-      $ArcName = "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2025-09-09.tar.bz2"
-      $Folder = "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2025-09-09"
-      $BaseUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/$ArcName"
-      $ModelUrls = @(
-        "https://ghfast.top/$BaseUrl",
-        $BaseUrl,
-        "https://gh-proxy.com/$BaseUrl"
+      $dlOk = $false
+      # Tier 1: Direct China CDN (ModelScope Alibaba Cloud ~30-60 MB/s, zero tar.bz2 extraction!)
+      $DirectMirrors = @(
+        @{ Name = "魔搭国内高速节点(2025-09-09)"; Base = "https://www.modelscope.cn/models/Mr7Cat/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2025-09-09/resolve/master" },
+        @{ Name = "魔搭国内备用节点";            Base = "https://www.modelscope.cn/models/pengzhendong/sherpa-onnx-sense-voice-zh-en-ja-ko-yue/resolve/master" },
+        @{ Name = "HF-Mirror 国内镜像";          Base = "https://hf-mirror.com/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2025-09-09/resolve/main" }
       )
-      $TmpSv = Join-Path ([IO.Path]::GetTempPath()) ("lingyu-sv-" + [Guid]::NewGuid().ToString("N").Substring(0,8))
-      New-Item -ItemType Directory -Force -Path $TmpSv | Out-Null
-      $ArcPath = Join-Path $TmpSv $ArcName
-      try {
-        $dlOk = $false
-        foreach ($u in $ModelUrls) {
-          Write-Host "      正在下载 SenseVoiceSmall 中文模型（约 165 MB）..." -ForegroundColor Cyan
-          & curl.exe -L --fail --connect-timeout 15 --retry 2 --progress-bar -o $ArcPath $u
-          if ($LASTEXITCODE -eq 0 -and (Test-Path $ArcPath) -and (Get-Item $ArcPath).Length -gt 100000000) {
+      foreach ($dm in $DirectMirrors) {
+        Write-Host ("      正在通过 " + $dm.Name + " 极速下载中文模型（免解压）...") -ForegroundColor Cyan
+        $tmpModel = "$ModelFile.part"
+        $tmpTokens = "$TokensFile.part"
+        Remove-Item -Force -ErrorAction SilentlyContinue $tmpModel, $tmpTokens
+        & curl.exe -L --fail --connect-timeout 10 --speed-limit 204800 --speed-time 12 --progress-bar -o $tmpTokens ($dm.Base + "/tokens.txt")
+        if ($LASTEXITCODE -eq 0 -and (Test-Path $tmpTokens) -and (Get-Item $tmpTokens).Length -gt 50000) {
+          & curl.exe -L --fail --connect-timeout 10 --speed-limit 204800 --speed-time 12 --progress-bar -o $tmpModel ($dm.Base + "/model.int8.onnx")
+          if ($LASTEXITCODE -eq 0 -and (Test-Path $tmpModel) -and (Get-Item $tmpModel).Length -gt 180000000) {
+            Move-Item -Force $tmpModel $ModelFile
+            Move-Item -Force $tmpTokens $TokensFile
             $dlOk = $true
             break
           }
-          Remove-Item -Force -ErrorAction SilentlyContinue $ArcPath
         }
-        if ($dlOk) {
-          Write-Host "      正在解压模型权重..." -ForegroundColor Cyan
-          & tar.exe -xjf $ArcPath -C $TmpSv
-          Copy-Item -Force (Join-Path $TmpSv "$Folder\model.int8.onnx") $ModelFile
-          Copy-Item -Force (Join-Path $TmpSv "$Folder\tokens.txt") $TokensFile
-          Write-Host "      本地免费中文语音识别安装完成！" -ForegroundColor Green
-        } else {
-          Write-Host "      [提示] 模型下载失败，稍后可双击安装目录的 1-一键修复本地语音.bat 重试。" -ForegroundColor Yellow
+        Remove-Item -Force -ErrorAction SilentlyContinue $tmpModel, $tmpTokens
+        Write-Host ("      " + $dm.Name + " 较慢或不可用，自动切换下一高速节点...") -ForegroundColor Yellow
+      }
+
+      # Tier 2: Verified fast GitHub tarball mirrors fallback
+      if (-not $dlOk) {
+        $ArcName = "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2025-09-09.tar.bz2"
+        $Folder = "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2025-09-09"
+        $BaseUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/$ArcName"
+        $ModelUrls = @(
+          "https://hk.gh-proxy.org/$BaseUrl",
+          "https://edgeone.gh-proxy.org/$BaseUrl",
+          "https://gh-proxy.org/$BaseUrl",
+          "https://gh-proxy.com/$BaseUrl",
+          $BaseUrl
+        )
+        $TmpSv = Join-Path ([IO.Path]::GetTempPath()) ("lingyu-sv-" + [Guid]::NewGuid().ToString("N").Substring(0,8))
+        New-Item -ItemType Directory -Force -Path $TmpSv | Out-Null
+        $ArcPath = Join-Path $TmpSv $ArcName
+        try {
+          foreach ($u in $ModelUrls) {
+            Write-Host "      正在通过备用压缩包镜像下载 SenseVoiceSmall 中文模型（约 158 MB）..." -ForegroundColor Cyan
+            & curl.exe -L --fail --connect-timeout 12 --speed-limit 153600 --speed-time 12 --progress-bar -o $ArcPath $u
+            if ($LASTEXITCODE -eq 0 -and (Test-Path $ArcPath) -and (Get-Item $ArcPath).Length -gt 100000000) {
+              Write-Host "      正在解压模型权重..." -ForegroundColor Cyan
+              & tar.exe -xjf $ArcPath -C $TmpSv
+              if ($LASTEXITCODE -eq 0 -and (Test-Path (Join-Path $TmpSv "$Folder\model.int8.onnx"))) {
+                Copy-Item -Force (Join-Path $TmpSv "$Folder\model.int8.onnx") $ModelFile
+                Copy-Item -Force (Join-Path $TmpSv "$Folder\tokens.txt") $TokensFile
+                $dlOk = $true
+                break
+              }
+            }
+            Remove-Item -Force -ErrorAction SilentlyContinue $ArcPath
+          }
+        } finally {
+          Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $TmpSv
         }
-      } finally {
-        Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $TmpSv
+      }
+
+      if ($dlOk) {
+        Write-Host "      本地免费中文语音识别安装完成！" -ForegroundColor Green
+      } else {
+        Write-Host "      [提示] 模型下载失败，稍后可双击安装目录的 1-一键修复本地语音.bat 重试。" -ForegroundColor Yellow
       }
     }
   } else {
