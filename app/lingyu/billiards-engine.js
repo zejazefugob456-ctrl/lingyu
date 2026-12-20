@@ -820,9 +820,11 @@ function solveBestShots(table, cue, targets, radius, filter = {}, calibration = 
   const spanA = (a1, a2) => { const dv = normA(a2 - a1); return dv < Math.PI ? dv : dv - TWO_PI; };
   const hasA = (a1, a2, v) => Math.abs(normA(v - a1) + normA(a2 - v) - normA(a2 - a1)) < 1e-4;
   const computeFeasibleAim = (target, pocket, others) => {
-    // Calibrated to real PocketRPG black pocket mouth (~42px wide, R=14.9px)
-    const halfM = R * 1.48;
+    // Calibrated to real PocketRPG black pocket mouth (~42px corner, ~39px middle, R=14.9px)
     const idx = pocket.idx;
+    const isMiddle = idx === 1 || idx === 4;
+    const halfM = isMiddle ? R * 1.30 : R * 1.48;
+    const jawPad = isMiddle ? R * 0.66 : R * 0.52;
     let p1, p2;
     if (idx === 0) { p1 = { x: pocket.x - halfM * 0.70, y: pocket.y + halfM * 0.70 }; p2 = { x: pocket.x + halfM * 0.70, y: pocket.y - halfM * 0.70 }; }
     else if (idx === 1) { p1 = { x: pocket.x + halfM, y: pocket.y }; p2 = { x: pocket.x - halfM, y: pocket.y }; }
@@ -836,8 +838,8 @@ function solveBestShots(table, cue, targets, radius, filter = {}, calibration = 
     let a1 = normA(Math.atan2(p1.y - target.y, p1.x - target.x));
     let a2 = normA(Math.atan2(p2.y - target.y, p2.x - target.x));
     if (spanA(a1, a2) < 0) { const tmp = a1; a1 = a2; a2 = tmp; const tl = l1; l1 = l2; l2 = tl; }
-    a1 = normA(a1 + Math.asin(Math.min(0.95, (R * 0.52) / l1)));
-    a2 = normA(a2 - Math.asin(Math.min(0.95, (R * 0.52) / l2)));
+    a1 = normA(a1 + Math.asin(Math.min(0.95, jawPad / l1)));
+    a2 = normA(a2 - Math.asin(Math.min(0.95, jawPad / l2)));
     const centerAng = normA(Math.atan2(pocket.y - target.y, pocket.x - target.x));
     const centerDist = Math.hypot(pocket.x - target.x, pocket.y - target.y);
     if (spanA(a1, a2) <= 0.002) {
@@ -857,9 +859,16 @@ function solveBestShots(table, cue, targets, radius, filter = {}, calibration = 
     }
     const sp = spanA(a1, a2);
     if (sp <= 0.002) return null;
-    // When unobstructed, aim dead-center at pocket (zero asymmetric corner-jaw shift!);
-    // only bias toward unobstructed sub-arc center when an obstacle ball clips the mouth!
-    const aimAng = clipped ? normA(a1 + sp * 0.5) : centerAng;
+    // When unobstructed, aim dead-center at pocket (zero asymmetric corner-jaw shift!).
+    // When clipped by an obstacle ball, reject if avoiding the obstacle forces > 0.65° (middle)
+    // or > 0.85° (corner) off pocket center so we NEVER slam into the opposite jaw!
+    let aimAng = centerAng;
+    if (clipped) {
+      const shifted = normA(a1 + sp * 0.5);
+      const shiftDeg = Math.abs((spanA(centerAng, shifted) * 180) / Math.PI);
+      if (shiftDeg > (isMiddle ? 0.65 : 0.85)) return null;
+      aimAng = shifted;
+    }
     return { aimAng, arcDeg: Number(((sp * 180) / Math.PI).toFixed(2)), distTP: centerDist };
   };
 
@@ -1012,10 +1021,12 @@ function computeHighLeverageAimPoint(cue, shot, table) {
   if (vy > 1e-4) maxL = Math.min(maxL, (maxY - cue.y) / vy);
   else if (vy < -1e-4) maxL = Math.min(maxL, (minY - cue.y) / vy);
 
-  const lever = Math.max(shot.distCG, maxL * 0.92);
+  // Strictly clamp lever INSIDE the table felt [minX..maxX, minY..maxY] so 1-/2-cushion
+  // escapes NEVER click outside the game window on the desktop wallpaper!
+  const lever = Math.max(24, maxL * 0.94);
   return {
-    x: Number((cue.x + vx * lever).toFixed(1)),
-    y: Number((cue.y + vy * lever).toFixed(1)),
+    x: Number(Math.max(minX, Math.min(maxX, cue.x + vx * lever)).toFixed(1)),
+    y: Number(Math.max(minY, Math.min(maxY, cue.y + vy * lever)).toFixed(1)),
     leverPx: Math.round(lever),
   };
 }
@@ -1377,13 +1388,15 @@ function computeShootAction(shot, table, width, height, power = "auto", calibrat
       holdMs = Math.round(Math.max(250, Math.min(420, rawSoft)));
       targetPowerPct = Number(Math.max(0.18, Math.min(0.34, 0.18 + safetyDistNorm * 0.16)).toFixed(2));
     } else {
-      let rawHold = (420 + effDistNorm * 240) * spdMul * powerScale;
-      if ((shot.cutAngleDeg || 0) < 12 && shot.bankWall !== "开球" && effDistNorm < 0.70) {
+      // Deterministic linear hold-ms curve calibrated to real PocketRPG sweeps:
+      // Short/medium pots: 460-600ms; full-table (1100px+) pots: 740-860ms (never stops short!)
+      let rawHold = (380 + effDistNorm * 310) * spdMul * powerScale;
+      if ((shot.cutAngleDeg || 0) < 12 && shot.bankWall !== "开球" && effDistNorm < 0.65) {
         rawHold = Math.min(rawHold, 530);
       }
-      const maxHold = shot.bankWall === "防守" || shot.bankWall === "开球" ? 720 : 680;
-      holdMs = Math.round(Math.max(420, Math.min(maxHold, rawHold)));
-      targetPowerPct = Number(Math.max(0.34, Math.min(0.68, 0.34 + effDistNorm * 0.28)).toFixed(2));
+      const maxHold = shot.bankWall === "防守" || shot.bankWall === "开球" ? 820 : 860;
+      holdMs = Math.round(Math.max(380, Math.min(maxHold, rawHold)));
+      targetPowerPct = Number(Math.max(0.34, Math.min(0.78, 0.34 + effDistNorm * 0.34)).toFixed(2));
     }
   }
   const endX = Number(

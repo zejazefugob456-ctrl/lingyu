@@ -3247,8 +3247,15 @@ function tryLingyuSkillOrCompound(input) {
               if (epoch !== myEpoch) throw Error("Cancelled");
               if (s.hold_ms > 0) {
                 try {
-                  const curDip = screen.getCursorScreenPoint();
-                  const curPhys = process.platform === "win32" ? screen.dipToScreenPoint(curDip) : curDip;
+                  let curDip = screen.getCursorScreenPoint();
+                  let curPhys = process.platform === "win32" ? screen.dipToScreenPoint(curDip) : curDip;
+                  // Guard against transient mouse nudge before strike: re-snap if cursor drifted > 4px!
+                  if (Math.hypot(curPhys.x - pt.x, curPhys.y - pt.y) > 4) {
+                    await driver.move(pt);
+                    await delay(60);
+                    curDip = screen.getCursorScreenPoint();
+                    curPhys = process.platform === "win32" ? screen.dipToScreenPoint(curDip) : curDip;
+                  }
                   fs.appendFileSync(
                     autopilotLogPath,
                     JSON.stringify({ at: new Date().toISOString(), event: "cursor_verify", wantedPhys: pt, curDip, curPhys, physRect }) + "\n",
@@ -3279,45 +3286,16 @@ function tryLingyuSkillOrCompound(input) {
                   }
                 } catch {}
               }
-              if (s.hold_ms > 0 && s.tableBox && typeof driver.mouseDown === "function" && typeof driver.mouseUp === "function" && typeof driver.capture === "function") {
-                // REAL POWER-BAR VISUAL SERVO RELEASE:
-                // Watch PocketRPG's curved bottom-right power meter at ~60Hz while holding left button;
-                // release the instant fill reaches targetPowerPct (with safe min/max holdMs guardrails)!
-                const baseSnap = driver.capture(0);
-                const baseDark = baseSnap?.bitmap ? countPowerBarDarkPx(baseSnap.bitmap, baseSnap.width, baseSnap.height, s.tableBox) : 0;
-                const targetPct = Math.max(0.18, Math.min(0.68, Number(s.power_pct) || 0.44));
-                const minMs = Math.max(180, Math.round(s.hold_ms * 0.60));
-                const maxMs = Math.min(640, Math.round(s.hold_ms));
+              if (s.hold_ms > 0 && typeof driver.mouseDown === "function" && typeof driver.mouseUp === "function") {
+                // Clean deterministic hold-duration release (eliminates false-positive 0.47 power-bar early cutoff!)
+                // Capped safely at 900ms (well below PocketRPG's ~1150ms rebound peak).
+                const targetMs = Math.max(200, Math.min(900, Math.round(s.hold_ms)));
                 const tStart = Date.now();
-                let releasedReason = "target_ms";
-                let finalFill = 0;
-                let peakFill = 0;
                 driver.mouseDown(pt, "left");
                 try {
-                  while (Date.now() - tStart < maxMs) {
+                  while (Date.now() - tStart < targetMs) {
                     if (epoch !== myEpoch) break;
-                    await delay(16);
-                    const elapsed = Date.now() - tStart;
-                    if (baseDark >= 200 && elapsed >= minMs) {
-                      const curSnap = driver.capture(0);
-                      if (curSnap?.bitmap) {
-                        const curDark = countPowerBarDarkPx(curSnap.bitmap, curSnap.width, curSnap.height, s.tableBox);
-                        finalFill = Math.max(0, (baseDark - curDark) / Math.max(80, baseDark * 0.25));
-                        if (finalFill > peakFill) peakFill = finalFill;
-                        if (finalFill >= targetPct) {
-                          releasedReason = "power_bar_hit";
-                          break;
-                        }
-                        // Release immediately if power bar peaked and started bouncing back down!
-                        if (peakFill >= 0.30 && finalFill < peakFill - 0.05) {
-                          releasedReason = "peak_rebound_guard";
-                          break;
-                        }
-                      }
-                    } else if (baseDark < 200 && elapsed >= maxMs) {
-                      releasedReason = "fallback_ms";
-                      break;
-                    }
+                    await delay(Math.min(16, Math.max(1, targetMs - (Date.now() - tStart))));
                   }
                 } finally {
                   driver.mouseUp("left");
@@ -3325,7 +3303,7 @@ function tryLingyuSkillOrCompound(input) {
                 try {
                   fs.appendFileSync(
                     autopilotLogPath,
-                    JSON.stringify({ at: new Date().toISOString(), event: "power_servo", elapsedMs: Date.now() - tStart, targetPct, finalFill: Number(finalFill.toFixed(2)), baseDark, releasedReason }) + "\n",
+                    JSON.stringify({ at: new Date().toISOString(), event: "power_hold", elapsedMs: Date.now() - tStart, targetMs, targetPct: Number(s.power_pct) || 0.46 }) + "\n",
                     "utf8",
                   );
                 } catch {}
