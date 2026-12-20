@@ -247,7 +247,7 @@ function ensureOcrScript() {
   if (_scriptReady && _scriptPath && fs.existsSync(_scriptPath)) return _scriptPath;
   if (process.platform === "win32") {
     _scriptPath = path.join(os.tmpdir(), "lingyu-winrt-ocr-worker-v2.ps1");
-    fs.writeFileSync(_scriptPath, WIN_OCR_WORKER_PS, "utf8");
+    fs.writeFileSync(_scriptPath, "\uFEFF" + WIN_OCR_WORKER_PS, "utf8");
   } else if (process.platform === "darwin") {
     _scriptPath = path.join(os.tmpdir(), "lingyu-apple-vision-ocr.swift");
     fs.writeFileSync(_scriptPath, MAC_OCR_SWIFT, "utf8");
@@ -294,22 +294,33 @@ function runWinWorkerOcr(imgPath, timeoutMs = 4500) {
     _winIdleTimer.unref?.();
     return new Promise((resolve, reject) => {
       let buf = "";
-      const timer = setTimeout(() => {
+      let settled = false;
+      const finish = (err, val) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
         child.stdout.off("data", onData);
+        child.off("exit", onExit);
+        if (err) reject(err);
+        else resolve(val);
+      };
+      const onExit = () => finish(Error("OCR worker exited"));
+      const timer = setTimeout(() => {
         closeOcrWorker();
-        reject(Error("OCR timeout"));
+        finish(Error("OCR timeout"));
       }, timeoutMs);
       const onData = (chunk) => {
         buf += chunk;
         const nl = buf.indexOf("\n");
-        if (nl !== -1) {
-          clearTimeout(timer);
-          child.stdout.off("data", onData);
-          resolve(buf.slice(0, nl).trim());
-        }
+        if (nl !== -1) finish(null, buf.slice(0, nl).trim());
       };
+      child.once("exit", onExit);
       child.stdout.on("data", onData);
-      child.stdin.write(imgPath + "\n");
+      try {
+        child.stdin.write(imgPath + "\n");
+      } catch (e) {
+        finish(e);
+      }
     });
   });
   _winQueue = job.catch(() => {});

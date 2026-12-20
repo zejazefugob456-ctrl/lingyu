@@ -32,6 +32,7 @@ contextBridge.exposeInMainWorld("sky", {
         "shortcut",
         "startAtLogin",
         "checkUpdates",
+        "restartUpdate",
         "openLink",
         "openSetup",
         "memoryStats",

@@ -133,7 +133,11 @@ if (-not $VoiceOnly) {
     Write-Host "      检测到已有个人配置与声纹/记忆数据，已完整保留。" -ForegroundColor Gray
   }
 
-  # Helper scripts (pure ASCII CRLF)
+  # Helper scripts (pure ASCII CRLF) — ensure install.ps1 is present in $InstallDir for 1-click voice repair
+  $TargetInstallPs1 = Join-Path $InstallDir "install.ps1"
+  if ($PSCommandPath -and (Test-Path $PSCommandPath) -and ([IO.Path]::GetFullPath($PSCommandPath) -ine [IO.Path]::GetFullPath($TargetInstallPs1))) {
+    Copy-Item -Path $PSCommandPath -Destination $TargetInstallPs1 -Force -ErrorAction SilentlyContinue
+  }
   $FixVoiceBat = "@echo off`r`nchcp 65001 >nul`r`npowershell -NoProfile -ExecutionPolicy Bypass -File `"%~dp0install.ps1`" -VoiceOnly`r`nif errorlevel 1 pause`r`n"
   [IO.File]::WriteAllText((Join-Path $InstallDir "1-一键修复本地语音.bat"), $FixVoiceBat, [Text.Encoding]::ASCII)
 

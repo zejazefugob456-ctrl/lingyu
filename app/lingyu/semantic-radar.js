@@ -442,7 +442,7 @@ class SemanticRadar {
   _ensureScript() {
     if (this._scriptPath && fs.existsSync(this._scriptPath)) return this._scriptPath;
     this._scriptPath = path.join(os.tmpdir(), "lingyu-semantic-radar-v3.ps1");
-    fs.writeFileSync(this._scriptPath, WIN_UIA_DAEMON_PS, "utf8");
+    fs.writeFileSync(this._scriptPath, "\uFEFF" + WIN_UIA_DAEMON_PS, "utf8");
     return this._scriptPath;
   }
 
@@ -495,32 +495,36 @@ class SemanticRadar {
       this._idleTimer.unref?.();
       return new Promise((resolve) => {
         let buf = "";
-        const timer = setTimeout(() => {
+        let settled = false;
+        const done = (val) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
           child.stdout.off("data", onData);
-          resolve(null);
-        }, timeoutMs);
+          child.off("exit", onExit);
+          resolve(val);
+        };
+        const onExit = () => done(null);
+        const timer = setTimeout(() => done(null), timeoutMs);
         const onData = (chunk) => {
           buf += chunk;
           const nl = buf.indexOf("\n");
           if (nl !== -1) {
-            clearTimeout(timer);
-            child.stdout.off("data", onData);
             const raw = buf.slice(0, nl).trim();
-            if (!raw || raw === "null") return resolve(null);
+            if (!raw || raw === "null") return done(null);
             try {
-              resolve(JSON.parse(raw));
+              done(JSON.parse(raw));
             } catch {
-              resolve(null);
+              done(null);
             }
           }
         };
+        child.once("exit", onExit);
         child.stdout.on("data", onData);
         try {
           child.stdin.write(cmdLine + "\n");
         } catch {
-          clearTimeout(timer);
-          child.stdout.off("data", onData);
-          resolve(null);
+          done(null);
         }
       });
     });
