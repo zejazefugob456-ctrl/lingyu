@@ -74,6 +74,7 @@ function buildEmergencyEscapeShot(table, cue, targets, reqColor, width, height) 
 async function runBilliardsAutopilot({
   captureFrame,
   act,
+  focusGame,
   learner,
   getTitle,
   onStatus,
@@ -138,17 +139,14 @@ async function runBilliardsAutopilot({
   });
   onStatus?.("🎱 灵杆自动驾驶已启动 · 正在确认台面静止…");
 
-  // Auto-focus PocketRPG window if user clicked the Lingyu bar or another window right before starting
+  // Silently focus PocketRPG via Win32 SetForegroundWindow (NEVER click the top toolbar where [播放/录像] buttons live!)
   const initTitle = getTitle?.() || "";
   if (!/桌球|台球|斯诺克|pocketrpg/i.test(initTitle)) {
-    const focusX = Number((((firstAnalysis.table.x0 + firstAnalysis.table.tw * 0.5) / firstRaw.width) * 1000).toFixed(1));
-    const focusY = Number(((Math.max(6, firstAnalysis.table.y0 - 24) / firstRaw.height) * 1000).toFixed(1));
-    trace("auto_focus_window", { initTitle, focusX, focusY });
-    const fst = await safeAct([{ action: "click", x: focusX, y: focusY, effect: "none" }], "auto_focus");
-    if (fst === "cancelled") {
-      return { done: true, message: "🎱 已停止自动驾驶（未出杆）" };
-    }
-    await delay(180);
+    try {
+      focusGame?.();
+      trace("silent_focus_window", { initTitle });
+      await delay(180);
+    } catch {}
   }
 
   for (let cycle = 0; cycle < maxShots * 12; cycle++) {
@@ -197,27 +195,22 @@ async function runBilliardsAutopilot({
     }
 
     // 1b. STRICT 1v1 TURN GATE:
+    // On QQ 2D Snooker (1v1), the left yellow arrow ("left") is 100% reliably lit ONLY during OUR turn.
+    // Once we have seen a turn arrow in this match, ANY non-"left" frame ("right" or "unknown") is opponent's turn
+    // or transition animation — wait patiently and NEVER fire phantom shots or increment shotsFired!
     const turnSide = detectTurnSide(raw.bitmap, raw.width, raw.height, analysis.table);
     if (turnSide === "left" || turnSide === "right") {
       seenTurnArrow = true;
       unknownTurnStreak = 0;
     }
-    if (turnSide === "right") {
-      if (cycle % 6 === 0) trace("wait_opponent", { cycle });
-      onStatus?.("🎱 对手回合 · 静候对手出杆…");
-      await delay(650);
-      continue;
-    }
-    if (turnSide === "unknown" && seenTurnArrow) {
+    if (turnSide === "right" || (seenTurnArrow && turnSide !== "left")) {
       unknownTurnStreak++;
-      if (unknownTurnStreak < 12) {
-        if (unknownTurnStreak === 1 || unknownTurnStreak % 4 === 0) {
-          trace("wait_turn_transition", { cycle, unknownTurnStreak });
-        }
-        onStatus?.("🎱 等待回合切换确认…");
-        await delay(500);
-        continue;
+      if (unknownTurnStreak === 1 || unknownTurnStreak % 8 === 0) {
+        trace("wait_opponent", { cycle, turnSide, unknownTurnStreak });
       }
+      onStatus?.(`🎱 对手回合 · 静候对手出杆…（已进 ${learner.hits} 球）`);
+      await delay(600);
+      continue;
     }
 
     const title = getTitle?.() || "2D桌球";
@@ -262,19 +255,16 @@ async function runBilliardsAutopilot({
         placements++;
         trace("place_cue", { cycle, placeNorm: place.placeNorm, atDefaultDZoneSpawn, cueStuck });
         onStatus?.(`🎱 ${cueStuck ? "重新确认放球" : snooker ? "斯诺克D区" : "自由球"}精准落位…`);
-        // If cue was stuck, first tap titlebar safe zone to ensure PocketRPG window is focused
-        const steps = [];
+        // Silently ensure PocketRPG window is focused via Win32 API (NEVER click the game toolbar!)
         if (cueStuck) {
-          const fx = Number((((t.x0 + t.tw * 0.5) / raw.width) * 1000).toFixed(1));
-          const fy = Number(((Math.max(6, t.y0 - 24) / raw.height) * 1000).toFixed(1));
-          steps.push({ action: "click", x: fx, y: fy, effect: "none" });
-          steps.push({ action: "wait", ms: 160, effect: "none" });
+          try { focusGame?.(); } catch {}
+          await delay(120);
         }
-        steps.push(
+        const steps = [
           { action: "move", x: place.placeNorm.x, y: place.placeNorm.y, effect: "none" },
           { action: "wait", ms: 140, effect: "none" },
           { action: "click", x: place.placeNorm.x, y: place.placeNorm.y, effect: "none" },
-        );
+        ];
         const st = await safeAct(steps, "place_cue");
         if (st === "cancelled") {
           return { done: true, message: `🎱 已停止自动驾驶（共击球 ${shotsFired} 杆 · 进袋 ${learner.hits}/${learner.hits + learner.misses}）` };
@@ -310,14 +300,14 @@ async function runBilliardsAutopilot({
       return s.target.color === reqColor;
     });
 
-    // Strict 100%-pot / 0%-foul / 0%-scratch shot selection:
+    // High-confidence physics-verified attack selection; fall back to Grandmaster Safety when no clean pot exists
     const bulletproof = legalShots.filter(
       (s) =>
         s.physicsVerified &&
         (s.bankWall === "开球" ||
-          (s.cutAngleDeg <= 33 &&
-            (s.distCG >= 90 || s.cutAngleDeg <= 24) &&
-            (s.robustMargin || 0) >= 5)),
+          (s.cutAngleDeg <= 38 &&
+            (s.robustMargin || 0) >= 3 &&
+            (s.probability || 0) >= 75)),
     );
     let chosen = bulletproof[0] || null;
     if (!chosen) {

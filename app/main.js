@@ -3253,6 +3253,11 @@ function tryLingyuSkillOrCompound(input) {
           res = await runBilliardsAutopilot({
             captureFrame: captureHdForBilliards,
             act: billiardsAct,
+            focusGame: () => {
+              try {
+                driver.focusWindow?.("PocketRPG") || driver.focusWindow?.("桌球") || driver.focusWindow?.("斯诺克");
+              } catch {}
+            },
             learner,
             getTitle: () => driver.activeTitle?.() || "2D桌球",
             onStatus: (msg) => {
