@@ -126,6 +126,13 @@ const {
   formatSemanticMapForLLM,
 } = require("./lingyu/semantic-radar");
 const {
+  parseBilliardsCommand,
+  analyzeBilliardsFrame,
+  computeShootAction,
+  formatShotSummary,
+} = require("./lingyu/billiards-engine");
+let lastBilliardsLock = null;
+const {
   parseWatchCommand,
   ScreenWatcher,
 } = require("./lingyu/screen-watcher");
@@ -2636,6 +2643,21 @@ async function executeLingyuSkill(skill) {
   return `已完成「${skill.name}」(${elapsed}ms · 0 Token)`;
 }
 
+async function captureRawBitmapForVision() {
+  if (winGdi) {
+    const raw = driver.capture(1280);
+    if (raw?.bitmap) return { bitmap: raw.bitmap, width: raw.width, height: raw.height };
+  }
+  const sources = await desktopCapturer.getSources({
+    types: ["screen"],
+    thumbnailSize: { width: 1280, height: 720 },
+  });
+  const thumb = sources?.[0]?.thumbnail;
+  if (!thumb || thumb.isEmpty()) return null;
+  const sz = thumb.getSize();
+  return { bitmap: thumb.toBitmap(), width: sz.width, height: sz.height };
+}
+
 async function captureScreenForOcr() {
   if (winGdi) {
     const raw = driver.capture(1280);
@@ -2800,6 +2822,57 @@ function tryLingyuSkillOrCompound(input) {
       skillStore.recordZeroTokenHit(`定时:${schedCmd.label}`, 1, 1500);
       playground.recordAction({ elapsedMs: 1, zeroToken: true, skillCount: skillStore.list().length });
       return `⏰ 已设好：${schedCmd.label}后${schedCmd.isReminder ? "提醒你" : "自动执行"}「${schedCmd.actionText}」`;
+    })();
+  }
+  const poolCmd = parseBilliardsCommand(input);
+  if (poolCmd) {
+    return (async () => {
+      const t0 = Date.now();
+      if (poolCmd.kind === "nudge") {
+        if (!lastBilliardsLock) return "🎱 尚未锁球，请先说「瞄准」锁定目标球。";
+        const { shot, width, height } = lastBilliardsLock;
+        // Shift 1.8px perpendicular to cue vector (~0.25 degree micro-adjustment)
+        const perpX = -shot.cueVec.y * poolCmd.dir * 1.8;
+        const perpY = shot.cueVec.x * poolCmd.dir * 1.8;
+        shot.ghost.x = Number((shot.ghost.x + perpX).toFixed(1));
+        shot.ghost.y = Number((shot.ghost.y + perpY).toFixed(1));
+        shot.ghostNorm.x = Number(Math.max(0, Math.min(1000, (shot.ghost.x / width) * 1000)).toFixed(1));
+        shot.ghostNorm.y = Number(Math.max(0, Math.min(1000, (shot.ghost.y / height) * 1000)).toFixed(1));
+        await act([{ action: "click", x: shot.ghostNorm.x, y: shot.ghostNorm.y }], true);
+        const elapsed = Math.max(1, Date.now() - t0);
+        return `🎱 已向${poolCmd.dir < 0 ? "左" : "右"}微调 0.25° (${elapsed}ms · 0 Token)`;
+      }
+      const raw = await captureRawBitmapForVision();
+      if (!raw?.bitmap) return "🎱 未能读取当前画面。";
+      const analysis = analyzeBilliardsFrame(raw.bitmap, raw.width, raw.height, poolCmd.filter || {});
+      if (!analysis) return "🎱 未检测到桌球台面（请确保桌球窗口在前台可见）。";
+      if (!analysis.cue) return "🎱 已识别台面，但未找到白球位置。";
+      if (!analysis.shots.length) return "🎱 当前无直接或一库可进方案，建议手动走安全防球。";
+
+      const best = analysis.shots[0];
+      lastBilliardsLock = { shot: best, table: analysis.table, width: raw.width, height: raw.height };
+
+      if (poolCmd.kind === "analyze") {
+        const top3 = analysis.shots.slice(0, 3).map((s, i) => `${i + 1}. ${formatShotSummary(s)}`).join(" | ");
+        const elapsed = Math.max(1, Date.now() - t0);
+        skillStore.recordZeroTokenHit("灵杆:球局分析", elapsed, 2500);
+        return `🎱 灵杆推荐 (${elapsed}ms · 0 Token)：${top3}`;
+      }
+
+      const { aimClick, shootDrag } = computeShootAction(best, analysis.table, raw.width, raw.height, poolCmd.power);
+      if (poolCmd.kind === "aim") {
+        await act([aimClick], true);
+        const elapsed = Math.max(1, Date.now() - t0);
+        skillStore.recordZeroTokenHit("灵杆:幽灵球瞄准", elapsed, 2500);
+        return `🎱 灵杆锁死：${formatShotSummary(best)} (${elapsed}ms · 0 Token)`;
+      }
+      // Shoot mode: lock exact Ghost-Ball vector, pause 90ms for cue line to settle, then execute calibrated pull-back drag
+      await act([aimClick], true);
+      await delay(90);
+      await act([shootDrag], true);
+      const elapsed = Math.max(1, Date.now() - t0);
+      skillStore.recordZeroTokenHit("灵杆:精准击球", elapsed, 3000);
+      return `🎱 灵杆击球：${formatShotSummary(best)} (${elapsed}ms · 0 Token)`;
     })();
   }
   const wfCmd = parseWorkflowEngineCommand(input);
