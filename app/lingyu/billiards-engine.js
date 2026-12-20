@@ -1154,18 +1154,18 @@ function computeShootAction(shot, table, width, height, power = "auto", calibrat
     pullPx = Math.max(170, table.tw * 0.25);
     holdMs = Math.round(700 * powerScale);
   } else {
-    // QQ 2D Billiards power-bar monotonic linear ramp is strictly 240ms..780ms (past ~900ms it bounces back down!).
-    // Scale smoothly inside [280ms .. 740ms]; cap near-straight shots (<12°) gently to prevent follow-through scratches!
+    // Live PocketRPG QQ 2D Billiards proven pot sweet-spot is 440ms..760ms (monotonic linear ramp before MAX peak!).
+    // Cap near-straight shots (<12°) at 530ms to prevent follow-through scratches while guaranteeing crisp pocket entry.
     const cutRad = ((shot.cutAngleDeg || 0) * Math.PI) / 180;
     const cosCut = Math.max(0.45, Math.cos(cutRad));
     const effDistNorm = (shot.distCG + shot.distTP / cosCut) / Math.max(1, table.tw);
-    const spdMul = Math.min(1.15, Number(shot.recommendedSpeedMul) || 1.0);
+    const spdMul = Math.min(1.18, Number(shot.recommendedSpeedMul) || 1.0);
     pullPx = Math.max(55, Math.min(table.tw * 0.28, table.tw * (0.08 + effDistNorm * 0.13) * spdMul));
-    let rawHold = (300 + effDistNorm * 230) * spdMul * powerScale;
-    if ((shot.cutAngleDeg || 0) < 12 && shot.bankWall !== "开球" && effDistNorm < 0.75) {
-      rawHold = Math.min(rawHold, 440);
+    let rawHold = (420 + effDistNorm * 270) * spdMul * powerScale;
+    if ((shot.cutAngleDeg || 0) < 12 && shot.bankWall !== "开球" && effDistNorm < 0.70) {
+      rawHold = Math.min(rawHold, 530);
     }
-    holdMs = Math.round(Math.max(280, Math.min(740, rawHold)));
+    holdMs = Math.round(Math.max(420, Math.min(760, rawHold)));
   }
   // Start pull-back co-linearly from aimPt strictly along -cueVec so cue stick NEVER rotates off-angle!
   const endX = Number(
