@@ -203,7 +203,8 @@ function detectTableFelt(bmp, width, height) {
     if (c > bestCount) { bestCount = c; bestBin = i; }
   }
   const totalSamples = ((xEnd - xStart) / step) * ((yEnd - yStart) / step);
-  if (bestBin < 0 || bestCount < totalSamples * 0.045) return null;
+  // Support small 800x600 / 1024x768 QQ 2D Billiards windows on 4K (3840x2160) displays (~2.5% of screen area!)
+  if (bestBin < 0 || bestCount < totalSamples * 0.012) return null;
 
   let sr = 0, sg = 0, sb = 0, cnt = 0;
   for (let i = Math.max(0, bestBin - 1); i <= Math.min(35, bestBin + 1); i++) {
@@ -242,8 +243,8 @@ function detectTableFelt(bmp, width, height) {
     return [bestS, bestE];
   };
 
-  let [y0, y1] = findSpan(rowCounts, height, Math.max(24, (width * 0.08) | 0));
-  let [x0, x1] = findSpan(colCounts, width, Math.max(16, (height * 0.05) | 0));
+  let [y0, y1] = findSpan(rowCounts, height, Math.max(20, (width * 0.045) | 0));
+  let [x0, x1] = findSpan(colCounts, width, Math.max(14, (height * 0.03) | 0));
   if (x0 < 0 || y0 < 0) return null;
 
   // Step 3: 1-pixel precision edge refinement on all 4 rails!
@@ -283,7 +284,7 @@ function detectTableFelt(bmp, width, height) {
 
   const tw = x1 - x0;
   const th = y1 - y0;
-  if (tw < Math.max(260, width * 0.18) || th < Math.max(130, height * 0.12)) return null;
+  if (tw < Math.max(200, width * 0.11) || th < Math.max(100, height * 0.08)) return null;
   const aspect = tw / th;
   if (aspect < 1.35 || aspect > 2.55) return null;
 
