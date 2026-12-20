@@ -652,7 +652,7 @@ function isSegmentClear(ax, ay, bx, by, obstacles, minClearance) {
 function solveBestShots(table, cue, targets, radius, filter = {}, calibration = null) {
   if (!cue || !targets.length) return [];
   const R = radius;
-  const clearance = R * 2.02;
+  const clearance = R * 2.18; // Extra 0.18R kiss-avoidance margin so cue/target never grazes adjacent balls!
   const shots = [];
   const learnedBiasRad = ((Number(calibration?.angleBiasDeg) || 0) * Math.PI) / 180;
 
@@ -729,8 +729,15 @@ function solveBestShots(table, cue, targets, radius, filter = {}, calibration = 
       if (d < R * 1.6) scratchRisk = 18;
     }
 
+    // Penalize tight kiss-risk when another ball sits close (< 2.7R) to the Ghost-Ball impact zone
+    let kissPenalty = 0;
+    for (const o of others) {
+      const dGhost = Math.hypot(o.x - gx, o.y - gy);
+      if (dGhost < R * 2.7) kissPenalty = Math.max(kissPenalty, Math.round((R * 2.7 - dGhost) / R * 28));
+    }
+
     const normDist = (distCG + distTP * 1.25) / table.tw;
-    const baseScore = dot * 68 + Math.max(0, 32 - normDist * 18) - scratchRisk - (bankWall ? 22 : 0);
+    const baseScore = dot * 68 + Math.max(0, 32 - normDist * 18) - scratchRisk - kissPenalty - (bankWall ? 22 : 0);
     const probability = Math.max(12, Math.min(99, Math.round(baseScore)));
 
     return {
