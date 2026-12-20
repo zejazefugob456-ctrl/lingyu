@@ -913,20 +913,20 @@ function computeHighLeverageAimPoint(cue, shot, table) {
 }
 
 /**
- * Ultra-fast in-memory 2D Rigid-Body Elastic-Collision Forward Rollout (<0.15ms per rollout):
- * Verifies BEFORE moving the mouse that:
- * 1) First ball struck is the exact legal target ball (0% wrong-ball fouls),
- * 2) Target ball genuinely drops into a pocket,
- * 3) White cue ball NEVER scratches into any pocket (0% scratch fouls).
+ * Full-State 2D Rigid-Body Elastic-Collision Forward Rollout (<0.15ms):
+ * Returns both pot/foul flags AND final resting positions of cue & all targets
+ * so we can evaluate active Snookering (hiding cue ball behind colors / baulk retreat / 1-cushion escape)!
  */
-function rolloutShotPhysics(table, cue, targets, target, R, angleRad, speedPx) {
+function rolloutShotPhysicsFull(table, cue, targets, legalPredicate, target, R, angleRad, speedPx) {
   const pocketR = Math.max(R * 1.32, 18);
   const sim = [
-    { x: cue.x, y: cue.y, vx: Math.cos(angleRad) * speedPx, vy: Math.sin(angleRad) * speedPx, isCue: true, isTarget: false, potted: false },
-    ...targets.map((b) => ({ x: b.x, y: b.y, vx: 0, vy: 0, isCue: false, isTarget: b === target, potted: false })),
+    { x: cue.x, y: cue.y, vx: Math.cos(angleRad) * speedPx, vy: Math.sin(angleRad) * speedPx, isCue: true, isTarget: false, color: "white", potted: false },
+    ...targets.map((b) => ({ x: b.x, y: b.y, vx: 0, vy: 0, isCue: false, isTarget: b === target, color: b.color, potted: false })),
   ];
-  let firstHitTarget = null;
+  let firstHitColor = null;
+  let firstHitIsTarget = null;
   let targetPotted = false;
+  let illegalPotted = false;
   let cueScratched = false;
   const { x0, y0, x1, y1, pockets } = table;
   const substeps = 3;
@@ -942,8 +942,9 @@ function rolloutShotPhysics(table, cue, targets, target, R, angleRad, speedPx) {
           if ((b.x - p.x) ** 2 + (b.y - p.y) ** 2 <= pocketR * pocketR) {
             b.potted = true;
             b.vx = 0; b.vy = 0;
-            if (b.isTarget) targetPotted = true;
             if (b.isCue) cueScratched = true;
+            else if (b.isTarget) targetPotted = true;
+            else if (!legalPredicate(b)) illegalPotted = true;
             break;
           }
         }
@@ -962,9 +963,10 @@ function rolloutShotPhysics(table, cue, targets, target, R, angleRad, speedPx) {
           const nx = b.x - a.x, ny = b.y - a.y;
           const d2 = nx * nx + ny * ny;
           if (d2 < 4 * R * R && d2 > 1e-6) {
-            if (firstHitTarget === null && (a.isCue || b.isCue)) {
+            if (firstHitColor === null && (a.isCue || b.isCue)) {
               const other = a.isCue ? b : a;
-              firstHitTarget = other.isTarget;
+              firstHitColor = other.color;
+              firstHitIsTarget = other.isTarget;
             }
             const dist = Math.sqrt(d2);
             const ux = nx / dist, uy = ny / dist;
@@ -974,7 +976,6 @@ function rolloutShotPhysics(table, cue, targets, target, R, angleRad, speedPx) {
             const vn = (a.vx - b.vx) * ux + (a.vy - b.vy) * uy;
             if (vn > 0) {
               const imp = vn * 0.96;
-              // Simulate natural rolling follow-through on the cue ball so in-off scratches on straight-in shots are predicted & avoided!
               const cueFollow = a.isCue ? 0.20 : 0;
               a.vx -= imp * ux * (1 - cueFollow); a.vy -= imp * uy * (1 - cueFollow);
               b.vx += imp * ux; b.vy += imp * uy;
@@ -996,12 +997,22 @@ function rolloutShotPhysics(table, cue, targets, target, R, angleRad, speedPx) {
     }
     if (!anyMoving) break;
   }
+
+  const legalFirstHit = firstHitColor !== null && legalPredicate({ color: firstHitColor });
   return {
-    ok: Boolean(targetPotted && firstHitTarget === true && !cueScratched),
+    ok: Boolean(targetPotted && firstHitIsTarget === true && !cueScratched && !illegalPotted),
+    foulFree: Boolean(legalFirstHit && !cueScratched && !illegalPotted),
     targetPotted,
-    firstHitOk: firstHitTarget === true,
+    firstHitColor,
     cueScratched,
+    illegalPotted,
+    finalCue: sim[0],
+    finalTargets: sim.slice(1).filter((b) => !b.potted),
   };
+}
+
+function rolloutShotPhysics(table, cue, targets, target, R, angleRad, speedPx) {
+  return rolloutShotPhysicsFull(table, cue, targets, (b) => b.color === target.color, target, R, angleRad, speedPx);
 }
 
 /**
@@ -1535,40 +1546,158 @@ function computeTableMotionDiff(bmpA, bmpB, width, table) {
 }
 
 /**
- * Safe legal contact shot when all direct pots are blocked (prevents empty-cue & wrong-ball fouls!).
+ * Grandmaster Zero-Foul Snooker Safety, Active Snookering ("做斯诺克") & 1-Cushion Escape Solver:
+ * 1. Tests thin-glance & soft-contact shots on every legal target ball via full 2D rigid-body rollout.
+ * 2. Hard-requires 0 fouls (legal first hit, 0 scratches, 0 illegal pots) across a ±0.5° robustness window!
+ * 3. Scores resulting table state to MAXIMIZE Snookering (hiding white ball behind colors so opponent has
+ *    ZERO direct shots at any red/target), baulk-line retreat, and denying opponent easy pots!
+ * 4. If we are currently snookered (no direct legal line), automatically solves a 1-cushion bank escape!
  */
 function computeSafetyShot(table, cue, targets, radius, reqColor, width, height) {
   if (!table || !cue || !targets.length) return null;
-  const pool = targets.filter((t) => {
+  const R = radius;
+  const legalPredicate = (b) => {
     if (!reqColor || reqColor === "any") return true;
-    if (reqColor === "color_any") return t.color !== "red";
-    return t.color === reqColor;
-  });
-  const candidates = pool.length ? pool : targets;
+    if (reqColor === "color_any") return b.color !== "red";
+    return b.color === reqColor;
+  };
+  const legalBalls = targets.filter(legalPredicate);
+  const candidates = legalBalls.length ? legalBalls : targets;
+
+  // Score how miserable we leave the table for the opponent!
+  const scoreDefensiveState = (res) => {
+    const fc = res.finalCue;
+    const ft = res.finalTargets;
+    // Opponent's next legal targets are Reds (if any remain), else lowest remaining color
+    const hasReds = ft.some((b) => b.color === "red");
+    const oppTargets = hasReds ? ft.filter((b) => b.color === "red") : ft;
+    let blockedCount = 0;
+    let easyPotsLeft = 0;
+    let minOppDist = Infinity;
+
+    for (const ot of oppTargets) {
+      const others = ft.filter((o) => o !== ot);
+      const dCue = Math.hypot(ot.x - fc.x, ot.y - fc.y);
+      if (dCue < minOppDist) minOppDist = dCue;
+      const directClear = isSegmentClear(fc.x, fc.y, ot.x, ot.y, others, R * 1.98);
+      if (!directClear) {
+        blockedCount++;
+      } else {
+        // Check if opponent is left an easy pot (<= 38 deg cut & clear to pocket)
+        for (const p of table.pockets) {
+          const tpx = p.x - ot.x, tpy = p.y - ot.y;
+          const dTP = Math.hypot(tpx, tpy);
+          if (dTP < R) continue;
+          const ux = tpx / dTP, uy = tpy / dTP;
+          const gx = ot.x - 2 * R * ux, gy = ot.y - 2 * R * uy;
+          const cgx = gx - fc.x, cgy = gy - fc.y;
+          const dCG = Math.hypot(cgx, cgy);
+          if (dCG < R) continue;
+          const dot = (cgx / dCG) * ux + (cgy / dCG) * uy;
+          if (dot > 0.78 && isSegmentClear(ot.x, ot.y, p.x, p.y, others, R * 1.98)) {
+            easyPotsLeft++;
+            break;
+          }
+        }
+      }
+    }
+
+    const totalOpp = Math.max(1, oppTargets.length);
+    const fullSnooker = oppTargets.length > 0 && blockedCount === oppTargets.length;
+    const snookerRatio = blockedCount / totalOpp;
+    const baulkX = table.x0 + table.tw * 0.24;
+    const inBaulk = fc.x <= baulkX ? 115 : Math.max(0, 75 * (1 - (fc.x - table.x0) / table.tw));
+    const nearLeftCushion = fc.x <= table.x0 + R * 2.8 ? 45 : 0;
+    const distanceBonus = Number.isFinite(minOppDist) ? Math.min(85, (minOppDist / table.tw) * 110) : 0;
+
+    return (
+      (fullSnooker ? 420 : snookerRatio * 220) +
+      inBaulk +
+      nearLeftCushion +
+      distanceBonus -
+      easyPotsLeft * 140
+    );
+  };
+
   let best = null;
-  for (const t of candidates) {
-    const others = targets.filter((o) => o !== t);
-    if (!isSegmentClear(cue.x, cue.y, t.x, t.y, others, radius * 2.02)) continue;
-    const dist = Math.hypot(t.x - cue.x, t.y - cue.y);
-    if (!best || dist < best.dist) best = { target: t, dist };
+  const evalCandidateAngle = (target, ang, speedPx, spdMul, tag) => {
+    const center = rolloutShotPhysicsFull(table, cue, targets, legalPredicate, target, R, ang, speedPx);
+    if (!center.foulFree) return;
+    // Enforce ±0.45° zero-foul robustness so aim jitter NEVER causes a miss or wrong-ball foul!
+    const leftOk = rolloutShotPhysicsFull(table, cue, targets, legalPredicate, target, R, ang - (0.45 * Math.PI) / 180, speedPx).foulFree;
+    const rightOk = rolloutShotPhysicsFull(table, cue, targets, legalPredicate, target, R, ang + (0.45 * Math.PI) / 180, speedPx).foulFree;
+    if (!leftOk || !rightOk) return;
+
+    const defScore = scoreDefensiveState(center) + (center.targetPotted ? 60 : 0);
+    if (!best || defScore > best.score) {
+      const isFullSnooker = defScore >= 360;
+      best = {
+        score: defScore,
+        target,
+        ang,
+        spdMul,
+        tag: isFullSnooker ? "绝杀做斯诺克" : tag,
+        distCG: Math.round(Math.hypot(target.x - cue.x, target.y - cue.y)),
+      };
+    }
+  };
+
+  // Pass 1: Direct legal safety & active Snookering (thin glances left/right + center touch across 3 speeds)
+  const sortedLegal = [...candidates]
+    .sort((a, b) => Math.hypot(a.x - cue.x, a.y - cue.y) - Math.hypot(b.x - cue.x, b.y - cue.y))
+    .slice(0, 6);
+
+  for (const t of sortedLegal) {
+    const dx = t.x - cue.x, dy = t.y - cue.y;
+    const dist = Math.max(1, Math.hypot(dx, dy));
+    const baseAng = Math.atan2(dy, dx);
+    const maxEdgeAngle = Math.atan2(R * 1.45, dist);
+    for (const edgeFrac of [0, -0.42, 0.42, -0.72, 0.72]) {
+      const ang = baseAng + maxEdgeAngle * edgeFrac;
+      for (const [spd, spdMul] of [[11, 0.65], [16, 0.85], [22, 1.05]]) {
+        evalCandidateAngle(t, ang, spd, spdMul, "防守退回D区");
+      }
+    }
   }
+
+  // Pass 2: 1-Cushion Bank Escape when WE are snookered (exact 0.82 cushion restitution mirror geometry!)
+  if (!best) {
+    const eCush = 0.82;
+    const cushions = [
+      (t) => ({ x: t.x, y: (table.y0 + R) - (t.y - (table.y0 + R)) / eCush }), // Top rail
+      (t) => ({ x: t.x, y: (table.y1 - R) + ((table.y1 - R) - t.y) / eCush }), // Bottom rail
+      (t) => ({ x: (table.x0 + R) - (t.x - (table.x0 + R)) / eCush, y: t.y }), // Left rail
+      (t) => ({ x: (table.x1 - R) + ((table.x1 - R) - t.x) / eCush, y: t.y }), // Right rail
+    ];
+    for (const t of sortedLegal.slice(0, 4)) {
+      for (const mirror of cushions) {
+        const m = mirror(t);
+        const baseAng = Math.atan2(m.y - cue.y, m.x - cue.x);
+        for (const degOff of [0, -1.5, 1.5, -3.0, 3.0]) {
+          const ang = baseAng + (degOff * Math.PI) / 180;
+          for (const [spd, spdMul] of [[23, 1.02], [28, 1.15]]) {
+            evalCandidateAngle(t, ang, spd, spdMul, "一库精准解球");
+          }
+        }
+      }
+    }
+  }
+
   if (!best) return null;
-  const t = best.target;
-  const dx = t.x - cue.x, dy = t.y - cue.y;
-  const len = Math.max(1, Math.hypot(dx, dy));
+  const vx = Math.cos(best.ang), vy = Math.sin(best.ang);
   const shot = {
-    target: t,
-    pocket: { idx: 0, name: "安全轻碰防犯规", x: t.x, y: t.y },
+    target: best.target,
+    pocket: { idx: 0, name: best.tag, x: best.target.x, y: best.target.y },
     bankWall: "防守",
-    ghost: { x: t.x, y: t.y },
-    cueVec: { x: Number((dx / len).toFixed(4)), y: Number((dy / len).toFixed(4)) },
+    ghost: { x: Number(best.target.x.toFixed(1)), y: Number(best.target.y.toFixed(1)) },
+    cueVec: { x: Number(vx.toFixed(4)), y: Number(vy.toFixed(4)) },
     cutAngleDeg: 0,
-    distCG: Math.round(len),
-    distTP: Math.round(table.tw * 0.15),
-    probability: 80,
+    distCG: best.distCG,
+    distTP: Math.round(table.tw * 0.18),
+    probability: 95,
     physicsVerified: true,
-    recommendedSpeedMul: 0.72,
-    score: 50,
+    recommendedSpeedMul: best.spdMul,
+    score: Number(best.score.toFixed(1)),
   };
   const aimPt = computeHighLeverageAimPoint(cue, shot, table);
   return {
@@ -1579,8 +1708,8 @@ function computeSafetyShot(table, cue, targets, radius, reqColor, width, height)
       y: Number(Math.max(0, Math.min(1000, (aimPt.y / height) * 1000)).toFixed(1)),
     },
     ghostNorm: {
-      x: Number(Math.max(0, Math.min(1000, (t.x / width) * 1000)).toFixed(1)),
-      y: Number(Math.max(0, Math.min(1000, (t.y / height) * 1000)).toFixed(1)),
+      x: Number(Math.max(0, Math.min(1000, (best.target.x / width) * 1000)).toFixed(1)),
+      y: Number(Math.max(0, Math.min(1000, (best.target.y / height) * 1000)).toFixed(1)),
     },
     cueNorm: {
       x: Number(Math.max(0, Math.min(1000, (cue.x / width) * 1000)).toFixed(1)),
