@@ -13,9 +13,9 @@ const path = require("node:path");
 const REPO = "zejazefugob456-ctrl/lingyu";
 const RELEASE_PAGE = `https://github.com/${REPO}/releases/latest`;
 const MANIFEST_URLS = [
-  `https://gh.llkk.cc/https://github.com/${REPO}/releases/latest/download/update-manifest.json`,
   `https://gh-proxy.com/https://github.com/${REPO}/releases/latest/download/update-manifest.json`,
   `https://github.com/${REPO}/releases/latest/download/update-manifest.json`,
+  `https://gh.llkk.cc/https://github.com/${REPO}/releases/latest/download/update-manifest.json`,
   `https://ghfast.top/https://github.com/${REPO}/releases/latest/download/update-manifest.json`,
 ];
 const CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
@@ -195,7 +195,9 @@ class Updates {
   }
 
   async latest() {
-    const json = await fetchFastestJson(MANIFEST_URLS, this.request, 12000);
+    const bust = `?t=${Date.now()}`;
+    const urls = MANIFEST_URLS.map((u) => u + bust);
+    const json = await fetchFastestJson(urls, this.request, 12000);
     return findUpdate(this.currentVersion, json);
   }
 
@@ -203,9 +205,13 @@ class Updates {
     if (this.getting) return this.getting;
     this.getting = (async () => {
       try {
+        if (manual) {
+          this.opts.progress?.("正在连接官方更新通道检查新版本…", 5);
+        }
         const found = await this.latest();
         if (!found) {
           if (manual) {
+            this.opts.progress?.(`当前 v${this.currentVersion} 已是最新版本`, undefined);
             await this.opts.ask?.({
               title: "已是最新版本",
               text: `当前灵驭 v${this.currentVersion} 已是最新官方版本。`,
@@ -214,26 +220,39 @@ class Updates {
           return null;
         }
         this.offer = found;
+        const alreadyStaged =
+          this.ready &&
+          this.stagedPath &&
+          fs.existsSync(this.stagedPath) &&
+          this.stagedVersion === found.version;
         if (this.installs()) {
-          this.opts.progress?.(`正在后台下载灵驭 v${found.version}…`, 25);
-          await this.download(found);
-          this.ready = true;
-          this.opts.progress?.("", undefined);
+          if (!alreadyStaged) {
+            this.opts.progress?.(`发现新版本 v${found.version}，正在下载…`, 10);
+            await this.download(found);
+            this.stagedVersion = found.version;
+            this.ready = true;
+          }
+          this.opts.progress?.(`✅ 灵驭 v${found.version} 校验完成，即将自动重启升级…`, 100);
         } else {
           this.ready = false;
+          this.opts.progress?.(`发现新版本 v${found.version}（请前往发布页下载）`, undefined);
         }
         this.opts.offered?.();
         if (manual && this.ready) {
-          const go = await this.opts.ask?.({
-            title: `灵驭 v${found.version} 已下载就绪`,
-            text: "点击立即重启即可完成无感升级，你的登录状态、动作记忆和本地语音模型都会完整保留。",
-            action: "立即重启更新",
+          // User explicitly clicked "Check for Updates": auto-apply & restart smoothly after brief 1.2s confirmation toast!
+          await new Promise((r) => setTimeout(r, 1200));
+          await this.restart();
+        } else if (manual && !this.ready) {
+          const openPage = await this.opts.ask?.({
+            title: `发现灵驭新版本 v${found.version}`,
+            text: "当前运行模式不支持自动替换，点击前往官方发布页下载最新版。",
+            action: "前往下载",
           });
-          if (go) await this.restart();
+          if (openPage) this.page();
         }
         return found;
       } catch (err) {
-        this.opts.progress?.("", undefined);
+        this.opts.progress?.("检查更新失败，请稍后重试", undefined);
         if (manual) {
           const openPage = await this.opts.ask?.({
             title: "检查更新失败",
@@ -252,9 +271,9 @@ class Updates {
 
   async download(update) {
     const urls = [
-      `https://gh.llkk.cc/${update.asarUrl}`,
       `https://gh-proxy.com/${update.asarUrl}`,
       update.asarUrl,
+      `https://gh.llkk.cc/${update.asarUrl}`,
       `https://ghfast.top/${update.asarUrl}`,
     ];
     let lastErr;
@@ -262,10 +281,38 @@ class Updates {
       try {
         const res = await this.request(url, {
           headers: { "User-Agent": "Lingyu-Updater" },
-          signal: AbortSignal.timeout(45000),
+          signal: AbortSignal.timeout(75000),
         });
         if (!res.ok) { lastErr = Error("HTTP " + res.status); continue; }
-        const buf = Buffer.from(await res.arrayBuffer());
+        let buf;
+        const total = parseInt(res.headers?.get?.("content-length") || "0", 10) || 0;
+        if (res.body && typeof res.body.getReader === "function") {
+          const reader = res.body.getReader();
+          const chunks = [];
+          let loaded = 0;
+          let lastPct = 10;
+          for (;;) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            if (value) {
+              chunks.push(Buffer.from(value));
+              loaded += value.byteLength;
+              if (total > 0) {
+                const pct = Math.min(95, Math.max(12, Math.round((loaded / total) * 85) + 10));
+                if (pct >= lastPct + 4) {
+                  lastPct = pct;
+                  const mbDone = (loaded / 1048576).toFixed(1);
+                  const mbTot = (total / 1048576).toFixed(1);
+                  this.opts.progress?.(`正在下载灵驭 v${update.version} · ${pct}% (${mbDone}/${mbTot} MB)`, pct);
+                }
+              }
+            }
+          }
+          buf = Buffer.concat(chunks);
+        } else {
+          buf = Buffer.from(await res.arrayBuffer());
+        }
+        this.opts.progress?.(`正在校验灵驭 v${update.version} SHA-256…`, 96);
         verifyManifest(buf, update.sha256);
         const staged = path.join(os.tmpdir(), `lingyu-ota-${update.version}.asar`);
         fs.writeFileSync(staged, buf);
@@ -288,34 +335,46 @@ class Updates {
     const exePath = process.execPath;
 
     if (process.platform === "win32") {
-      // On Windows, app.asar is locked while Electron runs; spawn a tiny detached cmd script
-      // using UTF-8 (chcp 65001) so Chinese installation paths work reliably.
-      const batPath = path.join(os.tmpdir(), `lingyu-apply-${Date.now()}.bat`);
-      const bat = [
-        "@echo off",
-        "chcp 65001 >nul",
-        "setlocal",
-        "set /a tries=0",
-        "timeout /t 1 /nobreak >nul",
-        ":RETRY",
-        `copy /Y "${this.stagedPath}" "${targetAsar}" >nul 2>&1`,
-        "if errorlevel 1 (",
-        "  set /a tries+=1",
-        "  if %tries% LSS 15 (",
-        "    timeout /t 1 /nobreak >nul",
-        "    goto :RETRY",
-        "  )",
-        ")",
-        `del /F /Q "${this.stagedPath}" >nul 2>&1`,
-        `start "" "${exePath}"`,
-        `del /F /Q "%~f0" >nul 2>&1`,
+      // UTF-8-with-BOM PowerShell script: 100% safe for Chinese paths, cleanly releases locked app.asar
+      // from any lingering child processes, verifies swap, and relaunches Lingyu.exe!
+      const psPath = path.join(os.tmpdir(), `lingyu-apply-${Date.now()}.ps1`);
+      const esc = (p) => String(p).replace(/'/g, "''");
+      const ps = [
+        "$ErrorActionPreference = 'SilentlyContinue'",
+        `$staged = '${esc(this.stagedPath)}'`,
+        `$target = '${esc(targetAsar)}'`,
+        `$exe = '${esc(exePath)}'`,
+        `$pidToWait = ${process.pid}`,
+        "for ($i = 0; $i -lt 15; $i++) {",
+        "  if (-not (Get-Process -Id $pidToWait -ErrorAction SilentlyContinue)) { break }",
+        "  Start-Sleep -Milliseconds 200",
+        "}",
+        "Get-Process -Name 'Lingyu' -ErrorAction SilentlyContinue | Stop-Process -Force",
+        "Start-Sleep -Milliseconds 500",
+        "$expectedLen = (Get-Item -LiteralPath $staged).Length",
+        "for ($t = 0; $t -lt 20; $t++) {",
+        "  try {",
+        "    Copy-Item -LiteralPath $staged -Destination $target -Force -ErrorAction Stop",
+        "    if ((Get-Item -LiteralPath $target).Length -eq $expectedLen) { break }",
+        "  } catch {}",
+        "  Get-Process -Name 'Lingyu' -ErrorAction SilentlyContinue | Stop-Process -Force",
+        "  Start-Sleep -Milliseconds 500",
+        "}",
+        "Remove-Item -LiteralPath $staged -Force -ErrorAction SilentlyContinue",
+        "Start-Process -FilePath $exe",
+        "Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue",
       ].join("\r\n");
-      fs.writeFileSync(batPath, bat, "utf8");
-      const child = spawn("cmd.exe", ["/c", batPath], {
-        detached: true,
-        windowsHide: true,
-        stdio: "ignore",
-      });
+      // Write UTF-8 with BOM so Windows PowerShell 5.1 always decodes Chinese paths accurately!
+      fs.writeFileSync(psPath, "\uFEFF" + ps, "utf8");
+      const child = spawn(
+        "powershell.exe",
+        ["-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", psPath],
+        {
+          detached: true,
+          windowsHide: true,
+          stdio: "ignore",
+        },
+      );
       child.unref();
       app.exit(0);
       return;

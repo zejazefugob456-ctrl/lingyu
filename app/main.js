@@ -566,6 +566,7 @@ const updates = new Updates({
   // An update is waiting, or was taken back.
   offered: () => {
     presence?.refresh();
+    refreshSettings();
     if (bar?.isVisible()) updates.offer ? tellNews() : ui("offer");
   },
   progress: (text, percent) => {
@@ -669,6 +670,7 @@ function settings() {
     automaticUpdates: config.automaticUpdates !== false,
     updatesItself: updates.installs(),
     updateProgress,
+    updateReady: !!updates.ready,
     provider: connection,
     configured: configured(),
     model: modelSettings(config, providerEnv)[connection] || chosen,
@@ -745,6 +747,7 @@ function handle(name, fn) {
 handle("set", change);
 handle("account", (login) => account(login === true));
 handle("checkUpdates", checkForUpdates);
+handle("restartUpdate", () => updates.restart());
 handle("voiceprintEnroll", ({ audio, rate, reset } = {}) => {
   const res = voiceprint.enrollSample(audio, rate || 24000, !!reset);
   if (res.ok && res.done) {

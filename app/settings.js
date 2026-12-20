@@ -724,6 +724,12 @@ const pages = {
           tr("Check now"),
           quietly(() => sky.invoke("checkUpdates")),
         ),
+        prefs.updateReady &&
+          btn(
+            "pri",
+            "立即重启更新",
+            quietly(() => sky.invoke("restartUpdate")),
+          ),
       ),
     ];
   },
