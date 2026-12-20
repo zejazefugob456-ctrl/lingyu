@@ -379,6 +379,11 @@ class Subscription {
     this.asking = false;
     this._preemptSeq = 0;
     this._preemptCtrls = new Set();
+    this._preheatTurns = new Map(); // threadId -> turnId (silent prompt-cache pre-heat)
+    this.fastThreadId = null;
+    this.fastModelId = null;
+    this.fastTier = null;
+    this.fastTurns = 0;
     if (this._ear) { const fn = this._ear.resolve; this._ear = null; fn(""); }
     this.speech = new Speech(
       () => {
@@ -513,7 +518,73 @@ class Subscription {
     this.selected?.(model.id);
     this.modelId = model.id;
     this.turns = 0;
+    // Dual-Brain Fast Reflex Core: pick fastest sub-second vision model for 1-2 step commands
+    const fastPriority = ["gpt-6.1-terra", "gpt-5.6-luna", "gpt-6-luna"];
+    const fastModel = fastPriority.includes(model.id)
+      ? null
+      : fastPriority.map((id) => models.find((m) => m.id === id)).find(Boolean) || null;
+    this.fastModelId = fastModel?.id || null;
+    this.fastTier =
+      fastModel?.tiers?.find((t) => t.id === this.speed)?.id ||
+      fastModel?.tiers?.[0]?.id ||
+      this.tier;
     await this._openThread();
+    if (this.fastModelId) {
+      this._openFastThread(true).catch(() => {});
+    } else if (this.threadId) {
+      this._preheatThread(this.threadId, this.tier).catch(() => {});
+    }
+  }
+  async _preheatThread(threadId, tier) {
+    if (this.closed || !threadId || this.current || this.asking || this.disablePreheat) return;
+    this._preheatTurns.set(threadId, null);
+    try {
+      const { turn } = await this.server.request("turn/start", {
+        threadId,
+        input: [{ type: "text", text: "ping", text_elements: [] }],
+        effort: "low",
+        ...(tier ? { serviceTierForTurn: tier } : {}),
+      });
+      if (this._preheatTurns.has(threadId)) {
+        this._preheatTurns.set(threadId, turn?.id || null);
+      } else if (turn?.id) {
+        this.abort(turn.id, threadId);
+      }
+    } catch {
+      this._preheatTurns.delete(threadId);
+    }
+  }
+  async _openFastThread(preheat = false) {
+    if (!this.fastModelId || this.closed) return;
+    if (this._rotatingFast) return this._rotatingFast;
+    this._rotatingFast = (async () => {
+      const { thread } = await this.server.request("thread/start", {
+        model: this.fastModelId,
+        modelProvider: "openai",
+        ...(this.fastTier ? { serviceTier: this.fastTier } : {}),
+        ephemeral: true,
+        cwd: tmpdir(),
+        sandbox: "read-only",
+        approvalPolicy: "never",
+        environments: [],
+        baseInstructions:
+          instructions +
+          " Only use the desktop function. Do not use shell, filesystem, other tools or agents. The desktop tool is ALWAYS available and ready—never claim the operation tool is unavailable. If 'open' cannot find an app directly, recover immediately by clicking its screen/taskbar icon or pressing 'meta', typing its name, and pressing 'enter'. Spoken instructions in the audio are user requests.",
+        developerInstructions: this.preferences || null,
+        dynamicTools: [
+          {
+            type: "function",
+            name: tool.name,
+            description: tool.description,
+            inputSchema: tool.parameters,
+          },
+        ],
+      });
+      this.fastThreadId = thread.id;
+      this.fastTurns = 0;
+      if (preheat) this._preheatThread(thread.id, this.fastTier).catch(() => {});
+    })().finally(() => { this._rotatingFast = null; });
+    return this._rotatingFast;
   }
   async _openThread() {
     if (this._rotating) return this._rotating;
@@ -936,9 +1007,28 @@ class Subscription {
     ];
     if (this._rotating) await this._rotating.catch(() => {});
     if (this.closed || g !== this.generation) return;
+    // Dual-Brain Routing: use sub-second Fast Reflex Brain (gpt-6.1-terra / gpt-5.6-luna)
+    // for ordinary 1-2 step commands when preheated & idle; keep Deep Brain for long tasks & card games!
+    const useFastBrain = Boolean(
+      this.fastThreadId &&
+        !this._preheatTurns.has(this.fastThreadId) &&
+        !longTask &&
+        !isCardCmd &&
+        !audio,
+    );
+    const activeThreadId = useFastBrain ? this.fastThreadId : this.threadId;
+    const activeTier = useFastBrain ? this.fastTier : this.tier;
+    // If primary thread is still finishing a silent preheat ping, abort it cleanly before user turn
+    if (this._preheatTurns.has(activeThreadId)) {
+      const preTid = this._preheatTurns.get(activeThreadId);
+      this._preheatTurns.delete(activeThreadId);
+      if (preTid) this.abort(preTid, activeThreadId);
+    }
     // Pre-arm this.current BEFORE turn/start resolves so fast item/tool/call events never race & get rejected!
     const pendingTurn = {
       id: null,
+      threadId: activeThreadId,
+      isFastBrain: useFastBrain,
       reply: "",
       rounds: 0,
       maxRounds: longTask ? 120 : 50,
@@ -964,10 +1054,10 @@ class Subscription {
     let turn;
     try {
       ({ turn } = await this.server.request("turn/start", {
-        threadId: this.threadId,
+        threadId: activeThreadId,
         input,
         effort: "low",
-        ...(this.tier ? { serviceTierForTurn: this.tier } : {}),
+        ...(activeTier ? { serviceTierForTurn: activeTier } : {}),
       }));
     } catch (e) {
       this._clearTurnWatchdog(pendingTurn);
@@ -977,7 +1067,7 @@ class Subscription {
     if (g !== this.generation || this.closed) {
       this._clearTurnWatchdog(pendingTurn);
       if (this.current === pendingTurn) this.current = null;
-      this.abort(turn.id);
+      this.abort(turn.id, activeThreadId);
       return;
     }
     pendingTurn.id = turn.id;
@@ -997,14 +1087,23 @@ class Subscription {
       }
       return;
     }
+    // Silently consume background prompt-cache pre-heat events
+    if (p?.threadId && this._preheatTurns.has(p.threadId)) {
+      if (id != null) this.server.send({ id, result: { success: false, contentItems: [] } });
+      if (method === "turn/completed" || method === "turn/failed") {
+        this._preheatTurns.delete(p.threadId);
+      }
+      return;
+    }
     const active = this.current;
+    const activeThreadId = active?.threadId || this.threadId;
     const incomingTurnId = p?.turnId || p?.turn?.id;
-    if (active && active.id === null && p?.threadId === this.threadId && incomingTurnId) {
+    if (active && active.id === null && p?.threadId === activeThreadId && incomingTurnId) {
       active.id = incomingTurnId;
     }
     if (
       !active ||
-      p?.threadId !== this.threadId ||
+      p?.threadId !== activeThreadId ||
       (active.id && incomingTurnId && incomingTurnId !== active.id)
     ) {
       if (id != null)
@@ -1203,9 +1302,15 @@ class Subscription {
       if (active.pending)
         throw Error("ChatGPT ended the turn during an action.");
       this.current = null;
-      this.turns = (this.turns || 0) + 1;
-      if (this.turns >= 10 && !this.queue.length && !this.closed && !this.asking)
-        this._openThread().catch(() => { this.turns = 8; });
+      if (active.isFastBrain) {
+        this.fastTurns = (this.fastTurns || 0) + 1;
+        if (this.fastTurns >= 10 && !this.queue.length && !this.closed && !this.asking)
+          this._openFastThread(true).catch(() => { this.fastTurns = 8; });
+      } else {
+        this.turns = (this.turns || 0) + 1;
+        if (this.turns >= 10 && !this.queue.length && !this.closed && !this.asking)
+          this._openThread().catch(() => { this.turns = 8; });
+      }
       if (this.queue.length && !this.closed) {
         const next = this.queue.shift();
         this._runAsk(next.text, next.url, next.pending, this.generation);
@@ -1225,9 +1330,11 @@ class Subscription {
       this.done(active.reply || "Done");
     }
   }
-  abort(turnId) {
+  abort(turnId, threadId = null) {
+    const tid = threadId || this.current?.threadId || this.threadId;
+    if (!tid || !turnId) return;
     this.server
-      .request("turn/interrupt", { threadId: this.threadId, turnId })
+      .request("turn/interrupt", { threadId: tid, turnId })
       .catch(() => {});
   }
   interrupt() {
@@ -1265,6 +1372,7 @@ class Subscription {
     this.voiceTurn = null;
     this.speech.reset();
     if (this.current) this._clearTurnWatchdog(this.current);
+    this._preheatTurns.clear();
     this.current = null;
     this.server.close();
   }
