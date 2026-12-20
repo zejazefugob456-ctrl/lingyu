@@ -883,11 +883,26 @@ function go(next) {
   if (next !== "main")
     settings.querySelector("input.find, [role=heading]").focus();
 }
-function openSettings(next = "main") {
+let settingsOpenedAt = 0;
+async function openSettings(next = "main") {
   if (prefs?.wayland) return;
+  if (!prefs) {
+    try {
+      prefs = await sky.invoke("settings");
+    } catch {
+      return;
+    }
+    if (prefs?.wayland) return;
+  }
+  if (typeof voice !== "undefined" && voice) {
+    try { stopVoice?.(); } catch {}
+  }
+  const memDrawer = document.getElementById("memDrawer");
+  if (memDrawer) memDrawer.hidden = true;
   closeSheet();
   positions.clear();
   page = "";
+  settingsOpenedAt = performance.now();
   $("settings").hidden = false;
   go(Object.hasOwn(pages, next) ? next : "main");
 }
@@ -932,10 +947,12 @@ $("gear").onclick = () =>
 // Clicking anywhere else closes Settings, in the bar or in another app. Not
 // while that would lose something: text that isn't saved, keys being recorded
 // or a permission people are turning on in the system's own settings.
-function leaveSettings() {
+function leaveSettings(ev) {
   if ($("settings").hidden || recording) return;
+  // Ignore transient window blur events within 220ms of opening Settings on Windows
+  if (ev?.type === "blur" && performance.now() - settingsOpenedAt < 220) return;
   const area = $("settings").querySelector("textarea");
-  if (area && area.value !== prefs.preferences) return;
+  if (area && area.value !== prefs?.preferences) return;
   if (page === "access" && accessRows().some((r) => r.off)) return;
   closeSettings();
 }

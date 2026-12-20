@@ -60,18 +60,21 @@
   margin: 0 2px;
   width: 9px;
 }
-/* Always in the Tab order, but it takes no room until it’s needed. */
+/* Always visible and reliably clickable — never collapse width under the cursor. */
 #gear {
-  margin-left: -9px;
-  opacity: 0;
+  margin-left: 0;
+  opacity: 0.88;
   overflow: hidden;
-  transition:
-    margin var(--motion-quick) var(--ease-out),
-    opacity var(--motion-quick),
-    width var(--motion-quick) var(--ease-out);
-  width: 0;
+  width: 30px;
+  cursor: pointer;
+  -webkit-app-region: no-drag;
+  transition: opacity var(--motion-quick), background var(--motion-quick);
+}
+#gear svg {
+  pointer-events: none;
 }
 .wide #gear,
+#gear:hover,
 #gear:focus-visible {
   margin-left: 0;
   opacity: 1;

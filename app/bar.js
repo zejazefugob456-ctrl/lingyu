@@ -105,9 +105,14 @@ function refresh() {
   $("words").textContent = said;
   $("rec").hidden = !recording;
   $("wave").hidden = mode !== "listening";
-  $("gear").hidden = !idle || !!prefs?.wayland;
+  $("gear").hidden = (running || recording) || !!prefs?.wayland;
   const open = !$("settings").hidden;
-  $("gear").replaceChildren(draw(open ? "close" : "gear"));
+  const wantIcon = open ? "close" : "gear";
+  // Only replace the SVG child when the icon actually changes so mousedown->onfocus->refresh() NEVER detaches the click target!
+  if ($("gear").dataset.icon !== wantIcon) {
+    $("gear").dataset.icon = wantIcon;
+    $("gear").replaceChildren(draw(wantIcon));
+  }
   $("gear").title = tr(open ? "Close" : "Settings");
   $("gear").setAttribute("aria-label", $("gear").title);
   $("carry").hidden = mode !== "paused";
