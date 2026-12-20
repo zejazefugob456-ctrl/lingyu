@@ -134,6 +134,7 @@ const {
   formatBilliardsTelemetryForLLM,
   solveBestCuePlacement,
   isSnookerFrame,
+  detectTargetBallIcon,
 } = require("./lingyu/billiards-engine");
 const { BilliardsLearner } = require("./lingyu/billiards-learner");
 const { runBilliardsAutopilot } = require("./lingyu/billiards-autopilot");
@@ -2168,6 +2169,11 @@ function connect() {
           return "";
         }
         const snooker = isSnookerFrame(analysis.targets, title, analysis.redPack);
+        const iconColor = snooker ? detectTargetBallIcon(raw.bitmap, raw.width, raw.height, analysis.table) : null;
+        if (snooker && iconColor === "red") learner.snookerPhase = "red";
+        else if (snooker && iconColor && iconColor !== "red" && analysis.targets.some((b) => b.color === "red")) {
+          learner.snookerPhase = "color";
+        }
         learner.observeFrame(analysis, raw.width, raw.height, title, snooker);
         writeDiag({
           status: "OK",
@@ -2175,6 +2181,8 @@ function connect() {
           title,
           rawSize: `${raw.width}x${raw.height}`,
           snooker,
+          iconColor,
+          phase: learner.snookerPhase,
           table: { tw: analysis.table.tw, th: analysis.table.th },
           cue: analysis.cue ? { x: analysis.cue.x, y: analysis.cue.y } : null,
           targets: analysis.targets.length,

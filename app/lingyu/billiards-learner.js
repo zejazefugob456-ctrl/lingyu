@@ -197,15 +197,17 @@ class BilliardsLearner {
 
     if (this.pendingShot) {
       const shot = this.pendingShot;
+      const age = Date.now() - shot.at;
       // Expire stale pending shots (> 45s old, e.g., new game started)
-      if (Date.now() - shot.at > 45000) {
+      if (age > 45000) {
         this.pendingShot = null;
-      } else {
+      } else if (age >= 2400) {
+        // Wait at least 2.4s after strike so rolling balls are NEVER misdiagnosed as miss_short!
         feedback = this._evaluateShot(shot, analysis);
-        // If balls haven't moved yet (e.g. still settling or opponent turn), keep waiting for 1 more check up to 8s
+        // If balls haven't moved yet (e.g. still settling or opponent turn), keep waiting up to 9s
         if (feedback && feedback.outcome !== "no_movement") {
           this.pendingShot = null;
-        } else if (Date.now() - shot.at > 8000) {
+        } else if (age > 9000) {
           this.pendingShot = null;
         }
       }
