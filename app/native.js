@@ -83,14 +83,23 @@ function quartz() {
     typing: () => idle(1, 10) < 0.032,
     pressing: () => [0, 1, 2].some((button) => held(1, button)),
     move: (p) => emit(mouse(null, 5, p, 0)),
-    click(p, button, count) {
+    async click(p, button, count = 1, holdMs = 0) {
       const right = button === "right";
-      for (let i = 1; i <= count; i++)
-        for (const type of right ? [3, 4] : [1, 2]) {
-          const e = mouse(null, type, p, +right);
-          field(e, 1, i);
-          emit(e);
-        }
+      const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+      if (holdMs > 0) {
+        emit(mouse(null, 5, p, 0));
+        await pause(95);
+      }
+      const pressTime = holdMs > 0 ? Math.min(3000, Math.max(40, Math.round(holdMs))) : 0;
+      for (let i = 1; i <= count; i++) {
+        const down = mouse(null, right ? 3 : 1, p, +right);
+        field(down, 1, i);
+        emit(down);
+        if (pressTime > 0) await pause(pressTime);
+        const up = mouse(null, right ? 4 : 2, p, +right);
+        field(up, 1, i);
+        emit(up);
+      }
     },
     scroll: (dy) => emit(wheel(null, 0, 1, "int", -dy)),
     key(code, down, mask) {
@@ -471,8 +480,9 @@ function windows() {
       clip(area);
     },
     unpin: () => clip(null),
-    // The click also carries its own position.
-    async click(p, button, count = 1) {
+    // The click also carries its own position. Optional holdMs performs zero-drift
+    // stationary press-and-hold (e.g., QQ 2D Billiards power-bar charge & release).
+    async click(p, button, count = 1, holdMs = 0) {
       const flag = button === "right" ? 8 : 2;
       const [left, top, width, height] = [76, 77, 78, 79].map((i) => metric(i));
       // Official Win32 exact virtual-desktop coordinate mapping (zero 1-2px drift on small buttons)
@@ -510,10 +520,11 @@ function windows() {
       } catch {}
       move(p.x, p.y);
       emitMouse(0x0001, true); // MOUSEEVENTF_MOVE at exact absolute virtual desktop position
-      await pause(5); // crisp hover hit-test settle
+      await pause(holdMs > 0 ? 95 : 5); // Wait 95ms before power-bar charge so game locks aim guideline cleanly
+      const pressTime = holdMs > 0 ? Math.min(3000, Math.max(40, Math.round(holdMs))) : 10;
       for (let i = 0; i < count; i++) {
         emitMouse(flag, false);
-        await pause(10);
+        await pause(pressTime);
         emitMouse(flag * 2, false);
         if (i + 1 < count) await pause(28);
       }

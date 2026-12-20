@@ -338,6 +338,11 @@ const tool = {
               type: "number",
               description: "Recording length, 1–15 seconds",
             },
+            hold_ms: {
+              type: "integer",
+              description:
+                "Optional stationary press-and-hold duration in ms (40–2500) for click (e.g. QQ 2D Billiards power-bar charge: 240 light, 460 medium, 760 hard).",
+            },
             effect: {
               type: "string",
               enum: effects,
@@ -394,6 +399,11 @@ function validate(steps) {
       (!Number.isInteger(s.seconds) || s.seconds < 1 || s.seconds > 15)
     )
       throw Error("Record 1–15 seconds");
+    if (
+      s.hold_ms != null &&
+      (!Number.isInteger(s.hold_ms) || s.hold_ms < 0 || s.hold_ms > 3000)
+    )
+      throw Error("Invalid hold duration");
     if (
       ["move", "drag", "label", "line", "box", "copy_region"].includes(a) ||
       x != null ||

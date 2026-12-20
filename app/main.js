@@ -133,6 +133,7 @@ const {
   formatShotSummary,
   formatBilliardsTelemetryForLLM,
   solveBestCuePlacement,
+  isSnookerFrame,
 } = require("./lingyu/billiards-engine");
 const {
   detectActiveGame,
@@ -1825,6 +1826,7 @@ async function execute(steps, localOnly, resolveStep) {
           place,
           a === "right_click" ? "right" : "left",
           a === "double_click" ? 2 : 1,
+          a === "click" ? s.hold_ms || 0 : 0,
         );
       };
       if (p && pointerInput) {
@@ -1864,6 +1866,7 @@ async function execute(steps, localOnly, resolveStep) {
           compositor ? last : screen.dipToScreenPoint(last),
           a === "right_click" ? "right" : "left",
           a === "double_click" ? 2 : 1,
+          a === "click" ? s.hold_ms || 0 : 0,
         );
       }
       if (a === "scroll") {
@@ -2053,10 +2056,11 @@ function connect() {
     formatGameDirective,
     billiardsTelemetry: async () => {
       try {
-        const raw = await captureRawBitmapForVision();
+        const raw = await captureRawBitmapForVision(2560);
         if (!raw?.bitmap || !raw.width || !raw.height) return "";
         const analysis = analyzeBilliardsFrame(raw.bitmap, raw.width, raw.height, {});
-        return analysis ? formatBilliardsTelemetryForLLM(analysis, raw.width, raw.height) : "";
+        const title = driver.activeTitle?.() || "";
+        return analysis ? formatBilliardsTelemetryForLLM(analysis, raw.width, raw.height, title) : "";
       } catch {
         return "";
       }
@@ -2721,14 +2725,15 @@ async function executeLingyuSkill(skill) {
   return `已完成「${skill.name}」(${elapsed}ms · 0 Token)`;
 }
 
-async function captureRawBitmapForVision() {
+async function captureRawBitmapForVision(maxDim = 1280) {
   if (winGdi) {
-    const raw = driver.capture(1280);
+    const raw = driver.capture(maxDim);
     if (raw?.bitmap) return { bitmap: raw.bitmap, width: raw.width, height: raw.height };
   }
+  const h = Math.max(720, Math.round((maxDim * 9) / 16));
   const sources = await desktopCapturer.getSources({
     types: ["screen"],
-    thumbnailSize: { width: 1280, height: 720 },
+    thumbnailSize: { width: maxDim, height: h },
   });
   const thumb = sources?.[0]?.thumbnail;
   if (!thumb || thumb.isEmpty()) return null;
@@ -2917,11 +2922,11 @@ function tryLingyuSkillOrCompound(input) {
         const nx = Number(Math.max(0, Math.min(1000, (pt.x / width) * 1000)).toFixed(1));
         const ny = Number(Math.max(0, Math.min(1000, (pt.y / height) * 1000)).toFixed(1));
         if (shot.aimNorm) { shot.aimNorm.x = nx; shot.aimNorm.y = ny; }
-        await act([{ action: "click", x: nx, y: ny }], true);
+        await act([{ action: "move", x: nx, y: ny }], true);
         const elapsed = Math.max(1, Date.now() - t0);
         return `🎱 已向${poolCmd.dir < 0 ? "左" : "右"}微调 0.2° (${elapsed}ms · 0 Token)`;
       }
-      const raw = await captureRawBitmapForVision();
+      const raw = await captureRawBitmapForVision(2560);
       if (!raw?.bitmap) return "🎱 未能读取当前画面。";
       const analysis = analyzeBilliardsFrame(raw.bitmap, raw.width, raw.height, poolCmd.filter || {});
       if (!analysis) return "🎱 未检测到桌球台面（请确保桌球窗口在前台可见）。";
@@ -2932,25 +2937,24 @@ function tryLingyuSkillOrCompound(input) {
         return `🎱 已精准锁死球桌：内框 ${t.tw}×${t.th}px · 球半径 R=${analysis.radius}px · 白球${analysis.cue ? "已定位" : "未见"} · 目标球 ${analysis.targets.length} 颗 (${elapsed}ms · 0 Token)`;
       }
       if (poolCmd.kind === "place") {
+        const snooker = isSnookerFrame(analysis.targets, driver.activeTitle?.() || "");
         const placement = solveBestCuePlacement(
           analysis.table,
           analysis.targets,
           analysis.radius,
           raw.width,
           raw.height,
-          { group: poolCmd.filter?.group || null },
+          {
+            snookerD: snooker,
+            color: snooker ? "red" : null,
+            group: snooker ? null : (poolCmd.filter?.group || null),
+          },
         );
-        if (!placement) return "🎱 未找到无遮挡 0° 直线摆球位，请手动调整或换视角。";
-        if (analysis.cue) {
-          const cx = Number(Math.max(0, Math.min(1000, (analysis.cue.x / raw.width) * 1000)).toFixed(1));
-          const cy = Number(Math.max(0, Math.min(1000, (analysis.cue.y / raw.height) * 1000)).toFixed(1));
-          await act([{ action: "drag", x: cx, y: cy, to_x: placement.placeNorm.x, to_y: placement.placeNorm.y }], true);
-        } else {
-          await act([{ action: "click", x: placement.placeNorm.x, y: placement.placeNorm.y }], true);
-        }
+        if (!placement) return "🎱 未找到无遮挡摆球位，请手动调整或换视角。";
+        await act([{ action: "click", x: placement.placeNorm.x, y: placement.placeNorm.y }], true);
         const elapsed = Math.max(1, Date.now() - t0);
         skillStore.recordZeroTokenHit("灵杆:自由球摆位", elapsed, 2500);
-        return `🎱 已将白球精准摆至 0° 必进位 (${placement.placeNorm.x},${placement.placeNorm.y}) → 直打${placement.pocket.name} (${elapsed}ms · 0 Token)`;
+        return `🎱 已将白球精准摆至${snooker ? "斯诺克D区" : "0°必进"}位 (${placement.placeNorm.x},${placement.placeNorm.y}) → 直打${placement.pocket?.name || "袋口"} (${elapsed}ms · 0 Token)`;
       }
       if (!analysis.cue) return `🎱 已锁定球桌(${analysis.table.tw}×${analysis.table.th})，但未找到白球位置。`;
       if (!analysis.shots.length) return `🎱 已锁定球桌(${analysis.table.tw}×${analysis.table.th})，当前无直接或一库可进方案，建议防球。`;
@@ -2965,20 +2969,18 @@ function tryLingyuSkillOrCompound(input) {
         return `🎱 球桌${analysis.table.tw}×${analysis.table.th} 推荐 (${elapsed}ms)：${top3}`;
       }
 
-      const { aimClick, shootDrag } = computeShootAction(best, analysis.table, raw.width, raw.height, poolCmd.power);
+      const { aimMove, shootHold, holdMs } = computeShootAction(best, analysis.table, raw.width, raw.height, poolCmd.power);
       if (poolCmd.kind === "aim") {
-        await act([aimClick], true);
+        await act([aimMove], true);
         const elapsed = Math.max(1, Date.now() - t0);
         skillStore.recordZeroTokenHit("灵杆:高杠杆瞄准", elapsed, 2500);
         return `🎱 灵杆锁死[${analysis.table.tw}×${analysis.table.th}]：${formatShotSummary(best)} (${elapsed}ms · 0 Token)`;
       }
-      // Shoot mode: lock high-leverage extended Ghost-Ball ray, pause 90ms to settle, then co-linear zero-drift pull-back strike
-      await act([aimClick], true);
-      await delay(90);
-      await act([shootDrag], true);
+      // Shoot mode: QQ 2D Billiards native hover-aim + stationary zero-drift power-bar charge & release
+      await act([shootHold], true);
       const elapsed = Math.max(1, Date.now() - t0);
       skillStore.recordZeroTokenHit("灵杆:精准击球", elapsed, 3000);
-      return `🎱 灵杆击球[${analysis.table.tw}×${analysis.table.th}]：${formatShotSummary(best)} (${elapsed}ms · 0 Token)`;
+      return `🎱 灵杆蓄力出杆[${holdMs}ms]：${formatShotSummary(best)} (${elapsed}ms · 0 Token)`;
     })();
   }
   const wfCmd = parseWorkflowEngineCommand(input);

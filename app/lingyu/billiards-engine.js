@@ -14,12 +14,23 @@ const COLOR_ALIAS = {
   橙: "orange", 橙球: "orange", 橘: "orange", 橘球: "orange",
   绿: "green", 绿球: "green", 绿色: "green",
   棕: "brown", 棕球: "brown", 咖啡: "brown",
+  粉: "pink", 粉球: "pink", 粉色: "pink",
   黑: "black", 黑球: "black", 黑八: "black", 八号: "black", "8号": "black",
+};
+
+const SNOOKER_POINTS = {
+  black: 7,
+  pink: 6,
+  blue: 5,
+  brown: 4,
+  green: 3,
+  yellow: 2,
+  red: 1,
 };
 
 const COLOR_CN = {
   white: "白球",
-  black: "黑八",
+  black: "黑球",
   red: "红球",
   yellow: "黄球",
   blue: "蓝球",
@@ -27,6 +38,7 @@ const COLOR_CN = {
   orange: "橙球",
   green: "绿球",
   brown: "棕球",
+  pink: "粉球",
   other: "目标球",
 };
 
@@ -158,12 +170,12 @@ function refinePocketCenter(bmp, width, height, nomX, nomY, searchR) {
 function detectTableFelt(bmp, width, height) {
   if (!bmp || width < 320 || height < 240) return null;
 
-  // Step 1: Hue histogram across central 76% of screen (lighting-invariant!)
+  // Step 1: Hue histogram across 92% of screen (supports windowed QQ 2D Billiards on 4K displays!)
   const hueBins = new Array(36).fill(null).map(() => ({ count: 0, sr: 0, sg: 0, sb: 0 }));
-  const xStart = (width * 0.12) | 0;
-  const xEnd = (width * 0.88) | 0;
-  const yStart = (height * 0.12) | 0;
-  const yEnd = (height * 0.88) | 0;
+  const xStart = (width * 0.04) | 0;
+  const xEnd = (width * 0.96) | 0;
+  const yStart = (height * 0.04) | 0;
+  const yEnd = (height * 0.96) | 0;
   const step = 6;
 
   for (let y = yStart; y < yEnd; y += step) {
@@ -189,7 +201,7 @@ function detectTableFelt(bmp, width, height) {
     if (c > bestCount) { bestCount = c; bestBin = i; }
   }
   const totalSamples = ((xEnd - xStart) / step) * ((yEnd - yStart) / step);
-  if (bestBin < 0 || bestCount < totalSamples * 0.14) return null;
+  if (bestBin < 0 || bestCount < totalSamples * 0.045) return null;
 
   let sr = 0, sg = 0, sb = 0, cnt = 0;
   for (let i = Math.max(0, bestBin - 1); i <= Math.min(35, bestBin + 1); i++) {
@@ -228,8 +240,8 @@ function detectTableFelt(bmp, width, height) {
     return [bestS, bestE];
   };
 
-  let [y0, y1] = findSpan(rowCounts, height, Math.max(28, (width * 0.14) | 0));
-  let [x0, x1] = findSpan(colCounts, width, Math.max(18, (height * 0.09) | 0));
+  let [y0, y1] = findSpan(rowCounts, height, Math.max(24, (width * 0.08) | 0));
+  let [x0, x1] = findSpan(colCounts, width, Math.max(16, (height * 0.05) | 0));
   if (x0 < 0 || y0 < 0) return null;
 
   // Step 3: 1-pixel precision edge refinement on all 4 rails!
@@ -269,7 +281,7 @@ function detectTableFelt(bmp, width, height) {
 
   const tw = x1 - x0;
   const th = y1 - y0;
-  if (tw < width * 0.32 || th < height * 0.22) return null;
+  if (tw < Math.max(260, width * 0.18) || th < Math.max(130, height * 0.12)) return null;
   const aspect = tw / th;
   if (aspect < 1.35 || aspect > 2.55) return null;
 
@@ -298,8 +310,9 @@ function classifyBallColor(r, g, b, whiteFrac) {
   const max = Math.max(r, g, b);
   const min = Math.min(r, g, b);
   const sat = max - min;
-  if (whiteFrac >= 0.56 || (min >= 175 && sat <= 52)) return "white";
+  if (whiteFrac >= 0.58 || (min >= 185 && sat <= 42)) return "white";
   if (max <= 78 && sat <= 42) return "black";
+  if (r >= 175 && b >= 115 && g >= 95 && r >= g + 22) return "pink";
   if (r >= 145 && g >= 125 && b <= 95) return "yellow";
   if (r >= 165 && g >= 65 && g <= 135 && b <= 80) return "orange";
   if (r >= 135 && g <= 85 && b <= 90) return "red";
@@ -338,7 +351,7 @@ function refineBall1px(bmp, width, height, approxX, approxY, approxR, feltHsv) {
       else { sr += r; sg += g; sb += b; colorPx++; }
     }
   }
-  if (count < 20) return null;
+  if (count < 12) return null;
   const cx = sumX / count;
   const cy = sumY / count;
   // Equivalent circle radius from area A = pi * r^2 -> immune to single-pixel jaggedness!
@@ -390,7 +403,7 @@ function detectBalls(bmp, width, height, table) {
 
   const visited = new Uint8Array(gw * gh);
   const queue = new Int32Array(gw * gh);
-  const minDiam = Math.max(10, tw * 0.016);
+  const minDiam = Math.max(6, tw * 0.0095);
   const maxDiam = Math.max(26, tw * 0.058);
   const balls = [];
 
@@ -442,17 +455,22 @@ function detectBalls(bmp, width, height, table) {
   if (!balls.length) return { cue: null, targets: [], radius: Number((tw * 0.015).toFixed(1)) };
   const radii = balls.map((b) => b.r).sort((a, b) => a - b);
   const medianR = radii[(radii.length / 2) | 0];
+  // Reject non-ball artifacts (stray pocket rims, chalk marks, cue tips) whose radius deviates wildly from medianR
+  const cleanBalls = balls.length >= 3
+    ? balls.filter((b) => b.r >= medianR * 0.58 && b.r <= medianR * 1.55)
+    : balls;
+  const activeBalls = cleanBalls.length ? cleanBalls : balls;
 
   let cueIdx = -1;
   let bestWhite = 0.48;
-  for (let i = 0; i < balls.length; i++) {
-    if (balls[i].color === "white" && balls[i].whiteFrac >= bestWhite) {
-      bestWhite = balls[i].whiteFrac;
+  for (let i = 0; i < activeBalls.length; i++) {
+    if (activeBalls[i].color === "white" && activeBalls[i].whiteFrac >= bestWhite) {
+      bestWhite = activeBalls[i].whiteFrac;
       cueIdx = i;
     }
   }
-  const cue = cueIdx >= 0 ? balls[cueIdx] : null;
-  const targets = balls.filter((_, i) => i !== cueIdx);
+  const cue = cueIdx >= 0 ? activeBalls[cueIdx] : null;
+  const targets = activeBalls.filter((_, i) => i !== cueIdx);
   return { cue, targets, radius: medianR };
 }
 
@@ -656,20 +674,29 @@ function analyzeBilliardsFrame(bmp, width, height, filter = {}) {
 }
 
 /**
- * Build High-Leverage Aim Click + Zero-Drift Co-Linear Pull-Back Strike in 0..1000 space.
+ * Build QQ 2D Billiards Native Hover-Aim + Stationary Charge-and-Release Strike (hold_ms)
+ * PLUS Co-Linear Pull-Back fallback for drag-to-shoot web games.
  */
 function computeShootAction(shot, table, width, height, power = "auto") {
   const ax = shot.aimNorm.x;
   const ay = shot.aimNorm.y;
   let pullPx;
-  if (power === "light") pullPx = Math.max(45, table.tw * 0.065);
-  else if (power === "medium") pullPx = Math.max(95, table.tw * 0.14);
-  else if (power === "hard") pullPx = Math.max(170, table.tw * 0.25);
-  else {
-    // Auto power scales smoothly with total distance & cut angle (thinner cuts need slightly more control)
+  let holdMs;
+  if (power === "light") {
+    pullPx = Math.max(45, table.tw * 0.065);
+    holdMs = 240;
+  } else if (power === "medium") {
+    pullPx = Math.max(95, table.tw * 0.14);
+    holdMs = 460;
+  } else if (power === "hard") {
+    pullPx = Math.max(170, table.tw * 0.25);
+    holdMs = 760;
+  } else {
+    // Auto power scales smoothly with total distance & cut angle (thinner cuts need softer control)
     const totalNorm = (shot.distCG + shot.distTP) / Math.max(1, table.tw);
-    const cutFactor = shot.cutAngleDeg > 35 ? 0.92 : 1.0;
+    const cutFactor = shot.cutAngleDeg > 35 ? 0.90 : 1.0;
     pullPx = Math.max(55, Math.min(table.tw * 0.23, table.tw * (0.072 + totalNorm * 0.11) * cutFactor));
+    holdMs = Math.round(Math.max(250, Math.min(680, (260 + totalNorm * 290) * cutFactor)));
   }
   // Start pull-back co-linearly from aimPt strictly along -cueVec so cue stick NEVER rotates off-angle!
   const endX = Number(
@@ -679,36 +706,87 @@ function computeShootAction(shot, table, width, height, power = "auto") {
     Math.max(5, Math.min(995, ((shot.aimPt.y - shot.cueVec.y * pullPx) / height) * 1000)).toFixed(1),
   );
   return {
+    aimMove: { action: "move", x: ax, y: ay },
     aimClick: { action: "click", x: ax, y: ay },
+    shootHold: { action: "click", x: ax, y: ay, hold_ms: holdMs },
     shootDrag: { action: "drag", x: ax, y: ay, to_x: endX, to_y: endY },
+    holdMs,
   };
 }
 
+function isSnookerFrame(targets = [], windowTitle = "") {
+  if (/斯诺克|snooker/i.test(String(windowTitle || ""))) return true;
+  const redCount = targets.filter((t) => t && t.color === "red").length;
+  return redCount >= 4;
+}
+
 /**
- * Ball-in-Hand (自由球/开球摆球) Optimal 0-Degree Straight-In Placement Solver:
- * Finds an unobstructed, collision-free cue-ball position strictly on the 180-degree
- * straight line behind the easiest target ball -> pocket ray.
+ * Ball-in-Hand (自由球/斯诺克D区摆球) Optimal Placement Solver:
+ * - For 8-Ball: finds an unobstructed 0-degree straight-in cue-ball position behind the easiest target.
+ * - For Snooker D-Zone (snookerD=true): strictly enforces the legal semicircular D-zone
+ *   (x <= baulkLine, dist(p, (baulkX, midY)) <= dRadius) and picks the highest-probability unobstructed shot.
  */
-function solveBestCuePlacement(table, targets, radius, width, height, { group = null, baulkOnly = false } = {}) {
+function solveBestCuePlacement(
+  table,
+  targets,
+  radius,
+  width,
+  height,
+  { group = null, baulkOnly = false, snookerD = false, color = null } = {},
+) {
   if (!table || !Array.isArray(targets) || !targets.length) return null;
   const R = radius;
   const clearance = R * 2.15;
   const pad = R * 1.45;
+  const baulkX = table.x0 + table.tw * 0.206;
+  const midY = (table.y0 + table.y1) * 0.5;
+  const dRadius = table.th * 0.163;
   const minX = table.x0 + pad;
-  const maxX = baulkOnly ? table.x0 + table.tw * 0.27 : table.x1 - pad;
+  const maxX = snookerD ? baulkX : baulkOnly ? table.x0 + table.tw * 0.27 : table.x1 - pad;
   const minY = table.y0 + pad;
   const maxY = table.y1 - pad;
 
+  const isLegalPos = (px, py) => {
+    if (px < minX || px > maxX || py < minY || py > maxY) return false;
+    if (snookerD) {
+      if (px > baulkX - R * 0.15) return false;
+      if (Math.hypot(px - baulkX, py - midY) > Math.max(R, dRadius - R * 0.35)) return false;
+    }
+    for (const o of targets) {
+      if (Math.hypot(o.x - px, o.y - py) < clearance) return false;
+    }
+    return true;
+  };
+
   const pool = targets.filter((t) => {
     if (!t) return false;
+    if (color) return t.color === color;
     if (group === "black") return t.color === "black";
     if (group && t.group !== group) return false;
-    if (!group && t.color === "black" && targets.length > 1) return false;
+    if (!group && !snookerD && t.color === "black" && targets.length > 1) return false;
     return true;
   });
   const candidates = pool.length ? pool : targets;
   let best = null;
 
+  const makeResult = (score, px, py, target, pocket) => ({
+    score,
+    target,
+    pocket,
+    placePx: { x: Number(px.toFixed(1)), y: Number(py.toFixed(1)) },
+    placeNorm: {
+      x: Number(Math.max(0, Math.min(1000, (px / width) * 1000)).toFixed(1)),
+      y: Number(Math.max(0, Math.min(1000, (py / height) * 1000)).toFixed(1)),
+    },
+    targetNorm: target
+      ? {
+          x: Number(Math.max(0, Math.min(1000, (target.x / width) * 1000)).toFixed(1)),
+          y: Number(Math.max(0, Math.min(1000, (target.y / height) * 1000)).toFixed(1)),
+        }
+      : null,
+  });
+
+  // Pass 1: 0-degree straight-in rays (highest priority)
   for (const t of candidates) {
     const others = targets.filter((o) => o !== t);
     for (const pocket of table.pockets) {
@@ -720,39 +798,46 @@ function solveBestCuePlacement(table, targets, radius, width, height, { group = 
       const uy = tpy / distTP;
       if (!isSegmentClear(t.x, t.y, pocket.x, pocket.y, others, R * 2.02)) continue;
 
-      for (const standOffMul of [3.8, 5.2, 6.8]) {
+      for (const standOffMul of [3.8, 5.2, 6.8, 9.5]) {
         const distBack = R * (2.0 + standOffMul);
         const px = t.x - ux * distBack;
         const py = t.y - uy * distBack;
-        if (px < minX || px > maxX || py < minY || py > maxY) continue;
-        // Ensure placed cue ball does not overlap any existing ball
-        let overlaps = false;
-        for (const o of targets) {
-          if (Math.hypot(o.x - px, o.y - py) < clearance) {
-            overlaps = true;
-            break;
-          }
-        }
-        if (overlaps) continue;
+        if (!isLegalPos(px, py)) continue;
         if (!isSegmentClear(px, py, t.x, t.y, others, R * 2.02)) continue;
 
-        // Closer to pocket & comfortable 4-5R stand-off scores highest
         const score = 1000 - distTP * 0.8 - Math.abs(standOffMul - 4.5) * 25;
-        if (!best || score > best.score) {
-          best = {
-            score,
-            target: t,
-            pocket,
-            placePx: { x: Number(px.toFixed(1)), y: Number(py.toFixed(1)) },
-            placeNorm: {
-              x: Number(Math.max(0, Math.min(1000, (px / width) * 1000)).toFixed(1)),
-              y: Number(Math.max(0, Math.min(1000, (py / height) * 1000)).toFixed(1)),
-            },
-            targetNorm: {
-              x: Number(Math.max(0, Math.min(1000, (t.x / width) * 1000)).toFixed(1)),
-              y: Number(Math.max(0, Math.min(1000, (t.y / height) * 1000)).toFixed(1)),
-            },
-          };
+        if (!best || score > best.score) best = makeResult(score, px, py, t, pocket);
+      }
+    }
+  }
+
+  // Pass 2: For Snooker D-zone, evaluate a grid inside the semicircle so we always find the cleanest shot/break spot
+  if (snookerD && !best) {
+    const gridSteps = [
+      [-0.2, 0], [-0.45, 0], [-0.7, 0],
+      [-0.25, -0.45], [-0.25, 0.45],
+      [-0.5, -0.45], [-0.5, 0.45],
+      [-0.2, -0.75], [-0.2, 0.75],
+    ];
+    for (const [fx, fy] of gridSteps) {
+      const px = baulkX + fx * dRadius;
+      const py = midY + fy * dRadius;
+      if (!isLegalPos(px, py)) continue;
+      const hypCue = { x: px, y: py, r: R, color: "white", group: "cue" };
+      const shots = solveBestShots(table, hypCue, candidates, R, color ? { color } : {});
+      if (shots.length) {
+        const top = shots[0];
+        if (!best || top.score > best.score) best = makeResult(top.score, px, py, top.target, top.pocket);
+      }
+    }
+    // Standard Snooker D-zone break fallback if all direct pots are blocked
+    if (!best) {
+      for (const [fx, fy] of [[-0.45, 0.42], [-0.45, -0.42], [-0.5, 0]]) {
+        const px = baulkX + fx * dRadius;
+        const py = midY + fy * dRadius;
+        if (isLegalPos(px, py)) {
+          best = makeResult(10, px, py, candidates[0], table.pockets[2]);
+          break;
         }
       }
     }
@@ -761,65 +846,94 @@ function solveBestCuePlacement(table, targets, radius, width, height, { group = 
 }
 
 /**
- * Format exact 1px optical geometry + Ball-in-Hand placements for Cloud Vision Grandmaster play.
- * Separates Solid (全色), Stripe (花色), and 8-Ball (黑八) so the LLM picks the legal group accurately!
+ * Format exact 1px optical geometry + Ball-in-Hand / Snooker D-Zone placements for Cloud Vision Grandmaster play.
+ * Automatically switches between Snooker (红球+高分彩球+D区) and 8-Ball (全色+花色+黑八+自由球).
  */
-function formatBilliardsTelemetryForLLM(analysis, width, height) {
+function formatBilliardsTelemetryForLLM(analysis, width, height, windowTitle = "") {
   if (!analysis || !analysis.table) return "";
   const { table, cue, targets, radius, shots } = analysis;
+  const snooker = isSnookerFrame(targets, windowTitle);
   const toNx = (x) => Number(Math.max(0, Math.min(1000, (x / width) * 1000)).toFixed(1));
   const toNy = (y) => Number(Math.max(0, Math.min(1000, (y / height) * 1000)).toFixed(1));
 
+  const modeLabel = snooker ? "QQ 2D斯诺克" : "QQ 2D桌球";
   const lines = [
-    `【QQ 2D桌球·1px光学物理精确解算】台面:(${toNx(table.x0)}..${toNx(table.x1)},${toNy(table.y0)}..${toNy(table.y1)}) 球半径:${radius}px 场上目标球:${targets.length}颗`,
+    `【${modeLabel}·1px光学物理精确解算】台面:(${toNx(table.x0)}..${toNx(table.x1)},${toNy(table.y0)}..${toNy(table.y1)}) 球半径:${radius}px 场上目标球:${targets.length}颗`,
   ];
 
   if (cue) {
     lines.push(`白球精确中心: (${toNx(cue.x)}, ${toNy(cue.y)})`);
   } else {
-    lines.push("未检测到台面白球（可能正处于自由球摆球或落袋阶段）。");
+    lines.push(snooker ? "未检测到台面白球（可能正处于D区摆球阶段）。" : "未检测到台面白球（可能正处于自由球摆球阶段）。");
   }
 
   const fmtShot = (tag, s) => {
     if (!s) return null;
     const act = computeShootAction(s, table, width, height, "auto");
     const cName = COLOR_CN[s.target.color] || "球";
+    const pts = snooker && SNOOKER_POINTS[s.target.color] ? `(${SNOOKER_POINTS[s.target.color]}分)` : "";
     const bank = s.bankWall ? `[${s.bankWall}]` : "";
-    return `★ ${tag}: ${cName}→${s.pocket.name}${bank}(进袋率${s.probability}%,切角${s.cutAngleDeg}°) | 精确瞄准点(${s.aimNorm.x},${s.aimNorm.y}) | 幽灵球(${s.ghostNorm.x},${s.ghostNorm.y}) | 同轴拉杆:drag(${act.shootDrag.x},${act.shootDrag.y}->${act.shootDrag.to_x},${act.shootDrag.to_y})`;
+    return `★ ${tag}: ${cName}${pts}→${s.pocket.name}${bank}(进袋率${s.probability}%,切角${s.cutAngleDeg}°) | 精确瞄准点(${s.aimNorm.x},${s.aimNorm.y}) | 原地蓄力出杆: click(${act.shootHold.x},${act.shootHold.y}, hold_ms=${act.holdMs})`;
   };
 
   if (shots && shots.length) {
-    const bestSolid = shots.find((s) => s.target.group === "solid" && s.target.color !== "black");
-    const bestStripe = shots.find((s) => s.target.group === "stripe" && s.target.color !== "black");
-    const bestBlack = shots.find((s) => s.target.color === "black");
-    const bestOverall = shots[0];
     const emitted = new Set();
-    for (const [tag, s] of [
-      ["全色首选", bestSolid],
-      ["花色首选", bestStripe],
-      ["黑八方案", bestBlack],
-      ["全场最高进袋率", bestOverall],
-    ]) {
-      if (s && !emitted.has(s)) {
-        emitted.add(s);
-        lines.push(fmtShot(tag, s));
+    if (snooker) {
+      const redShots = shots.filter((s) => s.target.color === "red");
+      const colorShots = shots
+        .filter((s) => s.target.color !== "red")
+        .sort((a, b) => (b.score + (SNOOKER_POINTS[b.target.color] || 0) * 8) - (a.score + (SNOOKER_POINTS[a.target.color] || 0) * 8));
+      for (const [tag, s] of [
+        ["红球首选", redShots[0]],
+        ["红球备选", redShots[1]],
+        ["彩球高分首选", colorShots[0]],
+        ["彩球备选", colorShots[1]],
+        ["全场最高进袋率", shots[0]],
+      ]) {
+        if (s && !emitted.has(s)) {
+          emitted.add(s);
+          lines.push(fmtShot(tag, s));
+        }
+      }
+    } else {
+      const bestSolid = shots.find((s) => s.target.group === "solid" && s.target.color !== "black");
+      const bestStripe = shots.find((s) => s.target.group === "stripe" && s.target.color !== "black");
+      const bestBlack = shots.find((s) => s.target.color === "black");
+      for (const [tag, s] of [
+        ["全色首选", bestSolid],
+        ["花色首选", bestStripe],
+        ["黑八方案", bestBlack],
+        ["全场最高进袋率", shots[0]],
+      ]) {
+        if (s && !emitted.has(s)) {
+          emitted.add(s);
+          lines.push(fmtShot(tag, s));
+        }
       }
     }
   }
 
-  // Always compute 0-degree Ball-in-Hand optimal placements (full-table & baulk-line)
-  const freeSolid = solveBestCuePlacement(table, targets, radius, width, height, { group: "solid" });
-  const freeStripe = solveBestCuePlacement(table, targets, radius, width, height, { group: "stripe" });
-  const freeAny = freeSolid || freeStripe || solveBestCuePlacement(table, targets, radius, width, height, {});
-  const baulkAny = solveBestCuePlacement(table, targets, radius, width, height, { baulkOnly: true });
+  // Optimal Ball-in-Hand / Snooker D-Zone placement coordinates
+  if (snooker) {
+    const dRed = solveBestCuePlacement(table, targets, radius, width, height, { snookerD: true, color: "red" });
+    const dAny = dRed || solveBestCuePlacement(table, targets, radius, width, height, { snookerD: true });
+    if (dAny) {
+      lines.push(`★ 斯诺克D区摆球最佳坐标: click(${dAny.placeNorm.x},${dAny.placeNorm.y})落位白球 → 瞄准${COLOR_CN[dAny.target?.color] || "目标球"}打${dAny.pocket?.name || "袋口"}`);
+    }
+  } else {
+    const freeSolid = solveBestCuePlacement(table, targets, radius, width, height, { group: "solid" });
+    const freeStripe = solveBestCuePlacement(table, targets, radius, width, height, { group: "stripe" });
+    const freeAny = freeSolid || freeStripe || solveBestCuePlacement(table, targets, radius, width, height, {});
+    const baulkAny = solveBestCuePlacement(table, targets, radius, width, height, { baulkOnly: true });
 
-  const placeParts = [];
-  if (freeSolid) placeParts.push(`全色自由球摆位(${freeSolid.placeNorm.x},${freeSolid.placeNorm.y})直打(${freeSolid.targetNorm.x},${freeSolid.targetNorm.y})→${freeSolid.pocket.name}`);
-  if (freeStripe) placeParts.push(`花色自由球摆位(${freeStripe.placeNorm.x},${freeStripe.placeNorm.y})直打(${freeStripe.targetNorm.x},${freeStripe.targetNorm.y})→${freeStripe.pocket.name}`);
-  if (!placeParts.length && freeAny) placeParts.push(`自由球摆位(${freeAny.placeNorm.x},${freeAny.placeNorm.y})直打(${freeAny.targetNorm.x},${freeAny.targetNorm.y})→${freeAny.pocket.name}`);
-  if (baulkAny) placeParts.push(`开球线内摆位(${baulkAny.placeNorm.x},${baulkAny.placeNorm.y})`);
-  if (placeParts.length) {
-    lines.push(`★ 自由球/摆球0°必进坐标: ${placeParts.join("；")}`);
+    const placeParts = [];
+    if (freeSolid) placeParts.push(`全色自由球 click(${freeSolid.placeNorm.x},${freeSolid.placeNorm.y})直打→${freeSolid.pocket.name}`);
+    if (freeStripe) placeParts.push(`花色自由球 click(${freeStripe.placeNorm.x},${freeStripe.placeNorm.y})直打→${freeStripe.pocket.name}`);
+    if (!placeParts.length && freeAny) placeParts.push(`自由球 click(${freeAny.placeNorm.x},${freeAny.placeNorm.y})直打→${freeAny.pocket.name}`);
+    if (baulkAny) placeParts.push(`开球线内 click(${baulkAny.placeNorm.x},${baulkAny.placeNorm.y})`);
+    if (placeParts.length) {
+      lines.push(`★ 自由球/摆球0°必进坐标: ${placeParts.join("；")}`);
+    }
   }
 
   return lines.join("\n");
@@ -838,11 +952,13 @@ module.exports = {
   detectBalls,
   solveBestShots,
   solveBestCuePlacement,
+  isSnookerFrame,
   analyzeBilliardsFrame,
   computeHighLeverageAimPoint,
   computeShootAction,
   formatShotSummary,
   formatBilliardsTelemetryForLLM,
   COLOR_CN,
+  SNOOKER_POINTS,
   POCKET_NAMES,
 };
