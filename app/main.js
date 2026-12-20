@@ -131,6 +131,8 @@ const {
   analyzeBilliardsFrame,
   computeShootAction,
   formatShotSummary,
+  formatBilliardsTelemetryForLLM,
+  solveBestCuePlacement,
 } = require("./lingyu/billiards-engine");
 const {
   detectActiveGame,
@@ -2049,6 +2051,16 @@ function connect() {
     listMinimized: () => driver.listMinimizedWindows?.() || [],
     detectGame: (text) => detectActiveGame(driver.activeTitle?.() || "", text),
     formatGameDirective,
+    billiardsTelemetry: async () => {
+      try {
+        const raw = await captureRawBitmapForVision();
+        if (!raw?.bitmap || !raw.width || !raw.height) return "";
+        const analysis = analyzeBilliardsFrame(raw.bitmap, raw.width, raw.height, {});
+        return analysis ? formatBilliardsTelemetryForLLM(analysis, raw.width, raw.height) : "";
+      } catch {
+        return "";
+      }
+    },
     numbers: (text) => {
       const command = numberCommand(text, numbers.active, config.language);
       if (command !== undefined) return navigate(command);
@@ -2918,6 +2930,27 @@ function tryLingyuSkillOrCompound(input) {
         const elapsed = Math.max(1, Date.now() - t0);
         skillStore.recordZeroTokenHit("灵杆:球桌校准", elapsed, 2000);
         return `🎱 已精准锁死球桌：内框 ${t.tw}×${t.th}px · 球半径 R=${analysis.radius}px · 白球${analysis.cue ? "已定位" : "未见"} · 目标球 ${analysis.targets.length} 颗 (${elapsed}ms · 0 Token)`;
+      }
+      if (poolCmd.kind === "place") {
+        const placement = solveBestCuePlacement(
+          analysis.table,
+          analysis.targets,
+          analysis.radius,
+          raw.width,
+          raw.height,
+          { group: poolCmd.filter?.group || null },
+        );
+        if (!placement) return "🎱 未找到无遮挡 0° 直线摆球位，请手动调整或换视角。";
+        if (analysis.cue) {
+          const cx = Number(Math.max(0, Math.min(1000, (analysis.cue.x / raw.width) * 1000)).toFixed(1));
+          const cy = Number(Math.max(0, Math.min(1000, (analysis.cue.y / raw.height) * 1000)).toFixed(1));
+          await act([{ action: "drag", x: cx, y: cy, to_x: placement.placeNorm.x, to_y: placement.placeNorm.y }], true);
+        } else {
+          await act([{ action: "click", x: placement.placeNorm.x, y: placement.placeNorm.y }], true);
+        }
+        const elapsed = Math.max(1, Date.now() - t0);
+        skillStore.recordZeroTokenHit("灵杆:自由球摆位", elapsed, 2500);
+        return `🎱 已将白球精准摆至 0° 必进位 (${placement.placeNorm.x},${placement.placeNorm.y}) → 直打${placement.pocket.name} (${elapsed}ms · 0 Token)`;
       }
       if (!analysis.cue) return `🎱 已锁定球桌(${analysis.table.tw}×${analysis.table.th})，但未找到白球位置。`;
       if (!analysis.shots.length) return `🎱 已锁定球桌(${analysis.table.tw}×${analysis.table.th})，当前无直接或一库可进方案，建议防球。`;

@@ -40,7 +40,7 @@ const POCKET_FILTER_MAP = {
 };
 
 const BILLIARDS_CMD_RE =
-  /^(?:帮我|请|给我)?(校准球桌|检测球桌|识别球桌|球桌大小|桌球瞄准|台球瞄准|瞄准|锁死|对准|自动打|打这杆|打一杆|打球|打进|击球|出杆|开打|轻推|轻打|中力打|大力打|重击|大力击球|分析球局|看球局|最佳方案|微调左|往左微调|微调右|往右微调)(?:一下)?(?:\s*(.{0,12}))?[。！.!]?$/;
+  /^(?:帮我|请|给我)?(校准球桌|检测球桌|识别球桌|球桌大小|摆球|放白球|放球|自由球|桌球瞄准|台球瞄准|瞄准|锁死|对准|自动打|打这杆|打一杆|打球|打进|击球|出杆|开打|轻推|轻打|中力打|大力打|重击|大力击球|分析球局|看球局|最佳方案|微调左|往左微调|微调右|往右微调)(?:一下)?(?:\s*(.{0,12}))?[。！.!]?$/;
 
 function parseBilliardsCommand(input) {
   const clean = String(input || "").trim();
@@ -51,6 +51,7 @@ function parseBilliardsCommand(input) {
   const arg = (m[2] || "").trim().replace(/^[的把打进]+/, "").trim();
 
   if (/校准球桌|检测球桌|识别球桌|球桌大小/.test(verb)) return { kind: "calibrate" };
+  if (/摆球|放白球|放球|自由球/.test(verb)) return { kind: "place" };
   if (/微调左|往左微调/.test(verb)) return { kind: "nudge", dir: -1 };
   if (/微调右|往右微调/.test(verb)) return { kind: "nudge", dir: 1 };
   if (/分析球局|看球局|最佳方案/.test(verb)) return { kind: "analyze" };
@@ -683,6 +684,147 @@ function computeShootAction(shot, table, width, height, power = "auto") {
   };
 }
 
+/**
+ * Ball-in-Hand (自由球/开球摆球) Optimal 0-Degree Straight-In Placement Solver:
+ * Finds an unobstructed, collision-free cue-ball position strictly on the 180-degree
+ * straight line behind the easiest target ball -> pocket ray.
+ */
+function solveBestCuePlacement(table, targets, radius, width, height, { group = null, baulkOnly = false } = {}) {
+  if (!table || !Array.isArray(targets) || !targets.length) return null;
+  const R = radius;
+  const clearance = R * 2.15;
+  const pad = R * 1.45;
+  const minX = table.x0 + pad;
+  const maxX = baulkOnly ? table.x0 + table.tw * 0.27 : table.x1 - pad;
+  const minY = table.y0 + pad;
+  const maxY = table.y1 - pad;
+
+  const pool = targets.filter((t) => {
+    if (!t) return false;
+    if (group === "black") return t.color === "black";
+    if (group && t.group !== group) return false;
+    if (!group && t.color === "black" && targets.length > 1) return false;
+    return true;
+  });
+  const candidates = pool.length ? pool : targets;
+  let best = null;
+
+  for (const t of candidates) {
+    const others = targets.filter((o) => o !== t);
+    for (const pocket of table.pockets) {
+      const tpx = pocket.x - t.x;
+      const tpy = pocket.y - t.y;
+      const distTP = Math.hypot(tpx, tpy);
+      if (distTP < R * 1.5) continue;
+      const ux = tpx / distTP;
+      const uy = tpy / distTP;
+      if (!isSegmentClear(t.x, t.y, pocket.x, pocket.y, others, R * 2.02)) continue;
+
+      for (const standOffMul of [3.8, 5.2, 6.8]) {
+        const distBack = R * (2.0 + standOffMul);
+        const px = t.x - ux * distBack;
+        const py = t.y - uy * distBack;
+        if (px < minX || px > maxX || py < minY || py > maxY) continue;
+        // Ensure placed cue ball does not overlap any existing ball
+        let overlaps = false;
+        for (const o of targets) {
+          if (Math.hypot(o.x - px, o.y - py) < clearance) {
+            overlaps = true;
+            break;
+          }
+        }
+        if (overlaps) continue;
+        if (!isSegmentClear(px, py, t.x, t.y, others, R * 2.02)) continue;
+
+        // Closer to pocket & comfortable 4-5R stand-off scores highest
+        const score = 1000 - distTP * 0.8 - Math.abs(standOffMul - 4.5) * 25;
+        if (!best || score > best.score) {
+          best = {
+            score,
+            target: t,
+            pocket,
+            placePx: { x: Number(px.toFixed(1)), y: Number(py.toFixed(1)) },
+            placeNorm: {
+              x: Number(Math.max(0, Math.min(1000, (px / width) * 1000)).toFixed(1)),
+              y: Number(Math.max(0, Math.min(1000, (py / height) * 1000)).toFixed(1)),
+            },
+            targetNorm: {
+              x: Number(Math.max(0, Math.min(1000, (t.x / width) * 1000)).toFixed(1)),
+              y: Number(Math.max(0, Math.min(1000, (t.y / height) * 1000)).toFixed(1)),
+            },
+          };
+        }
+      }
+    }
+  }
+  return best;
+}
+
+/**
+ * Format exact 1px optical geometry + Ball-in-Hand placements for Cloud Vision Grandmaster play.
+ * Separates Solid (全色), Stripe (花色), and 8-Ball (黑八) so the LLM picks the legal group accurately!
+ */
+function formatBilliardsTelemetryForLLM(analysis, width, height) {
+  if (!analysis || !analysis.table) return "";
+  const { table, cue, targets, radius, shots } = analysis;
+  const toNx = (x) => Number(Math.max(0, Math.min(1000, (x / width) * 1000)).toFixed(1));
+  const toNy = (y) => Number(Math.max(0, Math.min(1000, (y / height) * 1000)).toFixed(1));
+
+  const lines = [
+    `【QQ 2D桌球·1px光学物理精确解算】台面:(${toNx(table.x0)}..${toNx(table.x1)},${toNy(table.y0)}..${toNy(table.y1)}) 球半径:${radius}px 场上目标球:${targets.length}颗`,
+  ];
+
+  if (cue) {
+    lines.push(`白球精确中心: (${toNx(cue.x)}, ${toNy(cue.y)})`);
+  } else {
+    lines.push("未检测到台面白球（可能正处于自由球摆球或落袋阶段）。");
+  }
+
+  const fmtShot = (tag, s) => {
+    if (!s) return null;
+    const act = computeShootAction(s, table, width, height, "auto");
+    const cName = COLOR_CN[s.target.color] || "球";
+    const bank = s.bankWall ? `[${s.bankWall}]` : "";
+    return `★ ${tag}: ${cName}→${s.pocket.name}${bank}(进袋率${s.probability}%,切角${s.cutAngleDeg}°) | 精确瞄准点(${s.aimNorm.x},${s.aimNorm.y}) | 幽灵球(${s.ghostNorm.x},${s.ghostNorm.y}) | 同轴拉杆:drag(${act.shootDrag.x},${act.shootDrag.y}->${act.shootDrag.to_x},${act.shootDrag.to_y})`;
+  };
+
+  if (shots && shots.length) {
+    const bestSolid = shots.find((s) => s.target.group === "solid" && s.target.color !== "black");
+    const bestStripe = shots.find((s) => s.target.group === "stripe" && s.target.color !== "black");
+    const bestBlack = shots.find((s) => s.target.color === "black");
+    const bestOverall = shots[0];
+    const emitted = new Set();
+    for (const [tag, s] of [
+      ["全色首选", bestSolid],
+      ["花色首选", bestStripe],
+      ["黑八方案", bestBlack],
+      ["全场最高进袋率", bestOverall],
+    ]) {
+      if (s && !emitted.has(s)) {
+        emitted.add(s);
+        lines.push(fmtShot(tag, s));
+      }
+    }
+  }
+
+  // Always compute 0-degree Ball-in-Hand optimal placements (full-table & baulk-line)
+  const freeSolid = solveBestCuePlacement(table, targets, radius, width, height, { group: "solid" });
+  const freeStripe = solveBestCuePlacement(table, targets, radius, width, height, { group: "stripe" });
+  const freeAny = freeSolid || freeStripe || solveBestCuePlacement(table, targets, radius, width, height, {});
+  const baulkAny = solveBestCuePlacement(table, targets, radius, width, height, { baulkOnly: true });
+
+  const placeParts = [];
+  if (freeSolid) placeParts.push(`全色自由球摆位(${freeSolid.placeNorm.x},${freeSolid.placeNorm.y})直打(${freeSolid.targetNorm.x},${freeSolid.targetNorm.y})→${freeSolid.pocket.name}`);
+  if (freeStripe) placeParts.push(`花色自由球摆位(${freeStripe.placeNorm.x},${freeStripe.placeNorm.y})直打(${freeStripe.targetNorm.x},${freeStripe.targetNorm.y})→${freeStripe.pocket.name}`);
+  if (!placeParts.length && freeAny) placeParts.push(`自由球摆位(${freeAny.placeNorm.x},${freeAny.placeNorm.y})直打(${freeAny.targetNorm.x},${freeAny.targetNorm.y})→${freeAny.pocket.name}`);
+  if (baulkAny) placeParts.push(`开球线内摆位(${baulkAny.placeNorm.x},${baulkAny.placeNorm.y})`);
+  if (placeParts.length) {
+    lines.push(`★ 自由球/摆球0°必进坐标: ${placeParts.join("；")}`);
+  }
+
+  return lines.join("\n");
+}
+
 function formatShotSummary(shot) {
   const cName = COLOR_CN[shot.target.color] || "目标球";
   const grp = shot.target.group === "stripe" ? "(花)" : shot.target.group === "solid" ? "(全)" : "";
@@ -695,10 +837,12 @@ module.exports = {
   detectTableFelt,
   detectBalls,
   solveBestShots,
+  solveBestCuePlacement,
   analyzeBilliardsFrame,
   computeHighLeverageAimPoint,
   computeShootAction,
   formatShotSummary,
+  formatBilliardsTelemetryForLLM,
   COLOR_CN,
   POCKET_NAMES,
 };

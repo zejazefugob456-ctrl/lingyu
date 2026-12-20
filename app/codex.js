@@ -996,11 +996,16 @@ class Subscription {
     const longTask = Boolean((typeof text === "string" && isLongTask(text)) || gameProfile?.continuous);
     if (longTask) this.longTask?.startTask(text);
     const gameDirective = gameProfile ? this.formatGameDirective?.(gameProfile) || "" : "";
+    const billiardsInfo =
+      gameProfile?.id === "billiards" && this.billiardsTelemetry
+        ? await this.billiardsTelemetry().catch(() => "")
+        : "";
     const input = [
       { type: "image", url },
       ...(hint ? [{ type: "text", text: hint, text_elements: [] }] : []),
       ...(semMap ? [{ type: "text", text: semMap, text_elements: [] }] : []),
       ...(gameDirective ? [{ type: "text", text: gameDirective, text_elements: [] }] : []),
+      ...(billiardsInfo ? [{ type: "text", text: billiardsInfo, text_elements: [] }] : []),
       audio
         ? { type: "audio", url: audio }
         : {
@@ -1208,9 +1213,12 @@ class Subscription {
         isCancelled: () => this.current !== active || this.closed,
       });
       if (this.current !== active) return;
-      const [hint, semMap] = await Promise.all([
+      const [hint, semMap, billiardsInfo] = await Promise.all([
         this.observe ? this.observe(imageUrl) : Promise.resolve(""),
         semMapPromise,
+        active.gameProfile?.id === "billiards" && this.billiardsTelemetry
+          ? this.billiardsTelemetry().catch(() => "")
+          : Promise.resolve(""),
       ]);
       if (this.current !== active) return;
       const hash = frameHash(imageUrl);
@@ -1234,6 +1242,7 @@ class Subscription {
             stuck?.directive,
             hint,
             semMap,
+            billiardsInfo,
             active.isCombo && (() => {
               const ph = this.hintCoords?.("出牌");
               const slots = this.cardSlots?.() || "";

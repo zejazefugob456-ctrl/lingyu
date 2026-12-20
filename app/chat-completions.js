@@ -289,9 +289,12 @@ class ChatCompletions {
                 });
           if (i === 0 && url) initialUrl = url;
           if (turn.signal.aborted) return;
-          const [hint, semMap] = await Promise.all([
+          const [hint, semMap, billiardsInfo] = await Promise.all([
             this.observe ? this.observe(url) : Promise.resolve(""),
             semMapPromise,
+            gameProfile?.id === "billiards" && this.billiardsTelemetry
+              ? this.billiardsTelemetry().catch(() => "")
+              : Promise.resolve(""),
           ]);
           if (turn.signal.aborted) return;
           const curHash = typeof url === "string" ? createHash("sha256").update(url).digest("hex") : "";
@@ -323,6 +326,7 @@ class ChatCompletions {
             ...(hint ? [{ type: "text", text: hint }] : []),
             ...(semMap ? [{ type: "text", text: semMap }] : []),
             ...(i === 0 && gameDirective ? [{ type: "text", text: gameDirective }] : []),
+            ...(billiardsInfo ? [{ type: "text", text: billiardsInfo }] : []),
             // Always attach fresh screenshot so the model never asks the user for screenshots
             ...(url ? [{ type: "image_url", image_url: { url } }] : []),
           ];
