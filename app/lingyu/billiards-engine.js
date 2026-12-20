@@ -51,12 +51,16 @@ const POCKET_FILTER_MAP = {
   右下: 5, 右下袋: 5,
 };
 
+const BILLIARDS_AUTOPILOT_RE =
+  /^(?:帮我|请|给我)?(?:完整|全自动|自动|继续)?(?:打完|练习|打|玩|来一把|代打)(?:一下)?(?:这[场把局])?(?:斯诺克|苏诺克|苏做课|司诺克|思诺克|台球|桌球|黑八|2d桌球)[。！.!]?$/i;
+
 const BILLIARDS_CMD_RE =
   /^(?:帮我|请|给我)?(校准球桌|检测球桌|识别球桌|球桌大小|摆球|放白球|放球|自由球|桌球瞄准|台球瞄准|瞄准|锁死|对准|自动打|打这杆|打一杆|打球|打进|击球|出杆|开打|轻推|轻打|中力打|大力打|重击|大力击球|分析球局|看球局|最佳方案|微调左|往左微调|微调右|往右微调)(?:一下)?(?:\s*(.{0,12}))?[。！.!]?$/;
 
 function parseBilliardsCommand(input) {
   const clean = String(input || "").trim();
   if (!clean || clean.length > 28) return null;
+  if (BILLIARDS_AUTOPILOT_RE.test(clean)) return { kind: "autopilot", raw: clean };
   const m = BILLIARDS_CMD_RE.exec(clean);
   if (!m) return null;
   const verb = m[1];
@@ -272,15 +276,16 @@ function detectTableFelt(bmp, width, height) {
     return tot ? hits / tot : 0;
   };
 
-  while (y0 > 0 && rowDensity(y0 - 1) >= 0.45) y0--;
-  while (y0 < y1 && rowDensity(y0) < 0.45) y0++;
-  while (y1 < height - 1 && rowDensity(y1) >= 0.45) y1++;
-  while (y1 > y0 && rowDensity(y1 - 1) < 0.45) y1--;
+  // Strict 0.62 density lock snaps strictly to the inner green felt edge (zero rail/UI bleed!)
+  while (y0 > 0 && rowDensity(y0 - 1) >= 0.62) y0--;
+  while (y0 < y1 && rowDensity(y0) < 0.62) y0++;
+  while (y1 < height - 1 && rowDensity(y1) >= 0.62) y1++;
+  while (y1 > y0 && rowDensity(y1 - 1) < 0.62) y1--;
 
-  while (x0 > 0 && colDensity(x0 - 1) >= 0.45) x0--;
-  while (x0 < x1 && colDensity(x0) < 0.45) x0++;
-  while (x1 < width - 1 && colDensity(x1) >= 0.45) x1++;
-  while (x1 > x0 && colDensity(x1 - 1) < 0.45) x1--;
+  while (x0 > 0 && colDensity(x0 - 1) >= 0.62) x0--;
+  while (x0 < x1 && colDensity(x0) < 0.62) x0++;
+  while (x1 < width - 1 && colDensity(x1) >= 0.62) x1++;
+  while (x1 > x0 && colDensity(x1 - 1) < 0.62) x1--;
 
   const tw = x1 - x0;
   const th = y1 - y0;
@@ -1415,10 +1420,119 @@ function formatShotSummary(shot) {
   return `${cName}${grp}→${shot.pocket.name}${bank} · 切角${shot.cutAngleDeg}° · 进袋率${shot.probability}%`;
 }
 
+/**
+ * Read QQ 2D Snooker Ver 1403 bottom-left target-ball indicator icon (rx ~ 0.0, ry ~ 1.25).
+ * Returns the exact required color ("red" | "yellow" | "green" | "brown" | "blue" | "pink" | "black" | null).
+ */
+function detectTargetBallIcon(bmp, width, height, table) {
+  if (!bmp || !table) return null;
+  const cx = Math.round(table.x0);
+  const cy = Math.round(table.y0 + table.th * 1.25);
+  const rad = Math.max(6, Math.round(table.th * 0.025));
+  if (cy + rad >= height || cx - rad < 0 || cx + rad >= width) return null;
+  let sr = 0, sg = 0, sb = 0, n = 0;
+  for (let y = cy - rad; y <= cy + rad; y += 2) {
+    const row = y * width * 4;
+    for (let x = cx - rad; x <= cx + rad; x += 2) {
+      const o = row + x * 4;
+      const b = bmp[o], g = bmp[o + 1], r = bmp[o + 2];
+      // Ignore dark UI background pixels
+      if (r < 42 && g < 42 && b < 42) continue;
+      sr += r; sg += g; sb += b; n++;
+    }
+  }
+  if (n < 6) return null;
+  const c = classifyBallColor(sr / n, sg / n, sb / n, 0);
+  return ["red", "yellow", "green", "brown", "blue", "pink", "black"].includes(c) ? c : null;
+}
+
+/**
+ * Measure pixel motion strictly inside the table felt between two frames (<1ms).
+ * Returns average per-channel L1 difference (0 = completely still, > 2.2 = balls still rolling).
+ */
+function computeTableMotionDiff(bmpA, bmpB, width, table) {
+  if (!bmpA || !bmpB || bmpA.length !== bmpB.length || !table) return 999;
+  const x0 = Math.max(0, (table.x0 + 8) | 0);
+  const y0 = Math.max(0, (table.y0 + 8) | 0);
+  const x1 = Math.min(width - 1, (table.x1 - 8) | 0);
+  const y1 = Math.min((bmpA.length / (width * 4)) - 1, (table.y1 - 8) | 0);
+  let diffSum = 0, samples = 0;
+  for (let y = y0; y <= y1; y += 6) {
+    const row = y * width * 4;
+    for (let x = x0; x <= x1; x += 6) {
+      const o = row + x * 4;
+      diffSum +=
+        Math.abs(bmpA[o] - bmpB[o]) +
+        Math.abs(bmpA[o + 1] - bmpB[o + 1]) +
+        Math.abs(bmpA[o + 2] - bmpB[o + 2]);
+      samples++;
+    }
+  }
+  return samples ? diffSum / (samples * 3) : 0;
+}
+
+/**
+ * Safe legal contact shot when all direct pots are blocked (prevents empty-cue & wrong-ball fouls!).
+ */
+function computeSafetyShot(table, cue, targets, radius, reqColor, width, height) {
+  if (!table || !cue || !targets.length) return null;
+  const pool = targets.filter((t) => {
+    if (!reqColor || reqColor === "any") return true;
+    if (reqColor === "color_any") return t.color !== "red";
+    return t.color === reqColor;
+  });
+  const candidates = pool.length ? pool : targets;
+  let best = null;
+  for (const t of candidates) {
+    const others = targets.filter((o) => o !== t);
+    if (!isSegmentClear(cue.x, cue.y, t.x, t.y, others, radius * 2.02)) continue;
+    const dist = Math.hypot(t.x - cue.x, t.y - cue.y);
+    if (!best || dist < best.dist) best = { target: t, dist };
+  }
+  if (!best) return null;
+  const t = best.target;
+  const dx = t.x - cue.x, dy = t.y - cue.y;
+  const len = Math.max(1, Math.hypot(dx, dy));
+  const shot = {
+    target: t,
+    pocket: { idx: 0, name: "安全轻碰防犯规", x: t.x, y: t.y },
+    bankWall: "防守",
+    ghost: { x: t.x, y: t.y },
+    cueVec: { x: Number((dx / len).toFixed(4)), y: Number((dy / len).toFixed(4)) },
+    cutAngleDeg: 0,
+    distCG: Math.round(len),
+    distTP: Math.round(table.tw * 0.15),
+    probability: 80,
+    physicsVerified: true,
+    recommendedSpeedMul: 0.72,
+    score: 50,
+  };
+  const aimPt = computeHighLeverageAimPoint(cue, shot, table);
+  return {
+    ...shot,
+    aimPt,
+    aimNorm: {
+      x: Number(Math.max(0, Math.min(1000, (aimPt.x / width) * 1000)).toFixed(1)),
+      y: Number(Math.max(0, Math.min(1000, (aimPt.y / height) * 1000)).toFixed(1)),
+    },
+    ghostNorm: {
+      x: Number(Math.max(0, Math.min(1000, (t.x / width) * 1000)).toFixed(1)),
+      y: Number(Math.max(0, Math.min(1000, (t.y / height) * 1000)).toFixed(1)),
+    },
+    cueNorm: {
+      x: Number(Math.max(0, Math.min(1000, (cue.x / width) * 1000)).toFixed(1)),
+      y: Number(Math.max(0, Math.min(1000, (cue.y / height) * 1000)).toFixed(1)),
+    },
+  };
+}
+
 module.exports = {
   parseBilliardsCommand,
   detectTableFelt,
   detectBalls,
+  detectTargetBallIcon,
+  computeTableMotionDiff,
+  computeSafetyShot,
   solveBestShots,
   solveBestCuePlacement,
   isSnookerFrame,

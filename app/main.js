@@ -136,6 +136,7 @@ const {
   isSnookerFrame,
 } = require("./lingyu/billiards-engine");
 const { BilliardsLearner } = require("./lingyu/billiards-learner");
+const { runBilliardsAutopilot } = require("./lingyu/billiards-autopilot");
 let billiardsLearner = null;
 const getBilliardsLearner = () =>
   (billiardsLearner ??= new BilliardsLearner(path.join(app.getPath("userData"), "billiards-calibration.json")));
@@ -3116,6 +3117,37 @@ function tryLingyuSkillOrCompound(input) {
         await act([{ action: "move", x: nx, y: ny }], true);
         const elapsed = Math.max(1, Date.now() - t0);
         return `🎱 已向${poolCmd.dir < 0 ? "左" : "右"}微调 0.2° (${elapsed}ms · 0 Token)`;
+      }
+      if (poolCmd.kind === "autopilot") {
+        const myEpoch = epoch;
+        const captureHdForBilliards = async () => {
+          try {
+            const url = await media(winGdi || mac ? "frame_hd" : "frame");
+            if (typeof url === "string" && url.startsWith("data:image/")) {
+              const img = nativeImage.createFromDataURL(url);
+              const sz = img.getSize();
+              if (sz.width > 0 && sz.height > 0) {
+                return { bitmap: img.toBitmap(), width: sz.width, height: sz.height };
+              }
+            }
+          } catch {}
+          return captureRawBitmapForVision(1600);
+        };
+        const learner = getBilliardsLearner();
+        const res = await runBilliardsAutopilot({
+          captureFrame: captureHdForBilliards,
+          act: (steps) => act(steps, true),
+          learner,
+          getTitle: () => driver.activeTitle?.() || "2D桌球",
+          onStatus: (msg) => ui("status", msg),
+          isCancelled: () => epoch !== myEpoch || !running,
+          delay,
+          maxShots: 80,
+        });
+        if (res?.handoffToCloud) {
+          return { handoffText: input };
+        }
+        return res?.message || "🎱 斯诺克自动驾驶已完成。";
       }
       const raw = await captureRawBitmapForVision(2560);
       if (!raw?.bitmap) return "🎱 未能读取当前画面。";

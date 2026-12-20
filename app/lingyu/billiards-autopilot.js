@@ -1,0 +1,154 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (c) 2026 Lingyu Contributors (https://github.com/zejazefugob456-ctrl/lingyu)
+// LingCue Zero-Token Pure-Visual QQ 2D Snooker & 8-Ball Autopilot:
+// 100% pure computer-vision + standard mouse input (zero memory reading, zero injection).
+// Bypasses Cloud LLM coordinate hallucination & 4s round-trip latency completely:
+// Capture Chromium HD frame -> wait for balls to stop -> D-zone placement / Opening Break /
+// Bottom-left target-ball icon check + Forward-Physics Verified 1px Shot -> Closed-loop learning!
+
+const {
+  analyzeBilliardsFrame,
+  computeShootAction,
+  solveBestCuePlacement,
+  isSnookerFrame,
+  detectTargetBallIcon,
+  computeTableMotionDiff,
+  computeSafetyShot,
+  COLOR_CN,
+} = require("./billiards-engine");
+
+async function runBilliardsAutopilot({
+  captureFrame,
+  act,
+  learner,
+  getTitle,
+  onStatus,
+  isCancelled,
+  delay,
+  maxShots = 80,
+}) {
+  let shotsFired = 0;
+  let placements = 0;
+  let noTableStreak = 0;
+  let prevBmp = null;
+
+  const firstRaw = await captureFrame();
+  if (!firstRaw?.bitmap) return { handoffToCloud: true, reason: "no_frame" };
+  const firstAnalysis = analyzeBilliardsFrame(firstRaw.bitmap, firstRaw.width, firstRaw.height, {}, learner.getCalibration());
+  if (!firstAnalysis || !firstAnalysis.table) {
+    return { handoffToCloud: true, reason: "no_table_on_screen" };
+  }
+
+  onStatus?.("🎱 灵杆纯视觉自动驾驶已接管（按 Esc 或说「停止」随时退出）");
+
+  for (let cycle = 0; cycle < maxShots * 4; cycle++) {
+    if (isCancelled?.()) {
+      return { done: true, message: `🎱 已停止自动驾驶（共击球 ${shotsFired} 杆 · 进袋 ${learner.hits}/${learner.hits + learner.misses}）` };
+    }
+
+    const raw = await captureFrame();
+    if (!raw?.bitmap) {
+      await delay(300);
+      continue;
+    }
+
+    const cal = learner.getCalibration();
+    const analysis = analyzeBilliardsFrame(raw.bitmap, raw.width, raw.height, {}, cal);
+    if (!analysis || !analysis.table) {
+      if (++noTableStreak >= 6) {
+        return { done: true, message: `🎱 对局已结束或球桌已关闭（共击球 ${shotsFired} 杆 · 进袋 ${learner.hits}/${learner.hits + learner.misses}）` };
+      }
+      await delay(450);
+      continue;
+    }
+    noTableStreak = 0;
+
+    // 1. Motion settling gate: wait until all balls on the felt are completely stationary
+    if (prevBmp && prevBmp.length === raw.bitmap.length) {
+      const motion = computeTableMotionDiff(prevBmp, raw.bitmap, raw.width, analysis.table);
+      if (motion > 1.8) {
+        prevBmp = raw.bitmap;
+        onStatus?.("🎱 等待球体停稳…");
+        await delay(420);
+        continue;
+      }
+    }
+    prevBmp = raw.bitmap;
+
+    const title = getTitle?.() || "2D桌球";
+    const snooker = isSnookerFrame(analysis.targets, title, analysis.redPack);
+    const feedback = learner.observeFrame(analysis, raw.width, raw.height, title, snooker);
+
+    // 2. D-Zone / Ball-in-Hand placement when white cue ball is not yet on the table
+    if (!analysis.cue) {
+      const place = solveBestCuePlacement(
+        analysis.table,
+        analysis.targets,
+        analysis.radius,
+        raw.width,
+        raw.height,
+        { snookerD: snooker, color: snooker ? "red" : null },
+      );
+      if (place) {
+        placements++;
+        onStatus?.(`🎱 ${snooker ? "斯诺克D区" : "自由球"}精准摆位 (${place.placeNorm.x}, ${place.placeNorm.y})…`);
+        await act([
+          { action: "move", x: place.placeNorm.x, y: place.placeNorm.y, effect: "none" },
+          { action: "wait", effect: "none" },
+          { action: "click", x: place.placeNorm.x, y: place.placeNorm.y, effect: "none" },
+        ]);
+        await delay(550);
+        prevBmp = null;
+        continue;
+      }
+      await delay(500);
+      continue;
+    }
+
+    // 3. Determine legally required target ball (prefer real bottom-left UI icon on QQ 2D Snooker!)
+    const iconColor = snooker ? detectTargetBallIcon(raw.bitmap, raw.width, raw.height, analysis.table) : null;
+    const ctx = learner.getTelemetryContext(analysis.targets, snooker);
+    const reqColor = snooker ? (iconColor || ctx.snookerReq?.requiredColor || "red") : null;
+
+    const legalShots = (analysis.shots || []).filter((s) => {
+      if (!snooker) return true;
+      if (reqColor === "red") return s.target.color === "red";
+      if (reqColor === "color_any") return s.target.color !== "red";
+      return s.target.color === reqColor;
+    });
+    const verifiedLegal = legalShots.filter((s) => s.physicsVerified);
+    let chosen = verifiedLegal[0] || legalShots[0] || null;
+    if (!chosen) {
+      chosen = computeSafetyShot(analysis.table, analysis.cue, analysis.targets, analysis.radius, reqColor, raw.width, raw.height);
+    }
+    if (!chosen) {
+      await delay(600);
+      continue;
+    }
+
+    // 4. Execute zero-drift hardware-pinned 1px strike!
+    const actCfg = computeShootAction(chosen, analysis.table, raw.width, raw.height, "auto", cal);
+    shotsFired++;
+    const cName = COLOR_CN[chosen.target.color] || "目标球";
+    const fbTag = feedback?.outcome === "potted" ? "🔥连进! " : "";
+    onStatus?.(
+      `${fbTag}🎱 第${shotsFired}杆 · ${cName}→${chosen.pocket.name}(${chosen.probability}%) · 蓄力${actCfg.holdMs}ms · 校准(${cal.angleBiasDeg >= 0 ? "+" : ""}${cal.angleBiasDeg}°/×${cal.powerScale})`,
+    );
+
+    learner.recordExecutedShot([actCfg.shootHold], chosen);
+    await act([{ ...actCfg.shootHold, effect: "none" }]);
+    prevBmp = null;
+
+    // Wait briefly for balls to start rolling, then loop will monitor motion until completely settled
+    await delay(900);
+    if (shotsFired >= maxShots) {
+      return { done: true, message: `🎱 已连续完成 ${shotsFired} 杆（进袋 ${learner.hits}/${learner.hits + learner.misses}）` };
+    }
+  }
+
+  return { done: true, message: `🎱 自动驾驶结束（共击球 ${shotsFired} 杆 · 摆球 ${placements} 次）` };
+}
+
+module.exports = {
+  runBilliardsAutopilot,
+};
