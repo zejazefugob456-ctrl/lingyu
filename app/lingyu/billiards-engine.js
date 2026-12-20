@@ -974,7 +974,9 @@ function rolloutShotPhysics(table, cue, targets, target, R, angleRad, speedPx) {
             const vn = (a.vx - b.vx) * ux + (a.vy - b.vy) * uy;
             if (vn > 0) {
               const imp = vn * 0.96;
-              a.vx -= imp * ux; a.vy -= imp * uy;
+              // Simulate natural rolling follow-through on the cue ball so in-off scratches on straight-in shots are predicted & avoided!
+              const cueFollow = a.isCue ? 0.20 : 0;
+              a.vx -= imp * ux * (1 - cueFollow); a.vy -= imp * uy * (1 - cueFollow);
               b.vx += imp * ux; b.vy += imp * uy;
             }
           }
@@ -1153,13 +1155,17 @@ function computeShootAction(shot, table, width, height, power = "auto", calibrat
     holdMs = Math.round(700 * powerScale);
   } else {
     // QQ 2D Billiards power-bar monotonic linear ramp is strictly 240ms..780ms (past ~900ms it bounces back down!).
-    // Scale smoothly inside [280ms .. 760ms] using elastic-collision energy 1/cos(cutAngle)!
+    // Scale smoothly inside [280ms .. 740ms]; cap near-straight shots (<12°) gently to prevent follow-through scratches!
     const cutRad = ((shot.cutAngleDeg || 0) * Math.PI) / 180;
     const cosCut = Math.max(0.45, Math.cos(cutRad));
     const effDistNorm = (shot.distCG + shot.distTP / cosCut) / Math.max(1, table.tw);
-    const spdMul = Math.min(1.18, Number(shot.recommendedSpeedMul) || 1.0);
+    const spdMul = Math.min(1.15, Number(shot.recommendedSpeedMul) || 1.0);
     pullPx = Math.max(55, Math.min(table.tw * 0.28, table.tw * (0.08 + effDistNorm * 0.13) * spdMul));
-    holdMs = Math.round(Math.max(280, Math.min(760, (310 + effDistNorm * 235) * spdMul * powerScale)));
+    let rawHold = (300 + effDistNorm * 230) * spdMul * powerScale;
+    if ((shot.cutAngleDeg || 0) < 12 && shot.bankWall !== "开球" && effDistNorm < 0.75) {
+      rawHold = Math.min(rawHold, 440);
+    }
+    holdMs = Math.round(Math.max(280, Math.min(740, rawHold)));
   }
   // Start pull-back co-linearly from aimPt strictly along -cueVec so cue stick NEVER rotates off-angle!
   const endX = Number(

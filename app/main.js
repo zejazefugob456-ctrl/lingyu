@@ -2239,14 +2239,18 @@ function connect() {
           if (reqColor === "color_any") return sh.target.color !== "red";
           return sh.target.color === reqColor;
         });
-        const verifiedLegal = legalShots.filter((sh) => sh.physicsVerified);
-        let bestShot = verifiedLegal[0] || legalShots[0] || null;
-        // CRITICAL: In Snooker, NEVER fall back to an illegal color ball! Play a legal safety touch instead!
+        const verifiedLegal = legalShots.filter(
+          (sh) =>
+            sh.physicsVerified &&
+            (sh.bankWall === "开球" || (sh.cutAngleDeg <= 36 && (sh.robustMargin || 0) >= 4)),
+        );
+        let bestShot = verifiedLegal[0] || null;
+        // CRITICAL: In Snooker, NEVER attack impossible >36° thin cuts or illegal colors! Play legal safety touch instead!
         if (!bestShot && snooker && analysis.cue) {
           bestShot = computeSafetyShot(t, analysis.cue, analysis.targets, analysis.radius, reqColor, width, height);
         }
-        if (!bestShot && !snooker) {
-          bestShot = (analysis.shots || [])[0] || null;
+        if (!bestShot) {
+          bestShot = legalShots.find((sh) => sh.physicsVerified) || legalShots[0] || (!snooker ? (analysis.shots || [])[0] : null) || null;
         }
 
         execSteps = [];

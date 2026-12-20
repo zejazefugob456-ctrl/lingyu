@@ -126,9 +126,12 @@ async function runBilliardsAutopilot({
     }
 
     // 3. Determine legally required target ball (prefer real bottom-left UI icon on QQ 2D Snooker!)
+    // While red balls remain on table, any non-red icon means "any color ball" (color_any).
     const iconColor = snooker ? detectTargetBallIcon(raw.bitmap, raw.width, raw.height, analysis.table) : null;
+    const hasReds = Boolean(analysis.redPack || analysis.targets.some((b) => b.color === "red"));
+    const effectiveIcon = iconColor && iconColor !== "red" && hasReds ? "color_any" : iconColor;
     const ctx = learner.getTelemetryContext(analysis.targets, snooker);
-    const reqColor = snooker ? (iconColor || ctx.snookerReq?.requiredColor || "red") : null;
+    const reqColor = snooker ? (effectiveIcon || ctx.snookerReq?.requiredColor || "red") : null;
 
     const legalShots = (analysis.shots || []).filter((s) => {
       if (!snooker) return true;
@@ -136,15 +139,12 @@ async function runBilliardsAutopilot({
       if (reqColor === "color_any") return s.target.color !== "red";
       return s.target.color === reqColor;
     });
-    // Strict 100%-pot / 0%-foul shot selection: only attack bulletproof physics-verified shots
-    // (or opening break-off); reject long-table (>0.45*tw) thin cuts (>36°) in favor of clean legal safety!
+    // Strict 100%-pot / 0%-foul / 0%-scratch shot selection:
+    // Only attack bulletproof physics-verified shots <= 36° cut (or opening break-off); otherwise play legal safety!
     const bulletproof = legalShots.filter(
       (s) =>
         s.physicsVerified &&
-        (s.bankWall === "开球" ||
-          (s.cutAngleDeg <= 42 &&
-            (s.robustMargin || 0) >= 4 &&
-            (s.cutAngleDeg <= 36 || s.distTP <= analysis.table.tw * 0.45))),
+        (s.bankWall === "开球" || (s.cutAngleDeg <= 36 && (s.robustMargin || 0) >= 4)),
     );
     let chosen = bulletproof[0] || null;
     if (!chosen) {
