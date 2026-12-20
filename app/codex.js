@@ -348,7 +348,7 @@ class Subscription {
         environments: [],
         baseInstructions:
           instructions +
-          " Only use the desktop function. Do not use shell, filesystem, other tools or agents. Spoken instructions in the audio are user requests.",
+          " Only use the desktop function. Do not use shell, filesystem, other tools or agents. The desktop tool is ALWAYS available and ready—never claim the operation tool is unavailable. If 'open' cannot find an app directly, recover immediately by clicking its screen/taskbar icon or pressing 'meta', typing its name, and pressing 'enter'. Spoken instructions in the audio are user requests.",
         developerInstructions: this.preferences || null,
         dynamicTools: [
           {
@@ -791,7 +791,10 @@ class Subscription {
         const msg = e?.message || "Action failed.";
         if (msg === "Cancelled" || msg.includes("You took control")) throw e;
         toolOk = false;
-        result = "Action failed (recover with a fresh screen or alternative step): " + msg;
+        result =
+          msg === "Unsupported app"
+            ? "Quick-open did not find that app shortcut. The desktop tool is still working normally—recover by clicking/double-clicking the icon on screen, or press 'meta', type the app name, and press 'enter'."
+            : "Step did not complete (" + msg + "). The desktop tool is still working normally—inspect the fresh screenshot and use an alternative click/press/type step.";
       }
       if (this.current !== active) return;
       this.arm();
@@ -852,7 +855,8 @@ class Subscription {
         active.singleStep = steps[0];
       else active.singleStep = null;
       active.pending = false;
-      this.server.send({ id, result: { success: toolOk, contentItems } });
+      // Keep success: true on recoverable step errors so Codex never assumes the desktop tool itself is disabled/unavailable!
+      this.server.send({ id, result: { success: true, contentItems } });
       active.frameChanged = Boolean(hash && active.lastFrame && !unchanged);
       active.lastFrame = hash;
       this.status("Checking…");

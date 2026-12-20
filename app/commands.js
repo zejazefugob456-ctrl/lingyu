@@ -45,6 +45,12 @@ const aliases = {
   "谷歌浏览器": "chrome", "chrome浏览器": "chrome", "edge浏览器": "edge",
   "文件": "files", "资源管理器": "files", "文件资源管理器": "files",
   "日历": "calendar", "邮件": "mail", "相机": "camera",
+  "百度": "https://www.baidu.com", "知乎": "https://www.zhihu.com",
+  "淘宝": "https://www.taobao.com", "京东": "https://www.jd.com",
+  "微博": "https://weibo.com", "小红书": "https://www.xiaohongshu.com",
+  "豆瓣": "https://www.douban.com", "github": "https://github.com",
+  "谷歌": "https://www.google.com", "google": "https://www.google.com",
+  "youtube": "https://www.youtube.com", "油管": "https://www.youtube.com",
 };
 // "Chrome", "Google Chrome.app" and "Safari" mean listed programs.
 function appName(text) {
@@ -171,7 +177,7 @@ function local(input, language, platform = process.platform) {
       rawT = rawT.replace(/^(?:桌面[上里]?的?|那个|这个)+/, "").trim();
       if (rawT && (rawT === "控制面板" || rawT === "控制面板应用" || !/(?:的|里面|中|里)/.test(rawT))) {
         const target = appName(rawT.replace(/(?:文件夹|文档|文件|压缩包|图片|软件|应用|程序|图标)+$/, "").trim());
-        if (!desktopOnly && appNames.includes(target)) return { action: "open", text: target };
+        if (!desktopOnly && (appNames.includes(target) || /^https?:\/\/[^\s]+$/i.test(target))) return { action: "open", text: target };
         const found = findInstalledApp(target || rawT, { desktopOnly });
         if (found) return { action: "open", text: found.name };
       }
@@ -354,7 +360,9 @@ function validate(steps) {
       throw Error("Invalid text");
     if (a === "open") {
       const name = appName(s.text);
-      if (appNames.includes(name)) {
+      if (/^https?:\/\/[^\s]+$/i.test(name)) {
+        s.text = name;
+      } else if (appNames.includes(name)) {
         s.text = name;
       } else {
         const found = findInstalledApp(s.text);
