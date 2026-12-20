@@ -1267,11 +1267,13 @@ function computeShootAction(shot, table, width, height, power = "auto", calibrat
     const effDistNorm = (shot.distCG + shot.distTP / cosCut) / Math.max(1, table.tw);
     const spdMul = Math.min(1.18, Number(shot.recommendedSpeedMul) || 1.0);
     pullPx = Math.max(55, Math.min(table.tw * 0.28, table.tw * (0.08 + effDistNorm * 0.13) * spdMul));
-    let rawHold = (420 + effDistNorm * 270) * spdMul * powerScale;
+    let rawHold = (420 + effDistNorm * 245) * spdMul * powerScale;
     if ((shot.cutAngleDeg || 0) < 12 && shot.bankWall !== "开球" && effDistNorm < 0.70) {
       rawHold = Math.min(rawHold, 530);
     }
-    holdMs = Math.round(Math.max(420, Math.min(760, rawHold)));
+    // Live PocketRPG sweet-spot cap: 680ms max on pot shots prevents high-speed jaw rattle-outs!
+    const maxHold = shot.bankWall === "防守" || shot.bankWall === "开球" ? 720 : 680;
+    holdMs = Math.round(Math.max(420, Math.min(maxHold, rawHold)));
   }
   // Start pull-back co-linearly from aimPt strictly along -cueVec so cue stick NEVER rotates off-angle!
   const endX = Number(
