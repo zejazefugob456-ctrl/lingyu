@@ -365,26 +365,23 @@ async function runBilliardsAutopilot({
       return s.target.color === reqColor;
     });
 
-    // Tiered Must-Win Attack Selection (all candidates already passed 0.75x/1.30x + ±1.2° zero-scratch & zero-foul physics guard!):
-    // Tier 1: Ultra-high margin (<=34°, margin>=5) with 2-Ply positional play priority
-    // Tier 2: High-confidence verified pot (<=38°, margin>=3, prob>=82%) so we NEVER pass up clean pots to play pointless safeties!
+    // Aggressive-yet-Safe Must-Win Shot Selection:
+    // T1: Any physics-verified zero-scratch/zero-foul pot <= 38° (straightest & highest margin first — NEVER pass up 5°/21° easy pots!)
+    // T2: Clean unobstructed geometric pot <= 32° with wide real pocket-mouth window (feasibleArcDeg >= 1.2°)
+    // T3: Controlled soft safety / escape ONLY when NO clean pot exists!
     const tier1 = legalShots.filter(
       (s) =>
         s.physicsVerified &&
-        (s.bankWall === "开球" ||
-          (s.cutAngleDeg <= 34 &&
-            (s.distCG >= 85 || (s.distCG >= 48 ? s.cutAngleDeg <= 24 : s.cutAngleDeg <= 12)) &&
-            (s.robustMargin || 0) >= 5)),
+        (s.bankWall === "开球" || s.cutAngleDeg <= 38),
     );
     const tier2 = tier1.length
       ? []
       : legalShots.filter(
           (s) =>
-            s.physicsVerified &&
-            s.cutAngleDeg <= 36 &&
-            (s.distCG >= 75 || s.cutAngleDeg <= 22) &&
-            (s.robustMargin || 0) >= 3 &&
-            (s.probability || 0) >= 76,
+            !s.bankWall &&
+            s.cutAngleDeg <= 32 &&
+            (s.feasibleArcDeg || 0) >= 1.2 &&
+            (s.probability || 0) >= 72,
         );
     let chosen = tier1[0] || tier2[0] || null;
     if (!chosen) {
