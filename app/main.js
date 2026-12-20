@@ -1335,7 +1335,7 @@ async function takeMedia(kind, arg) {
   if (driver.gnome && kind === "record") shared();
   if (winGdi && kind !== "record") {
     const isHd = kind === "frame_hd";
-    const raw = driver.capture(kind === "crop" ? 0 : isHd ? 1600 : 1280);
+    const raw = driver.capture(kind === "crop" ? 0 : isHd ? 1600 : 1080);
     const { width, height } = raw;
     let bmp = raw.bitmap;
     if (isHd) {
@@ -1351,7 +1351,7 @@ async function takeMedia(kind, arg) {
       const h = Math.max(1, Math.min(height - y, Math.floor((height * arg.h) / 1000)));
       return img.crop({ x, y, width: w, height: h }).toDataURL();
     }
-    const dataUrl = "data:image/jpeg;base64," + img.toJPEG(isHd ? 78 : 72).toString("base64");
+    const dataUrl = "data:image/jpeg;base64," + img.toJPEG(isHd ? 76 : 64).toString("base64");
     actionCache?.setFrame(dataUrl, raw.bitmap, width, height);
     return dataUrl;
   }
@@ -1370,9 +1370,9 @@ async function takeMedia(kind, arg) {
         })
         .toDataURL();
     }
-    if (Math.max(width, height) > 1440)
-      img = img.resize(width >= height ? { width: 1440 } : { height: 1440 });
-    return "data:image/jpeg;base64," + img.toJPEG(78).toString("base64");
+    if (Math.max(width, height) > 1280)
+      img = img.resize(width >= height ? { width: 1280 } : { height: 1280 });
+    return "data:image/jpeg;base64," + img.toJPEG(68).toString("base64");
   }
   return new Promise((resolve, reject) => {
     const id = ++requestId;
@@ -1740,7 +1740,7 @@ async function execute(steps, localOnly, resolveStep) {
     }
     if (a === "open") {
       await openProgram(s.text);
-      if (!localOnly) await delay(60);
+      if (!localOnly) await delay(20);
       await verify();
       if (guard.unverified) break;
       continue;
@@ -1798,7 +1798,7 @@ async function execute(steps, localOnly, resolveStep) {
         await driver.move(compositor ? last : screen.dipToScreenPoint(last));
         if (frames > 1) await delay(12);
       }
-      if (a.includes("click")) await delay(15);
+      if (a.includes("click")) await delay(10);
       if (a.includes("click")) await check();
     }
     if (!ownPointer && pointerInput) {
@@ -1872,7 +1872,7 @@ async function execute(steps, localOnly, resolveStep) {
       }
     }
     if (a === "type") guard.wrote(s.text);
-    if (!localOnly) await delay(config.slow ? 250 : 55);
+    if (!localOnly) await delay(config.slow ? 220 : 35);
     await verify();
     if (guard.unverified) break;
   }
@@ -1940,7 +1940,7 @@ function connect() {
     preferences: [
       languageInstructions(config.language),
       playground.persona().prompt,
-      builtinRules(config.language, process.platform === "win32" ? installedAppSummary(75) : ""),
+      builtinRules(config.language, process.platform === "win32" ? installedAppSummary(45) : ""),
       config.preferences,
     ]
       .filter(Boolean)
@@ -1958,9 +1958,14 @@ function connect() {
     fastOcrClick: (text) => tryDirectOcrClick(text),
     preScanSemantic: () => semanticRadar.preScan(),
     semanticScan: (force = false) => semanticRadar.scan(force),
-    semanticMap: async (force = false) => {
-      const snap = await semanticRadar.scan(force, 1500);
-      return formatSemanticMapForLLM(snap);
+    semanticMap: async (force = false, maxWaitMs = 45) => {
+      // Never block cloud requests on slow UIA trees: race live scan against tight 45ms budget
+      const scanPromise = semanticRadar.scan(force, 1800).then((snap) => formatSemanticMapForLLM(snap)).catch(() => "");
+      if (!maxWaitMs) return scanPromise;
+      return Promise.race([
+        scanPromise,
+        new Promise((r) => setTimeout(() => r(""), maxWaitMs)),
+      ]);
     },
     semanticAnchorAt: (nx, ny) => semanticRadar.anchorAt(nx, ny),
     longTask: longTaskManager,

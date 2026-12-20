@@ -511,7 +511,7 @@ class Subscription {
       this.status("Transcribing locally…");
       const ps = this._preShot;
       this._preShot = null;
-      localShotPromise = (ps && performance.now() - ps.at < 320)
+      localShotPromise = (ps && performance.now() - ps.at < 900)
         ? ps.promise
         : this.frame().catch(() => "");
       text = await this.speech.transcript(
@@ -713,12 +713,13 @@ class Subscription {
     }
     this.status("Looking…");
     const isCardCmd = isCardCommand(text);
+    const semMapPromise = !isCardCmd && this.semanticMap ? this.semanticMap(false, 45).catch(() => "") : Promise.resolve("");
     const url = (isCardCmd ? await this.frame(false, true).catch(() => "") : "") || prefetchedUrl || (localShotPromise ? await localShotPromise : "") || (await this.frame());
     if (this.closed || g !== this.generation) return;
     this.status("Thinking…");
     const [hint, semMap] = await Promise.all([
       this.observe ? this.observe(url) : Promise.resolve(""),
-      !isCardCmd && this.semanticMap ? this.semanticMap(false).catch(() => "") : Promise.resolve(""),
+      semMapPromise,
     ]);
     if (this.closed || g !== this.generation) return;
     const playHint = isCardCmd ? this.hintCoords?.("出牌") : null;
@@ -878,11 +879,12 @@ class Subscription {
       }
       if (this.current !== active) return;
       this.arm();
+      const semMapPromise = !active.isCombo && this.semanticMap ? this.semanticMap(true, 45).catch(() => "") : Promise.resolve("");
       let imageUrl = ""; try { imageUrl = await this.frame(false, !!active.isCombo); } catch {}
       if (this.current !== active) return;
       const [hint, semMap] = await Promise.all([
         this.observe ? this.observe(imageUrl) : Promise.resolve(""),
-        !active.isCombo && this.semanticMap ? this.semanticMap(true).catch(() => "") : Promise.resolve(""),
+        semMapPromise,
       ]);
       if (this.current !== active) return;
       const hash = frameHash(imageUrl);
@@ -970,8 +972,8 @@ class Subscription {
         throw Error("ChatGPT ended the turn during an action.");
       this.current = null;
       this.turns = (this.turns || 0) + 1;
-      if (this.turns >= 16 && !this.queue.length && !this.closed && !this.asking)
-        this._openThread().catch(() => { this.turns = 12; });
+      if (this.turns >= 10 && !this.queue.length && !this.closed && !this.asking)
+        this._openThread().catch(() => { this.turns = 8; });
       if (this.queue.length && !this.closed) {
         const next = this.queue.shift();
         this._runAsk(next.text, next.url, next.pending, this.generation);

@@ -8,7 +8,7 @@ const { google, router } = require("./gemini-wire");
 const { liveModels } = require("./providers");
 
 const jpeg = "data:image/jpeg;base64,";
-const frameInterval = 1000;
+const frameInterval = 650;
 
 // Before the socket opens, a transport error says nothing about the API key.
 // Match only known codes. The error text can contain a credential or URL.

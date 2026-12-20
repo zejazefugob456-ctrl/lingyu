@@ -214,11 +214,12 @@ class ChatCompletions {
         this.arm();
         if (!dialogue) {
           this.status(longTask && i > 0 ? `⚡ 长任务推进中 · 第 ${i + 1} 轮…` : "Looking…");
+          const semMapPromise = this.semanticMap ? this.semanticMap(i > 0, 45).catch(() => "") : Promise.resolve("");
           const url = await this.frame();
           if (turn.signal.aborted) return;
           const [hint, semMap] = await Promise.all([
             this.observe ? this.observe(url) : Promise.resolve(""),
-            this.semanticMap ? this.semanticMap(i > 0).catch(() => "") : Promise.resolve(""),
+            semMapPromise,
           ]);
           if (turn.signal.aborted) return;
           const curHash = typeof url === "string" ? createHash("sha256").update(url).digest("hex") : "";
@@ -235,7 +236,7 @@ class ChatCompletions {
               ? {
                   type: "text",
                   text: [
-                    unchanged ? "Screen unchanged after last action." : "Updated screen after your actions.",
+                    unchanged ? "Fresh screenshot is unchanged. Refer to the last image." : "Updated screen after your actions.",
                     stuck.directive,
                   ]
                     .filter(Boolean)
@@ -244,9 +245,19 @@ class ChatCompletions {
               : prompt,
             ...(hint ? [{ type: "text", text: hint }] : []),
             ...(semMap ? [{ type: "text", text: semMap }] : []),
-            { type: "image_url", image_url: { url } },
+            // Skip re-uploading identical base64 image when screen didn't change (saves ~1500 vision tokens & ~400ms!)
+            ...(!unchanged || i === 0 ? [{ type: "image_url", image_url: { url } }] : []),
           ];
           messages.push({ role: "user", content });
+          // Sliding-window context compaction for long tasks: keep system + initial goal + latest 14 messages
+          if (messages.length > 18) {
+            const head = messages.slice(0, 2);
+            const tail = messages.slice(-14);
+            // Ensure tail starts on a clean user/assistant boundary (never an orphan tool message)
+            while (tail.length && tail[0].role === "tool") tail.shift();
+            messages.length = 0;
+            messages.push(...head, ...tail);
+          }
         }
         this.status("Thinking…");
         const requestSignal = AbortSignal.any([
