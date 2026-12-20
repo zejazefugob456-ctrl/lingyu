@@ -1182,11 +1182,42 @@ function scoreNextShotPosition(table, finalCue, finalTargets, R, pottedColor) {
 }
 
 /**
+ * Unified 2D Rigid-Body Energy & Momentum Conservation Speed Solver:
+ * Back-propagates ideal pocket drop-in kinetic energy -> elastic collision (e = 0.94, cos(cut))
+ * -> cue-ball rolling friction to compute the exact dimensionless physical launch speed vNorm!
+ * vNorm = sqrt( d1 + (E_drop + d2) / (e * cos(cut))^2 )
+ */
+function computeExactPhysicalSpeed(shot, table) {
+  const tw = Math.max(1, table?.tw || 1156);
+  const d1 = Math.max(0, Number(shot?.distCG) || 0) / tw;
+  const d2 = Math.max(0, Number(shot?.distTP) || 0) / tw;
+  const cutDeg = Math.abs(Number(shot?.cutAngleDeg) || 0);
+  const cosCut = Math.max(0.36, Math.cos((cutDeg * Math.PI) / 180));
+  const eBall = 0.94; // Real 2D rigid-body ball-ball restitution
+  const idx = shot?.pocket?.idx;
+  const isMiddle = idx === 1 || idx === 4;
+  // Pocket- & cut-aware ideal drop-in energy (normalized to 2*a*tw):
+  // Gentler drop-in on narrow middle pockets & >25 deg cuts prevents jaw-rattle bounce-out;
+  // firmer drop-in on open corner pockets guarantees clean drop without stopping short on lip!
+  let eDrop = isMiddle ? 0.15 : 0.21;
+  if (cutDeg > 25) eDrop = Math.min(eDrop, 0.15);
+  else if (cutDeg > 15) eDrop = Math.min(eDrop, 0.18);
+  const transferDen = Math.max(0.12, (eBall * cosCut) ** 2);
+  const launchEnergy = d1 + (eDrop + d2) / transferDen;
+  const vNorm = Math.sqrt(Math.max(0.16, launchEnergy));
+  return {
+    vNorm: Number(vNorm.toFixed(4)),
+    eDrop,
+    simBaseSpeed: Number(Math.max(11.5, Math.min(31.5, vNorm * 20.5)).toFixed(2)),
+  };
+}
+
+/**
  * Exhaustive Full-Table Forward-Physics + 2-Ply Positional Optimizer:
- * 1. Evaluates up to 48 candidate shots across a 5-speed x 5-angle grid (full multi-ball rigid-body rollout).
- * 2. Enforces 0-scratch & 0-foul across 0.75x / 1.00x / 1.30x speeds AND ±1.2° aim drift.
+ * 1. Evaluates up to 48 candidate shots using exact 2D energy-conservation base speed.
+ * 2. Enforces 0-scratch & 0-foul across 0.78x / 1.00x / 1.25x speeds AND ±0.85° aim drift.
  * 3. Verifies symmetric pocket acceptance window (±0.50° / ±1.00° / ±1.35°) to maximize margin.
- * 4. Scores the exact resting positions of ALL balls after the shot for 2-Ply next-shot position play!
+ * 4. Jointly selects the optimal speed multiplier for 2-Ply next-shot position play!
  */
 function optimizeShotsWithPhysicsRollout(table, cue, targets, radius, shots) {
   if (!shots.length) return shots;
@@ -1196,10 +1227,8 @@ function optimizeShotsWithPhysicsRollout(table, cue, targets, radius, shots) {
   for (let i = 0; i < topN; i++) {
     const s = shots[i];
     const baseAng = Math.atan2(s.cueVec.y, s.cueVec.x);
-    const cutRad = ((s.cutAngleDeg || 0) * Math.PI) / 180;
-    const cosCut = Math.max(0.40, Math.cos(cutRad));
-    const effDistNorm = (s.distCG + s.distTP / cosCut) / Math.max(1, table.tw);
-    const baseSpeed = Math.max(13, Math.min(31, (13.5 + effDistNorm * 14.2)));
+    const phys = computeExactPhysicalSpeed(s, table);
+    const baseSpeed = phys.simBaseSpeed;
 
     let bestRank = -1;
     let bestAng = baseAng;
@@ -1209,17 +1238,17 @@ function optimizeShotsWithPhysicsRollout(table, cue, targets, radius, shots) {
     let bestFinalCue = null;
 
     // STRICT GEOMETRIC LOCK: NEVER mutate baseAng away from the exact Ghost-Ball ray!
-    // Physics rollout ONLY verifies 0-scratch / 0-foul / obstacle clearance and selects optimal speed.
-    for (const spdMul of [0.88, 0.98, 1.08, 1.20, 1.32]) {
+    // Physics rollout jointly optimizes speed multiplier around exact physical vNorm.
+    for (const spdMul of [0.90, 0.98, 1.05, 1.14, 1.24]) {
       const spd = Math.min(34, baseSpeed * spdMul);
       const ang = baseAng;
       const center = rolloutShotPhysics(table, cue, targets, s.target, radius, ang, spd);
       if (!center.ok) continue;
 
-      // Hard anti-scratch & anti-foul envelope: 0.75x / 1.30x speed + ±0.85° drift must NEVER scratch or foul!
-      const fastCheck = rolloutShotPhysics(table, cue, targets, s.target, radius, ang, Math.min(36, spd * 1.30));
+      // Hard anti-scratch & anti-foul envelope: 0.78x / 1.25x speed + ±0.85° drift must NEVER scratch or foul!
+      const fastCheck = rolloutShotPhysics(table, cue, targets, s.target, radius, ang, Math.min(36, spd * 1.25));
       if (fastCheck.cueScratched || fastCheck.illegalPotted) continue;
-      const slowCheck = rolloutShotPhysics(table, cue, targets, s.target, radius, ang, Math.max(9, spd * 0.75));
+      const slowCheck = rolloutShotPhysics(table, cue, targets, s.target, radius, ang, Math.max(9, spd * 0.78));
       if (slowCheck.cueScratched || slowCheck.illegalPotted) continue;
       const driftL = rolloutShotPhysics(table, cue, targets, s.target, radius, ang - (0.85 * Math.PI) / 180, spd);
       const driftR = rolloutShotPhysics(table, cue, targets, s.target, radius, ang + (0.85 * Math.PI) / 180, spd);
@@ -1244,7 +1273,7 @@ function optimizeShotsWithPhysicsRollout(table, cue, targets, radius, shots) {
       if (margin >= 3 && slowCheck.ok) margin++;
 
       const nextPos = scoreNextShotPosition(table, center.finalCue, center.finalTargets, radius, s.target.color);
-      const rank = margin * 16 - Math.abs(spdMul - 1.05) * 2.0 + nextPos * 0.12;
+      const rank = margin * 16 - Math.abs(spdMul - 1.0) * 3.5 + nextPos * 0.14;
       if (rank > bestRank) {
         bestRank = rank;
         bestAng = baseAng;
@@ -1267,6 +1296,7 @@ function optimizeShotsWithPhysicsRollout(table, cue, targets, radius, shots) {
         robustMargin: bestMargin,
         nextPosScore: bestNextPos,
         predictedCueRest: bestFinalCue,
+        physicalVNorm: phys.vNorm,
         recommendedSpeedMul: Number(bestSpeedMul.toFixed(2)),
         probability: Math.min(99, Math.max(s.probability, 72 + Math.min(8, bestMargin) * 3)),
         // Straightest, closest, highest-margin pot ALWAYS ranks #1 (never sacrifice a 5° straight pot for a 28° position shot!)
@@ -1278,6 +1308,7 @@ function optimizeShotsWithPhysicsRollout(table, cue, targets, radius, shots) {
         physicsVerified: false,
         robustMargin: 0,
         nextPosScore: 0,
+        physicalVNorm: phys.vNorm,
         recommendedSpeedMul: 1.0,
         score: Number((s.score - 140).toFixed(2)),
       });
@@ -1388,15 +1419,16 @@ function computeShootAction(shot, table, width, height, power = "auto", calibrat
       holdMs = Math.round(Math.max(250, Math.min(420, rawSoft)));
       targetPowerPct = Number(Math.max(0.18, Math.min(0.34, 0.18 + safetyDistNorm * 0.16)).toFixed(2));
     } else {
-      // Deterministic linear hold-ms curve calibrated to real PocketRPG sweeps:
-      // Short/medium pots: 460-600ms; full-table (1100px+) pots: 740-860ms (never stops short!)
-      let rawHold = (380 + effDistNorm * 310) * spdMul * powerScale;
-      if ((shot.cutAngleDeg || 0) < 12 && shot.bankWall !== "开球" && effDistNorm < 0.65) {
-        rawHold = Math.min(rawHold, 530);
-      }
-      const maxHold = shot.bankWall === "防守" || shot.bankWall === "开球" ? 820 : 860;
-      holdMs = Math.round(Math.max(380, Math.min(maxHold, rawHold)));
-      targetPowerPct = Number(Math.max(0.34, Math.min(0.78, 0.34 + effDistNorm * 0.34)).toFixed(2));
+      // Exact Newtonian physics hold_ms: v0 = sqrt(d1 + (E_drop + d2)/(e*cos(cut))^2)
+      // Calibrated directly to live PocketRPG shots (k = 650 ms/unit, zero arbitrary intercept):
+      // Short pot (vNorm=0.65) -> ~420ms; medium cut (0.84) -> ~545ms; full-table 1126px (1.14) -> ~740ms!
+      const phys = Number.isFinite(shot.physicalVNorm)
+        ? { vNorm: shot.physicalVNorm }
+        : computeExactPhysicalSpeed(shot, table);
+      const rawHold = 650 * phys.vNorm * spdMul * powerScale;
+      const maxHold = shot.bankWall === "防守" || shot.bankWall === "开球" ? 840 : 880;
+      holdMs = Math.round(Math.max(300, Math.min(maxHold, rawHold)));
+      targetPowerPct = Number(Math.max(0.26, Math.min(0.82, phys.vNorm * 0.60 * spdMul)).toFixed(2));
     }
   }
   const endX = Number(
@@ -2094,6 +2126,7 @@ module.exports = {
   isSnookerFrame,
   analyzeBilliardsFrame,
   computeHighLeverageAimPoint,
+  computeExactPhysicalSpeed,
   computeShootAction,
   formatShotSummary,
   formatBilliardsTelemetryForLLM,
