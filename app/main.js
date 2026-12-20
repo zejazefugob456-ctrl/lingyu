@@ -2123,9 +2123,17 @@ function connect() {
       activeGameRef = null;
     },
     billiardsTelemetry: async () => {
-      const diagPath = path.join(app.getPath("userData"), "billiards-live-diag.json");
+      const diagPath = path.join(app.getPath("userData"), "billiards-live-diag.jsonl");
       const writeDiag = (obj) => {
-        try { fs.writeFileSync(diagPath, JSON.stringify({ at: new Date().toISOString(), ...obj }, null, 2)); } catch {}
+        try {
+          const line = JSON.stringify({ at: new Date().toISOString(), ...obj });
+          let lines = [];
+          if (fs.existsSync(diagPath)) {
+            lines = fs.readFileSync(diagPath, "utf8").split(/\r?\n/).filter(Boolean).slice(-29);
+          }
+          lines.push(line);
+          fs.writeFileSync(diagPath, lines.join("\n") + "\n", "utf8");
+        } catch {}
       };
       try {
         const raw = await captureRawBitmapForVision(2560);
@@ -2152,7 +2160,7 @@ function connect() {
           cue: analysis.cue ? { x: analysis.cue.x, y: analysis.cue.y } : null,
           targets: analysis.targets.length,
           shots: analysis.shots.length,
-          topShot: analysis.shots[0] ? { color: analysis.shots[0].target.color, pocket: analysis.shots[0].pocket.name, prob: analysis.shots[0].probability, aim: analysis.shots[0].aimNorm } : null,
+          topShot: analysis.shots[0] ? { color: analysis.shots[0].target.color, pocket: analysis.shots[0].pocket.name, prob: analysis.shots[0].probability, pv: analysis.shots[0].physicsVerified, aim: analysis.shots[0].aimNorm } : null,
         });
         return formatBilliardsTelemetryForLLM(
           analysis,
@@ -2173,11 +2181,56 @@ function connect() {
     },
     act: (steps, localOnly) => {
       semanticRadar.invalidate();
-      billiardsLearner?.recordExecutedShot(steps);
-      if (activeGameRef) {
-        gameLearner?.recordAction(driver.activeTitle?.() || activeGameRef.windowTitle || "", activeGameRef, steps);
+      let execSteps = steps;
+      // Hard 1px Physics-Engine Snap for QQ 2D Billiards/Snooker:
+      // Eliminates LLM eye-balling & coordinate drift on both D-zone placement and hold_ms strikes!
+      if (activeGameRef?.id === "billiards" && billiardsLearner?.lastSnapshot?.analysis?.table && Array.isArray(steps)) {
+        const snap = billiardsLearner.lastSnapshot;
+        const { analysis, width, height, snooker } = snap;
+        const t = analysis.table;
+        const tx0 = (t.x0 / width) * 1000, tx1 = (t.x1 / width) * 1000;
+        const ty0 = (t.y0 / height) * 1000, ty1 = (t.y1 / height) * 1000;
+        const inTable = (s) =>
+          s && Number.isFinite(s.x) && Number.isFinite(s.y) &&
+          s.x >= tx0 - 15 && s.x <= tx1 + 15 && s.y >= ty0 - 15 && s.y <= ty1 + 15;
+        const cal = billiardsLearner.getCalibration();
+        const ctx = billiardsLearner.getTelemetryContext(analysis.targets, snooker);
+        const reqColor = snooker ? (ctx.snookerReq?.requiredColor || "red") : null;
+        const legalShots = (analysis.shots || []).filter((sh) => {
+          if (!snooker) return true;
+          if (reqColor === "red") return sh.target.color === "red";
+          if (reqColor === "color_any") return sh.target.color !== "red";
+          return sh.target.color === reqColor;
+        });
+        const verifiedLegal = legalShots.filter((sh) => sh.physicsVerified);
+        const bestPool = verifiedLegal.length ? verifiedLegal : (legalShots.length ? legalShots : analysis.shots || []);
+
+        execSteps = steps.map((s) => {
+          if (!s || s.action !== "click" || !inTable(s)) return s;
+          // 1. D-Zone / Ball-in-Hand placement snap when cue ball is not yet on the table
+          if (!analysis.cue && !s.hold_ms) {
+            const place = solveBestCuePlacement(t, analysis.targets, analysis.radius, width, height, {
+              snookerD: snooker,
+              color: snooker ? "red" : null,
+            });
+            if (place) {
+              return { ...s, x: place.placeNorm.x, y: place.placeNorm.y };
+            }
+          }
+          // 2. Strike snap: snap any hold_ms strike inside the table to the exact 1px physics-verified legal shot!
+          if (Number(s.hold_ms || 0) >= 80 && bestPool.length) {
+            const chosen = bestPool[0];
+            const actCfg = computeShootAction(chosen, t, width, height, "auto", cal);
+            return { ...s, x: actCfg.shootHold.x, y: actCfg.shootHold.y, hold_ms: actCfg.holdMs };
+          }
+          return s;
+        });
       }
-      return act(steps, !!localOnly && !steps.some((s) => needsReview(s)));
+      billiardsLearner?.recordExecutedShot(execSteps);
+      if (activeGameRef) {
+        gameLearner?.recordAction(driver.activeTitle?.() || activeGameRef.windowTitle || "", activeGameRef, execSteps);
+      }
+      return act(execSteps, !!localOnly && !execSteps.some((s) => needsReview(s)));
     },
     // After doing something, a few words are enough. An answer stays open.
     done: (message) =>
