@@ -29,7 +29,7 @@ const CLEAR_TASK_RE = /^(?:清空|清除|重置)(?:任务)?断点[。！.!]?$/;
 
 // Heuristic detector for complex / multi-stage / batch long tasks
 const LONG_TASK_RE =
-  /(?:依次|逐个|逐条|批量|全部|所有|每一个|循环|一直|持续|直到|整理|汇总|收集|调研|搜索并|对比|填写|填表|表单|完整|整个流程|工作流|多步|一步步|帮我完成|自动刷|挂机|下载全部|导出|批处理|batch|workflow|all of|every|research|summarize all)/i;
+  /(?:依次|逐个|逐条|批量|全部|所有|每一个|循环|一直|持续|直到|整理|汇总|收集|调研|搜索并|对比|填写|填表|表单|完整|整个流程|工作流|多步|一步步|帮我完成|自动刷|挂机|下载全部|导出|批处理|打完|玩完|通关|赢下|打赢|做完|填完|写完|改完|修完|装完|下完|发完|删完|清完|搞定|完成这|把.{1,16}完|batch|workflow|all of|every|research|summarize all)/i;
 
 // Step-level parsers for Hybrid Local Pipeline
 const WAIT_TEXT_RE = /^(?:等待|等)(?:出现|看到|加载出?|显示)?\s*[「"']?([^\s，。！？,.!?「」"']{1,16})[」"']?(?:出现|显示)?$/;

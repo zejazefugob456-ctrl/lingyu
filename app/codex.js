@@ -648,6 +648,21 @@ class Subscription {
       if (this.closed || this.current !== turn) return;
       if (turn.id) this.abort(turn.id);
       this.current = null;
+      // On long tasks / games, auto-retry once or twice on transient turn stall instead of aborting!
+      if ((turn.longTask || turn.gameProfile) && (turn._timeoutRetries || 0) < 3 && this.threadId && !this.closed) {
+        turn._timeoutRetries = (turn._timeoutRetries || 0) + 1;
+        this._continueToCompletion(
+          turn,
+          `上一轮响应超时，已为你重新附上最新高清截图，请直接继续完成剩余目标：「${turn.queryText}」。`,
+          true,
+        ).then((ok) => {
+          if (!ok && !this.closed && !this.current) {
+            this.asking = false;
+            this.done("响应超时，请检查网络或代理连接后重试。");
+          }
+        });
+        return;
+      }
       this.asking = false;
       for (const q of this.queue) q.pending?.controller?.abort();
       this.queue = [];
@@ -686,6 +701,10 @@ class Subscription {
     const nextTurn = {
       ...prevActive,
       id: null,
+      maxRounds:
+        (prevActive.rounds || 0) >= (prevActive.maxRounds || 200) - 20
+          ? (prevActive.maxRounds || 200) + 100
+          : prevActive.maxRounds || 200,
       autoContinueCount: (prevActive.autoContinueCount || 0) + 1,
       reply: "",
       pending: false,
@@ -1025,7 +1044,7 @@ class Subscription {
                   : `（底部0-1000标尺：黄字=x，青字=y。直读牌左上角黄字x点击，勿估算！${playHint ? `「出牌」按钮约(${playHint.x},${playHint.y})。` : ""}若见「取消托管」先点掉再出牌。）`;
               }
               if (longTask && !isCardCmd) {
-                t += "（长任务/工作流模式：请分步稳健推进直至目标全部完成；确定连续动作可单次打包最多4步以减少等待。）";
+                t += "（铁律：必须把用户交代的全部目标100%彻底执行完毕才能停止；严禁中途汇报、严禁说「没打完/你可以继续」，对手回合或加载中就调用 wait 等待，确定连续动作可单次打包最多4步，直至目标真正全部完成！）";
               }
               if (!isCardCmd && this.listMinimized) {
                 const mins = this.listMinimized();
@@ -1054,7 +1073,7 @@ class Subscription {
       milestones: typeof text === "string" ? extractMilestones(text) : [],
       autoContinueCount: 0,
       wantHdNext: Boolean(gameProfile?.hd),
-      stuckGuard: createStuckGuard(longTask ? 20 : 12),
+      stuckGuard: createStuckGuard(longTask || gameProfile ? 60 : 18),
       lastFrame: frameHash(url),
       lastFrameUrl: url,
       frameChanged: false,
@@ -1230,7 +1249,8 @@ class Subscription {
       const hash = frameHash(imageUrl);
       const delta = this.frameDelta?.(active.lastFrameUrl, imageUrl);
       const unchanged = Boolean((hash && hash === active.lastFrame) || delta?.unchanged);
-      const stuck = active.stuckGuard?.observe(Boolean(unchanged));
+      // Intentional wait actions (opponent turn, loading, ball rolling) must NEVER count as frozen/stuck!
+      const stuck = active.stuckGuard?.observe(Boolean(unchanged && !isPureWait));
       active.wantHdNext = Boolean(active.gameProfile?.hd || stuck?.needHd);
       if (stuck?.abort) {
         if (active.longTask) this.longTask?.pauseTask(stuck.directive);
@@ -1351,8 +1371,6 @@ class Subscription {
         throw Error("ChatGPT ended the turn during an action.");
       this.current = null;
       this.turns = (this.turns || 0) + 1;
-      if (this.turns >= 10 && !this.queue.length && !this.closed && !this.asking)
-        this._openThread().catch(() => { this.turns = 8; });
       if (this.queue.length && !this.closed) {
         const next = this.queue.shift();
         this._runAsk(next.text, next.url, next.pending, this.generation);
@@ -1361,15 +1379,31 @@ class Subscription {
       if (p.turn?.status !== "completed") {
         const msg = p.turn?.error?.message || "ChatGPT request interrupted.";
         if (/disconnected|stopped|launch|Sign in|timed out/i.test(msg)) throw Error(msg);
+        // Transient turn interruption mid-task: seamlessly auto-continue instead of aborting!
+        if (
+          active.queryText &&
+          (active.autoContinueCount || 0) < 30 &&
+          !this.closed &&
+          this.threadId
+        ) {
+          const ok = await this._continueToCompletion(
+            active,
+            `上一轮连接短暂中断，已为你重新附上最新高清截图，请直接继续把用户的完整目标彻底完成：「${active.queryText}」。`,
+            true,
+          );
+          if (ok) return;
+        }
         this.done(msg);
         return;
       }
-      // Clean same-thread goal-completion guard: never stop halfway until goal is genuinely finished!
+      // Clean same-thread goal-completion guard: MUST run BEFORE rotating thread so threadId is never wiped mid-task!
       const cont = needsGoalContinuation(active);
       if (cont.continueTask && !this.closed && this.threadId) {
         const ok = await this._continueToCompletion(active, cont.prompt, cont.forceHd);
         if (ok) return;
       }
+      if (this.turns >= 10 && !this.queue.length && !this.closed && !this.asking)
+        this._openThread().catch(() => { this.turns = 8; });
       if (active.longTask) this.longTask?.completeTask();
       if (active.stepCount === 1 && active.singleStep && active.queryText && active.initialUrl)
         this.remember?.(active.queryText, active.singleStep, active.initialUrl);

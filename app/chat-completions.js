@@ -261,8 +261,8 @@ class ChatCompletions {
       const gameProfile = typeof text === "string" ? this.detectGame?.(text) || null : null;
       const gameDirective = gameProfile ? this.formatGameDirective?.(gameProfile) || "" : "";
       const longTask = Boolean((typeof text === "string" && isLongTask(text)) || gameProfile?.continuous);
-      const maxRounds = longTask ? 120 : 40;
-      const stuckGuard = createStuckGuard(longTask ? 20 : 12);
+      const maxRounds = longTask || gameProfile ? 200 : 60;
+      const stuckGuard = createStuckGuard(longTask || gameProfile ? 60 : 18);
       let lastFrameHash = "";
       let lastFrameUrl = "";
       let lastSteps = null;
@@ -304,7 +304,7 @@ class ChatCompletions {
           const unchanged = Boolean(i > 0 && ((curHash && curHash === lastFrameHash) || delta?.unchanged));
           lastFrameHash = curHash;
           if (url) lastFrameUrl = url;
-          const stuck = i > 0 ? stuckGuard.observe(unchanged) : { abort: false, directive: "" };
+          const stuck = i > 0 ? stuckGuard.observe(Boolean(unchanged && !lastWasWait)) : { abort: false, directive: "" };
           if (stuck.abort) {
             if (longTask) this.longTask?.pauseTask(stuck.directive);
             this.done("Paused · " + stuck.directive);
