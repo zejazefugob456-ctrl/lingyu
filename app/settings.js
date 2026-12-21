@@ -398,9 +398,14 @@ const pages = {
       recBtn.textContent = "正在录制 (请清晰朗读 2.6 秒)…";
       statusEl.textContent = `请朗读：「${prompts[step]}」`;
       try {
-        const mic = await navigator.mediaDevices.getUserMedia({
-          audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-        });
+        let mic;
+        try {
+          mic = await navigator.mediaDevices.getUserMedia({
+            audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+          });
+        } catch {
+          mic = await navigator.mediaDevices.getUserMedia({ audio: true });
+        }
         const ctx = new AudioContext({ sampleRate: 16000 });
         const chunks = [];
         try {

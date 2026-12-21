@@ -339,9 +339,15 @@ async function startVoice(automatic) {
   if (v !== version || !session) return;
   voice = true;
   show("listening");
-  const mic = await navigator.mediaDevices.getUserMedia({
-    audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-  });
+  let mic;
+  try {
+    mic = await navigator.mediaDevices.getUserMedia({
+      audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+    });
+  } catch {
+    // Fallback for 2-channel USB microphones (e.g. AULA-GS8) that reject strict mono/AEC constraints
+    mic = await navigator.mediaDevices.getUserMedia({ audio: true });
+  }
   if (v !== version) {
     mic.getTracks().forEach((t) => t.stop());
     return;
