@@ -232,16 +232,22 @@ function createCycleGuard(maxViolations = 3) {
 }
 
 const MILESTONE_SPLIT_RE =
-  /\s*(?:然后再|然后|接着|之后|随后|紧接着|再把|再去|再帮我|并且|顺便|，|,|;|；|\band then\b|\bthen\b|再(?=(?:打开|启动|关闭|切到|切换|点击|点一下|点|双击|右键|输入|打字|搜索|查找|等待|复制|粘贴|保存|发送|下载|导出|移动|整理)))\s*/i;
+  /\s*(?:然后再?|然后|接着|之后|随后|紧接着|最后再?|完了再?|弄完再?|做完再?|再把|再去|再帮我|并且|顺便|，|,|。|;|；|\band then\b|\bthen\b|(?:\s|^)(?:第[一二三四五六七八九十\d]+步|首先|其次)[：:，,\s]*|再(?=(?:打开|启动|关闭|切到|切换|点击|点一下|点|双击|右键|输入|打字|搜索|查找|等待|复制|粘贴|保存|发送|下载|导出|移动|整理|新建|创建|进入)))\s*/i;
 
 function extractMilestones(goalText) {
   const clean = String(goalText || "").trim();
   if (!clean) return [];
   const parts = clean
     .split(MILESTONE_SPLIT_RE)
-    .map((p) => p.trim().replace(/^[。！.!,，;；]+|[。！.!,，;；]+$/g, ""))
+    .map((p) =>
+      p
+        .trim()
+        .replace(/^[。！.!,，;；：:]+|[。！.!,，;；：:]+$/g, "")
+        .replace(/^(?:第[一二三四五六七八九十\d]+步|首先|其次|最后)[：:，,\s]*/i, "")
+        .trim(),
+    )
     .filter((p) => p.length >= 2);
-  return parts.length >= 2 ? parts.slice(0, 12) : [clean];
+  return parts.length >= 2 ? parts.slice(0, 20) : [clean];
 }
 
 const USER_BLOCKED_RE =

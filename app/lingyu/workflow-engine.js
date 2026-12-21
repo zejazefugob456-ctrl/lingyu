@@ -8,11 +8,11 @@ const path = require("node:path");
 const { parseDirectTextClick, findTextMatch } = require("./vision-click");
 
 const MAX_WORKFLOWS = 80;
-const MAX_STEPS_PER_WORKFLOW = 24;
+const MAX_STEPS_PER_WORKFLOW = 30;
 
-// Splitters for multi-step Chinese/English compound instructions
+// Splitters for multi-step Chinese/English compound instructions & long spoken paragraphs
 const PIPELINE_SPLIT_RE =
-  /\s*(?:然后再|然后|接着|之后|随后|紧接着|再把|再去|再帮我|并且|顺便|，|,|;|；|\band then\b|\bthen\b|再(?=(?:打开|启动|关闭|切到|切换|点击|点一下|点|双击|右键|右击|输入|打字|搜索|查找|查一下|等待|等|静音|取消静音|刷新|全屏|返回|最小化|最大化|复制|粘贴|撤回|保存|截屏|暂停|播放|调大|调小|向下|向上|滚动)))\s*/i;
+  /\s*(?:然后再?|然后|接着|之后|随后|紧接着|最后再?|完了再?|弄完再?|做完再?|再把|再去|再帮我|并且|顺便|，|,|。|;|；|\band then\b|\bthen\b|(?:\s|^)(?:第[一二三四五六七八九十\d]+步|首先|其次)[：:，,\s]*|再(?=(?:打开|启动|关闭|切到|切换|点击|点一下|点|双击|右键|右击|输入|打字|搜索|查找|查一下|等待|等|静音|取消静音|刷新|全屏|返回|最小化|最大化|复制|粘贴|撤回|保存|截屏|暂停|播放|调大|调小|向下|向上|滚动|发送|下载|整理|新建|创建|进入)))\s*/i;
 
 // Workflow management voice/text triggers
 const SAVE_WF_RE = /^(?:保存|创建|新建|添加)工作流\s*([^\s:：,，]{1,20})\s*[:：,，\s]\s*(.+)$/;
@@ -57,7 +57,7 @@ function isLongTask(text) {
 
 function splitPipelineSteps(text) {
   const clean = String(text || "").trim();
-  if (!clean || clean.length > 360) return [clean].filter(Boolean);
+  if (!clean || clean.length > 2000) return [clean].filter(Boolean);
   if (
     SAVE_WF_RE.test(clean) ||
     RUN_WF_RE.test(clean) ||
@@ -71,15 +71,27 @@ function splitPipelineSteps(text) {
     .map((p) =>
       p
         .trim()
-        .replace(/^[。！.!,，;；]+|[。！.!,，;；]+$/g, "")
+        .replace(/^[。！.!,，;；：:]+|[。！.!,，;；：:]+$/g, "")
+        .replace(/^(?:第[一二三四五六七八九十\d]+步|首先|其次|最后|请帮我|帮我先|你先|先帮我)[：:，,\s]*/i, "")
         .replace(
-          /^[再先并]+(?=(?:打开|启动|关闭|切到|切换|点击|点一下|点|双击|右键|右击|输入|打字|搜索|查找|等待|等|静音|取消静音|刷新|全屏|返回|最小化|最大化|复制|粘贴|撤回|保存|截屏))/,
+          /^[再先并]+(?=(?:打开|启动|关闭|切到|切换|点击|点一下|点|双击|右键|右击|输入|打字|搜索|查找|等待|等|静音|取消静音|刷新|全屏|返回|最小化|最大化|复制|粘贴|撤回|保存|截屏|发送|下载|整理|新建|创建|进入))/,
           "",
         )
         .trim(),
     )
     .filter((p) => p.length >= 2);
   return parts.length >= 2 && parts.length <= MAX_STEPS_PER_WORKFLOW ? parts : [clean];
+}
+
+/**
+ * Compile a long multi-step spoken paragraph into an explicit numbered execution checklist
+ * so Cloud LLMs (Codex / OpenAI / Gemini / DeepSeek) never skip, merge, or forget steps!
+ */
+function formatStructuredStepPlan(text) {
+  const parts = splitPipelineSteps(text);
+  if (parts.length < 2) return "";
+  const lines = parts.map((step, idx) => `${idx + 1}. ${step}`).join("\n");
+  return `\n【用户长语音结构化分步清单（共 ${parts.length} 步，必须严格按序逐一验证完成，严禁跳步、遗漏或中途提前结束）】\n${lines}`;
 }
 
 /**
@@ -636,6 +648,7 @@ module.exports = {
   createStuckGuard,
   isLongTask,
   splitPipelineSteps,
+  formatStructuredStepPlan,
   compileHybridStep,
   compileCompoundPipeline,
   executeHybridPipeline,

@@ -6,12 +6,15 @@ const { instructions } = require("./realtime");
 const { tool, validate, LocalCommands } = require("./commands");
 const {
   isLongTask,
+  formatStructuredStepPlan,
   createStuckGuard,
   summarizeSteps,
 } = require("./lingyu/workflow-engine");
 const {
   expectsVisualTransition,
   smartPostActionCapture,
+  extractMilestones,
+  needsGoalContinuation,
 } = require("./lingyu/hyperflow");
 const {
   isStrictExecutionStop,
@@ -251,13 +254,20 @@ class ChatCompletions {
         { role: "system", content: instructions + "\n" + this.preferences },
         ...this.history,
       ];
+      const longTask = typeof text === "string" && isLongTask(text);
+      const stepPlan = !audio && typeof text === "string" ? formatStructuredStepPlan(text) : "";
       const prompt = audio
         ? {
             type: "input_audio",
             input_audio: { format: "wav", data: audio.split(",")[1] },
           }
-        : { type: "text", text };
-      const longTask = typeof text === "string" && isLongTask(text);
+        : {
+            type: "text",
+            text: stepPlan
+              ? `${text}${stepPlan}\n（请严格按上述编号步骤逐一验证执行，确定连续动作可单次打包最多4步，全部完成后再汇报结果。）`
+              : text,
+          };
+      const milestones = typeof text === "string" ? extractMilestones(text) : [];
       const maxRounds = longTask ? 80 : 30;
       const stuckGuard = createStuckGuard(5);
       let lastFrameHash = "";
@@ -267,6 +277,7 @@ class ChatCompletions {
       let initialUrl = "";
       let totalSteps = 0;
       let singleStep = null;
+      let autoContinueCount = 0;
       const ledger = [];
       if (longTask) this.longTask?.startTask(text);
       const seen = new Set();
@@ -383,12 +394,27 @@ class ChatCompletions {
         if (!message.tool_calls?.length) {
           if (typeof message.content !== "string" || !message.content.trim())
             throw Error("No answer from this model.");
+          let answer = message.content;
+          if (!dialogue && longTask && autoContinueCount < 3 && i < maxRounds - 2) {
+            const cont = needsGoalContinuation({
+              goalText: text,
+              replyText: answer,
+              milestones,
+              stepCount: totalSteps,
+              rounds: i + 1,
+            });
+            if (cont.shouldContinue) {
+              autoContinueCount++;
+              messages.push({ role: "assistant", content: answer });
+              messages.push({ role: "user", content: cont.prompt });
+              continue;
+            }
+          }
           this.history = [
             ...this.history,
             { role: "user", content: text || "Previous spoken request" },
-            { role: "assistant", content: message.content },
+            { role: "assistant", content: answer },
           ].slice(-8);
-          let answer = message.content;
           if (!dialogue && desktopAsText(answer)) {
             const hint =
               "These steps came back as text and didn’t run. Choose a model that supports native tool calls.";

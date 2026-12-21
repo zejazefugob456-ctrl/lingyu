@@ -60,13 +60,15 @@ class Speech {
     this.partialRequest = null;
   }
   startPartial() {
-    if ((!this.onPartial && !this.onEmergencyStop) || this.parts.length < 10 || this.parts.length > 450)
+    if ((!this.onPartial && !this.onEmergencyStop) || this.parts.length < 10 || this.parts.length > 1500)
       return;
     const controller = new AbortController();
     const request = { controller };
     this.partialRequest = request;
+    // For very long dictations (>10s), preview the latest 10s tail for fast low-CPU live captions & EOU tail cues
+    const slice = this.parts.length > 500 ? this.parts.slice(-500) : this.parts;
     this.recognize(
-      wave(Buffer.concat(this.parts), this.rate),
+      wave(Buffer.concat(slice), this.rate),
       controller.signal,
     )
       .then((text) => {
@@ -136,7 +138,8 @@ class Speech {
       if (!loud) this.discardPartial();
       if (loud && !this.partialRequest) {
         this.partialBlocks++;
-        if (this.partialBlocks >= 18) {
+        const partialInterval = this.parts.length > 450 ? 35 : 18;
+        if (this.partialBlocks >= partialInterval) {
           this.partialBlocks = 0;
           this.startPartial();
         }
@@ -147,7 +150,7 @@ class Speech {
         ? computeAdaptivePauseBlocks(this.voicedBlocks, this.lastPartial, this.pauseBlocks)
         : this.pauseBlocks;
       const specAt = this.recognize
-        ? Math.min(pauseLimit - 2, (this.voicedBlocks || 0) <= 35 ? 5 : 7)
+        ? Math.max(5, Math.min(pauseLimit - 3, (this.voicedBlocks || 0) <= 35 ? 6 : 12))
         : Math.max(4, pauseLimit - 4);
       // Hide the bar while waiting for the end of speech. Pre-transcribe &
       // pre-capture start here so both finish before pauseLimit.
@@ -155,8 +158,8 @@ class Speech {
         this.prepare?.();
         // Only Whisper can start early. Keep every action, screenshot and
         // remote request behind the normal end-of-speech boundary.
-        // Support up to 9s (450 blocks) long workflow dictations with speculative pre-transcription.
-        if (this.recognize && this.parts.length <= 450 && this.attempts < 3) {
+        // Support up to 18s (900 blocks) long workflow dictations with speculative pre-transcription.
+        if (this.recognize && this.parts.length <= 900 && this.attempts < 4) {
           this.attempts++;
           const controller = new AbortController();
           const clip = wave(Buffer.concat(this.parts), this.rate);
@@ -178,7 +181,7 @@ class Speech {
           this.pending = pending;
         }
       }
-      if (this.quiet >= pauseLimit || this.parts.length >= 1500) {
+      if (this.quiet >= pauseLimit || this.parts.length >= 3000) {
         const voiced = this.voicedBlocks || 0;
         const pending = this.pending;
         this.pending = null;

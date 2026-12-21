@@ -131,12 +131,54 @@ def main():
                     self._send_json(200, {"text": ""})
                     return
                 with lock:
-                    stream = recognizer.create_stream()
-                    stream.accept_waveform(sr, samples)
-                    recognizer.decode_stream(stream)
-                    raw_text = stream.result.text or ""
-                    event_tag = getattr(stream.result, "event", "") or ""
-                    text = TAG_RE.sub("", raw_text).strip()
+                    chunk_limit = int(22.0 * (sr or 16000))
+                    if samples.size <= chunk_limit:
+                        stream = recognizer.create_stream()
+                        stream.accept_waveform(sr, samples)
+                        recognizer.decode_stream(stream)
+                        raw_text = stream.result.text or ""
+                        event_tag = getattr(stream.result, "event", "") or ""
+                        text = TAG_RE.sub("", raw_text).strip()
+                    else:
+                        # Energy-aware silence-valley chunking for long 22s..60s dictations
+                        win_sr = int(sr or 16000)
+                        parts_text = []
+                        raw_parts = []
+                        event_tag = ""
+                        pos = 0
+                        n_samples = samples.size
+                        min_chunk = int(14.0 * win_sr)
+                        max_chunk = int(22.0 * win_sr)
+                        frame_sz = max(160, int(0.1 * win_sr))
+                        while pos < n_samples:
+                            rem = n_samples - pos
+                            if rem <= max_chunk:
+                                end = n_samples
+                            else:
+                                search_lo = pos + min_chunk
+                                search_hi = min(n_samples - frame_sz, pos + max_chunk)
+                                best_pos = pos + int(19.0 * win_sr)
+                                best_rms = 1e9
+                                for cand in range(search_lo, search_hi, frame_sz):
+                                    seg = samples[cand:cand + frame_sz]
+                                    e = float(np.sqrt(np.mean(seg * seg)))
+                                    if e < best_rms:
+                                        best_rms = e
+                                        best_pos = cand
+                                end = best_pos
+                            sub = samples[pos:end]
+                            if sub.size >= 160:
+                                st = recognizer.create_stream()
+                                st.accept_waveform(sr, sub)
+                                recognizer.decode_stream(st)
+                                rt = st.result.text or ""
+                                raw_parts.append(rt)
+                                cleaned_sub = TAG_RE.sub("", rt).strip()
+                                if cleaned_sub:
+                                    parts_text.append(cleaned_sub)
+                            pos = end
+                        raw_text = " ".join(raw_parts)
+                        text = "，".join(parts_text).strip()
                 dur_sec = samples.size / float(sr or 16000)
                 has_non_speech_event = bool(NON_SPEECH_TAG_RE.search(raw_text) or NON_SPEECH_TAG_RE.search(event_tag))
                 if not text:

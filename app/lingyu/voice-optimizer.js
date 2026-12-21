@@ -26,13 +26,17 @@ const EMERGENCY_STOP_RE =
 const ATOMIC_FAST_RE =
   /^(?:停|停下|停止|住手|别点了|不出|不要|要不起|过|过了|过牌|出牌|打出去|管上|压死|提示|托管|取消托管|解除托管|静音|取消静音|返回桌面|最小化|最大化|刷新|复制|粘贴|撤回|保存|截屏|暂停|播放|下一首|上一首|继续任务|断点续跑|结束录制)[。！!,.，]*$/i;
 
-// Trailing continuation cues: ONLY explicit conjunctions/commas so short complete commands never stall!
+// Trailing continuation cues: conjunctions, punctuation, and mid-sentence planning words
 const CONTINUATION_TAIL_RE =
-  /(?:然后再?|然后|接着|之后|随后|并且|顺便|或者|以及|如果|要是|，|,|、|；|;)$/;
+  /(?:然后再?|然后|接着|之后|随后|紧接着|并且|而且|顺便|或者|以及|如果|要是|但是|不过|首先|其次|最后|第一步|第二步|第三步|完了|弄完|打开|点击|输入|搜索|把|帮我|给我|再去|再到|，|,|、|；|;)$/;
 
-// Spoken self-correction markers: ONLY unambiguous repair phrases (never mangle normal "换成/不是/改一下"!)
-const SELF_CORRECT_RE =
-  /^.+?(?:[，,\s]*(?:不对|说错了|重说|不不不|等等不对|算了改)[，,：:\s]+)(.+)$/;
+// Full-utterance reset markers (explicitly discard everything said before)
+const FULL_RESET_CORRECT_RE =
+  /^.+?(?:[，,\s]*(?:重说|重新说|全部重来|重来一遍)[，,：:\s]+)(.+)$/;
+
+// Clause-scoped spoken self-correction markers (only replace the immediately preceding clause!)
+const CLAUSE_CORRECT_RE =
+  /(?:^|([，。！？,;.；、]|然后|接着|之后|随后|并且|顺便)\s*)[^，。！？,;.；、]+?(?:[，,\s]*(?:不对|说错了|不不不|等等不对|算了改)[，,：:\s]+)([^，。！？,;.；、]+)/;
 
 // High-frequency Chinese ASR homophone repairs for desktop commands & workflows
 const HOMOPHONE_FIXES = [
@@ -71,12 +75,24 @@ function cleanVoiceTranscript(raw) {
     s = s.replace(re, rep);
   }
 
-  // Spoken self-correction: "打开微信，不对，打开网易云音乐" -> "打开网易云音乐"
-  const sc = SELF_CORRECT_RE.exec(s);
-  if (sc && sc[1]) {
-    const corrected = sc[1].trim();
+  // Spoken self-correction:
+  // 1) Explicit full-reset ("打开微信，重说，打开浏览器") replaces the whole utterance
+  const fullReset = FULL_RESET_CORRECT_RE.exec(s);
+  if (fullReset && fullReset[1]) {
+    const corrected = fullReset[1].trim();
     if (corrected.length >= 2 && !PURE_FILLER_RE.test(corrected)) {
       s = corrected;
+    }
+  } else {
+    // 2) Clause-scoped repair ("打开浏览器，搜索天气，打开记事本，不对，打开微信，发消息")
+    //    only replaces the immediately preceding clause while preserving earlier steps!
+    let guard = 0;
+    while (CLAUSE_CORRECT_RE.test(s) && guard++ < 4) {
+      s = s.replace(CLAUSE_CORRECT_RE, (full, sep, replacement) => {
+        const rep = String(replacement || "").trim();
+        if (rep.length < 2 || PURE_FILLER_RE.test(rep)) return full;
+        return (sep ? sep + " " : "") + rep;
+      });
     }
   }
 
@@ -87,20 +103,25 @@ function cleanVoiceTranscript(raw) {
 }
 
 /**
- * Semantic Adaptive End-of-Utterance (EOU) block calculator (1 block = 20ms).
- * - Complete atomic commands ("点播放" / "不出" / "停") -> 7 blocks (140ms)
- * - Normal short commands (<= 35 voiced blocks) -> 9 blocks (180ms)
- * - Normal longer commands -> 12 blocks (240ms)
- * - Mid-breath continuation tail ("打开微信，然后…") -> 28 blocks (560ms!)
+ * Progressive Semantic Adaptive End-of-Utterance (EOU v2) block calculator (1 block = 20ms).
+ * - Complete atomic commands ("停" / "静音" / "返回桌面") -> 7 blocks (140ms)
+ * - Short single commands (<= 35 voiced blocks, <=0.7s) -> 11 blocks (220ms), or 36 blocks (720ms) on continuation tail
+ * - Medium multi-step commands (36..110 voiced blocks, 0.7s..2.2s) -> 24 blocks (480ms), or 42 blocks (840ms) on continuation tail
+ * - Long paragraph dictations (> 110 voiced blocks, >2.2s) -> 38 blocks (760ms), or 48 blocks (960ms) on continuation tail
  */
 function computeAdaptivePauseBlocks(voicedBlocks, latestPartial, defaultPauseBlocks = 10) {
   const clean = typeof latestPartial === "string" ? latestPartial.trim() : "";
-  if (clean) {
-    if (ATOMIC_FAST_RE.test(clean)) return 7; // 140ms ultra-fast reflex!
-    if (CONTINUATION_TAIL_RE.test(clean)) return 22; // 440ms breath window on explicit conjunctions
+  const voiced = voicedBlocks || 0;
+  const hasTailCue = Boolean(clean && CONTINUATION_TAIL_RE.test(clean));
+  if (clean && ATOMIC_FAST_RE.test(clean)) return 7; // 140ms ultra-fast reflex!
+  if (voiced <= 35) {
+    return hasTailCue ? 36 : 11; // 220ms crisp short command, 720ms if mid-sentence
   }
-  if ((voicedBlocks || 0) <= 35) return 9; // 180ms crisp short command
-  return Math.max(10, Math.min(12, defaultPauseBlocks));
+  if (voiced <= 110) {
+    return hasTailCue ? 42 : 24; // 480ms..840ms natural multi-step breath window
+  }
+  // Long paragraph dictation (>2.2s): generous 760ms..960ms thinking/breathing pause so we NEVER chop mid-paragraph!
+  return hasTailCue ? 48 : Math.max(38, defaultPauseBlocks);
 }
 
 function isEmergencyStop(text) {

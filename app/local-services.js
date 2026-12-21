@@ -228,7 +228,7 @@ function timeoutError(error, signal, ms, text, tr) {
     cause: error,
   });
 }
-const whisperTimeout = 8000;
+const whisperTimeout = 10000;
 async function transcribe(wav, request, signal, language, tr) {
   const token = whisperLanguage(language);
   if (!token)
@@ -240,10 +240,17 @@ async function transcribe(wav, request, signal, language, tr) {
   const url = server
     ? await ready("whisper", request, signal)
     : endpoint("whisper");
+  const wavBuf = Buffer.from(wav.split(",")[1], "base64");
+  // Scale local ASR timeout with audio length (10s for short clips, up to 28s for 60s long paragraphs)
+  const estDurSec = Math.max(0, (wavBuf.length - 44) / 32000);
+  const dynamicTimeout = Math.max(
+    whisperTimeout,
+    Math.min(28000, 8000 + Math.ceil(estDurSec * 350)),
+  );
   const form = new FormData();
   form.append(
     "file",
-    new Blob([Buffer.from(wav.split(",")[1], "base64")], { type: "audio/wav" }),
+    new Blob([wavBuf], { type: "audio/wav" }),
     "command.wav",
   );
   form.append("response_format", "json");
@@ -254,13 +261,13 @@ async function transcribe(wav, request, signal, language, tr) {
   if (hint) form.append("prompt", hint);
   const requestSignal = AbortSignal.any([
     signal,
-    AbortSignal.timeout(whisperTimeout),
+    AbortSignal.timeout(dynamicTimeout),
   ]);
   const timeout = (error) =>
     timeoutError(
       error,
       signal,
-      whisperTimeout,
+      dynamicTimeout,
       "Local Whisper took more than {seconds} seconds. Try a shorter command or a smaller Whisper model.",
       tr,
     );
