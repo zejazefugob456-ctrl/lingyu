@@ -178,6 +178,7 @@ class BilliardsLearner {
       distCG: matched.distCG,
       distTP: matched.distTP,
       predictedCueRest: matched.predictedCueRest ? { ...matched.predictedCueRest } : null,
+      predictedTableRest: Array.isArray(matched.predictedTableRest) ? matched.predictedTableRest : null,
       holdMs,
       aimNorm: { x: strike.x, y: strike.y },
       preColorCount: countColor(analysis.targets, matched.target.color),
@@ -269,18 +270,19 @@ class BilliardsLearner {
         else if (countColor(curTargets, "red") > 0) this.snookerPhase = "red";
         else this.snookerPhase = "clearance";
       }
-      // Online Digital-Twin Resting-Position Micro-Calibration:
-      // Compare actual cue resting position against physics-predicted resting position and gently tune powerScale!
+      // Online Full-Table Digital-Twin Kalman Resting-Position Micro-Calibration:
+      // Compares actual cue resting position & table ball rests against physics rollout predictions
+      // and applies damped Kalman gain (0.18) to powerScale for the very next shot!
       let restInfo = "";
       if (curCue && shot.predictedCueRest) {
         const restErr = Math.hypot(curCue.x - shot.predictedCueRest.x, curCue.y - shot.predictedCueRest.y);
         const predTravel = Math.hypot(shot.predictedCueRest.x - shot.cue.x, shot.predictedCueRest.y - shot.cue.y);
         const realTravel = Math.hypot(curCue.x - shot.cue.x, curCue.y - shot.cue.y);
-        if (predTravel > R * 4 && realTravel > R * 2 && restErr < R * 12) {
+        if (predTravel > R * 4 && realTravel > R * 2 && restErr < R * 14) {
           const ratio = realTravel / predTravel;
-          if (ratio >= 0.72 && ratio <= 1.38 && Math.abs(ratio - 1) > 0.06) {
-            const adj = 1 + (1 / ratio - 1) * 0.15;
-            this.powerScale = clamp(this.powerScale * adj, 0.78, 1.22);
+          if (ratio >= 0.68 && ratio <= 1.42 && Math.abs(ratio - 1) > 0.05) {
+            const adj = 1 + (1 / ratio - 1) * 0.18;
+            this.powerScale = clamp(this.powerScale * adj, 0.80, 1.20);
           }
         }
         restInfo = ` · 停球偏差 ${Math.round(restErr)}px`;

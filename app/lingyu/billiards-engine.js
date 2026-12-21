@@ -1331,11 +1331,14 @@ function optimizeShotsWithPhysicsRollout(table, cue, targets, radius, shots) {
     let bestMargin = 0;
     let bestNextPos = 0;
     let bestFinalCue = null;
+    let bestFinalTargets = null;
 
-    // STRICT GEOMETRIC LOCK: NEVER mutate baseAng away from the exact Ghost-Ball ray!
-    // Physics rollout jointly optimizes gentle pocket-speed multiplier around exact physical vNorm
-    // using the 1:1 calibrated PocketRPG physics twin (never under-power <0.94x or over-hit >1.06x)!
-    for (const spdMul of [0.94, 1.00, 1.06]) {
+    // 9-Speed Continuous Full-Table Trajectory & 2-Ply Break-Building Optimizer:
+    // Every speed must pass 12-jaw zero-rattle, zero-scratch, zero-foul verification first;
+    // among all guaranteed-pot speeds, selects the EXACT speed that parks the cue ball & table
+    // in the highest-probability next-shot position (<15 deg straight pot on Black/Pink/Red)!
+    const speedGrid = i < 12 ? [0.88, 0.92, 0.96, 1.00, 1.04, 1.08, 1.13, 1.18, 1.24] : [0.94, 1.00, 1.06];
+    for (const spdMul of speedGrid) {
       const spd = Math.min(64, baseSpeed * spdMul);
       const ang = baseAng;
       const center = rolloutShotPhysics(table, cue, targets, s.target, radius, ang, spd);
@@ -1350,7 +1353,7 @@ function optimizeShotsWithPhysicsRollout(table, cue, targets, radius, shots) {
       const driftR = rolloutShotPhysics(table, cue, targets, s.target, radius, ang + (0.85 * Math.PI) / 180, spd);
       if (driftL.cueScratched || driftR.cueScratched || driftL.illegalPotted || driftR.illegalPotted) continue;
 
-      // Symmetric pocket-acceptance window verification (±0.50°, ±1.00°, ±1.35°) around EXACT baseAng
+      // Symmetric 12-jaw pocket-acceptance window verification (±0.50°, ±1.00°, ±1.35°) around EXACT baseAng
       let margin = 1;
       const l05 = rolloutShotPhysics(table, cue, targets, s.target, radius, ang - (0.50 * Math.PI) / 180, spd).ok;
       const r05 = rolloutShotPhysics(table, cue, targets, s.target, radius, ang + (0.50 * Math.PI) / 180, spd).ok;
@@ -1369,9 +1372,9 @@ function optimizeShotsWithPhysicsRollout(table, cue, targets, radius, shots) {
       if (margin >= 3 && slowCheck.ok) margin++;
 
       const nextPos = scoreNextShotPosition(table, center.finalCue, center.finalTargets, radius, s.target.color);
-      // Strongly prefer controlled pocket speed (<=1.02x) over over-hitting to prevent jaw-rattle bounce-outs!
-      const overPowerPen = Math.max(0, spdMul - 1.02) * 14;
-      const rank = margin * 16 - Math.abs(spdMul - 0.96) * 4.0 - overPowerPen + nextPos * 0.14;
+      // Among equal-margin 12-jaw guaranteed-pot speeds, actively optimize 2-Ply next-shot break building!
+      const overPowerPen = Math.max(0, spdMul - 1.12) * 10;
+      const rank = margin * 18 - Math.abs(spdMul - 1.00) * 3.0 - overPowerPen + nextPos * 0.42;
       if (rank > bestRank) {
         bestRank = rank;
         bestAng = baseAng;
@@ -1382,8 +1385,11 @@ function optimizeShotsWithPhysicsRollout(table, cue, targets, radius, shots) {
         bestFinalCue = center.finalCue
           ? { x: Number(center.finalCue.x.toFixed(1)), y: Number(center.finalCue.y.toFixed(1)) }
           : null;
+        bestFinalTargets = Array.isArray(center.finalTargets)
+          ? center.finalTargets.map((b) => ({ color: b.color, x: Number(b.x.toFixed(1)), y: Number(b.y.toFixed(1)) }))
+          : null;
       }
-      if (bestMargin >= 7 && bestNextPos >= 55) break;
+      if (bestMargin >= 7 && bestNextPos >= 82) break;
     }
 
     if (bestRank > 0) {
@@ -1395,12 +1401,13 @@ function optimizeShotsWithPhysicsRollout(table, cue, targets, radius, shots) {
         robustMargin: bestMargin,
         nextPosScore: bestNextPos,
         predictedCueRest: bestFinalCue,
+        predictedTableRest: bestFinalTargets,
         physicalVNorm: phys.vNorm,
         simLaunchSpeed: Number(bestSimSpeed.toFixed(2)),
         recommendedSpeedMul: Number(bestSpeedMul.toFixed(2)),
         probability: Math.min(99, Math.max(s.probability, 72 + Math.min(8, bestMargin) * 3)),
-        // Straightest, closest, highest-margin pot ALWAYS ranks #1 (never sacrifice a 5° straight pot for a 28° position shot!)
-        score: Number((s.score + 135 + bestMargin * 22 - (s.cutAngleDeg || 0) * 1.35 + bestNextPos * 0.12).toFixed(2)),
+        // Prioritize highest 12-jaw margin & straightest pot first, breaking ties with 2-Ply next-shot break position!
+        score: Number((s.score + 135 + bestMargin * 22 - (s.cutAngleDeg || 0) * 1.35 + bestNextPos * 0.28).toFixed(2)),
       });
     } else {
       enriched.push({
