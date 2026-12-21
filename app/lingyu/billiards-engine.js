@@ -1061,18 +1061,79 @@ function solveBestShots(table, cue, targets, radius, filter = {}, calibration = 
     }
   }
 
-  if (!shots.length) {
-    const mirrors = [
-      { wall: "上库翻袋", fn: (p) => ({ ...p, y: 2 * table.y0 - p.y }) },
-      { wall: "下库翻袋", fn: (p) => ({ ...p, y: 2 * table.y1 - p.y }) },
-      { wall: "左库翻袋", fn: (p) => ({ ...p, x: 2 * table.x0 - p.x }) },
-      { wall: "右库翻袋", fn: (p) => ({ ...p, x: 2 * table.x1 - p.x }) },
+  // When NO high-confidence direct pot (cut <= 38 deg) exists, activate Master Reflection Solvers:
+  // 1) Exact Elastic-Restitution 1-Cushion Bank Shots (target reflects off cushion at ball-center plane y0+R/x0+R with eCush!)
+  // 2) Exact Elastic-Restitution 1-Cushion Kick-Pots (cue ball reflects off cushion to strike Ghost Ball & pot target!)
+  const hasGoodDirect = shots.some((s) => !s.bankWall && s.cutAngleDeg <= 38);
+  if (!hasGoodDirect) {
+    const eCush = Number.isFinite(calibration?.physicsParams?.eCush) ? calibration.physicsParams.eCush : 0.828;
+    const minX = table.x0 + R, maxX = table.x1 - R;
+    const minY = table.y0 + R, maxY = table.y1 - R;
+
+    // 1. Exact Elastic 1-Cushion Bank Shots (4 rails x 6 pockets x all legal targets)
+    const bankMirrors = [
+      { wall: "上库翻袋", fn: (p) => ({ ...p, y: minY - (p.y - minY) / eCush }) },
+      { wall: "下库翻袋", fn: (p) => ({ ...p, y: maxY + (maxY - p.y) / eCush }) },
+      { wall: "左库翻袋", fn: (p) => ({ ...p, x: minX - (p.x - minX) / eCush }) },
+      { wall: "右库翻袋", fn: (p) => ({ ...p, x: maxX + (maxX - p.x) / eCush }) },
     ];
     for (const t of poolTargets) {
       for (const p of candidatePockets) {
-        for (const m of mirrors) {
+        for (const m of bankMirrors) {
           const s = evalDirect(t, m.fn(p), m.wall);
           if (s) shots.push(s);
+        }
+      }
+    }
+
+    // 2. Exact Elastic 1-Cushion Kick-Pots (cue reflects off rail -> hits exact Ghost Ball -> pots target!)
+    const kickRails = [
+      { wall: "上库踢进", mirror: (g) => ({ x: g.x, y: minY - (g.y - minY) / eCush }), hit: (gm) => { const f = (minY - cue.y) / (gm.y - cue.y); return f > 0.05 && f < 0.95 ? { x: cue.x + (gm.x - cue.x) * f, y: minY } : null; } },
+      { wall: "下库踢进", mirror: (g) => ({ x: g.x, y: maxY + (maxY - g.y) / eCush }), hit: (gm) => { const f = (maxY - cue.y) / (gm.y - cue.y); return f > 0.05 && f < 0.95 ? { x: cue.x + (gm.x - cue.x) * f, y: maxY } : null; } },
+      { wall: "左库踢进", mirror: (g) => ({ x: minX - (g.x - minX) / eCush, y: g.y }), hit: (gm) => { const f = (minX - cue.x) / (gm.x - cue.x); return f > 0.05 && f < 0.95 ? { x: minX, y: cue.y + (gm.y - cue.y) * f } : null; } },
+      { wall: "右库踢进", mirror: (g) => ({ x: maxX + (maxX - g.x) / eCush, y: g.y }), hit: (gm) => { const f = (maxX - cue.x) / (gm.x - cue.x); return f > 0.05 && f < 0.95 ? { x: maxX, y: cue.y + (gm.y - cue.y) * f } : null; } },
+    ];
+    for (const t of poolTargets) {
+      const others = targets.filter((b) => b !== t);
+      for (const p of candidatePockets) {
+        const feas = computeFeasibleAim(t, p, others);
+        if (!feas || feas.arcDeg < 1.2) continue;
+        const ux = Math.cos(feas.aimAng), uy = Math.sin(feas.aimAng);
+        const gx = t.x - 2 * R * ux, gy = t.y - 2 * R * uy;
+        if (gx < minX || gx > maxX || gy < minY || gy > maxY) continue;
+        if (!isSegmentClear(t.x, t.y, p.x, p.y, others, clearance)) continue;
+        for (const kr of kickRails) {
+          const gm = kr.mirror({ x: gx, y: gy });
+          const bounce = kr.hit(gm);
+          if (!bounce || bounce.x < minX || bounce.x > maxX || bounce.y < minY || bounce.y > maxY) continue;
+          if (!isSegmentClear(cue.x, cue.y, bounce.x, bounce.y, targets, clearance)) continue;
+          if (!isSegmentClear(bounce.x, bounce.y, gx, gy, others, clearance)) continue;
+          const b2gx = gx - bounce.x, b2gy = gy - bounce.y;
+          const dBG = Math.hypot(b2gx, b2gy);
+          if (dBG < R * 1.5) continue;
+          const dotKick = (b2gx / dBG) * ux + (b2gy / dBG) * uy;
+          if (dotKick < 0.65) continue; // Only clean <=49 deg kick-pots!
+          const dCB = Math.hypot(bounce.x - cue.x, bounce.y - cue.y);
+          const vx = (bounce.x - cue.x) / Math.max(1, dCB);
+          const vy = (bounce.y - cue.y) / Math.max(1, dCB);
+          const cutDeg = Number(((Math.acos(Math.min(1, dotKick)) * 180) / Math.PI).toFixed(1));
+          const distCG = Math.round(dCB + dBG);
+          const distTP = Math.round(feas.distTP);
+          const normDist = (distCG * 0.95 + distTP * 1.35) / table.tw;
+          const baseScore = dotKick * 56 + Math.min(14, feas.arcDeg * 1.8) + Math.max(0, 22 - normDist * 18) - 18;
+          shots.push({
+            target: t,
+            pocket: { idx: p.idx, name: p.name, x: p.x, y: p.y },
+            bankWall: kr.wall,
+            feasibleArcDeg: feas.arcDeg,
+            ghost: { x: Number(gx.toFixed(1)), y: Number(gy.toFixed(1)) },
+            cueVec: { x: Number(vx.toFixed(4)), y: Number(vy.toFixed(4)) },
+            cutAngleDeg: cutDeg,
+            distCG,
+            distTP,
+            probability: Math.max(15, Math.min(92, Math.round(baseScore))),
+            score: Number(baseScore.toFixed(2)),
+          });
         }
       }
     }
@@ -1403,11 +1464,20 @@ function optimizeShotsWithPhysicsRollout(table, cue, targets, radius, shots, cal
     let bestFinalCue = null;
     let bestFinalTargets = null;
 
+    // Direct pots: STRICT GEOMETRIC LOCK (degOffs = [0], zero mutation of exact Ghost-Ball ray!).
+    // 1-Cushion Banks & Kick-Pots: micro-tune ±0.60 deg under real 12-jaw elastic physics to lock dead-center!
+    const isReflectionShot = Boolean(s.bankWall && s.bankWall !== "开球" && s.bankWall !== "防守");
+    const degOffs = isReflectionShot ? [0, -0.20, 0.20, -0.40, 0.40, -0.60, 0.60] : [0];
     // 5-Speed Controlled Pocket-Speed Trajectory & 2-Ply Optimizer (never over-hits >1.08x!):
-    const speedGrid = i < 12 ? [0.92, 0.96, 1.00, 1.04, 1.08] : [0.95, 1.00, 1.05];
-    for (const spdMul of speedGrid) {
+    const speedGrid = isReflectionShot
+      ? [0.96, 1.04, 1.12]
+      : i < 12
+        ? [0.92, 0.96, 1.00, 1.04, 1.08]
+        : [0.95, 1.00, 1.05];
+    for (const degOff of degOffs) {
+      const ang = baseAng + (degOff * Math.PI) / 180;
+      for (const spdMul of speedGrid) {
       const spd = Math.min(64, baseSpeed * spdMul);
-      const ang = baseAng;
       const center = rolloutShotPhysics(table, cue, targets, s.target, radius, ang, spd, physOverride);
       if (!center.ok) continue;
 
@@ -1420,7 +1490,7 @@ function optimizeShotsWithPhysicsRollout(table, cue, targets, radius, shots, cal
       const driftR = rolloutShotPhysics(table, cue, targets, s.target, radius, ang + (0.85 * Math.PI) / 180, spd, physOverride);
       if (driftL.cueScratched || driftR.cueScratched || driftL.illegalPotted || driftR.illegalPotted) continue;
 
-      // Symmetric 12-jaw pocket-acceptance window verification (±0.50°, ±1.00°, ±1.35°) around EXACT baseAng
+      // Symmetric 12-jaw pocket-acceptance window verification (±0.50°, ±1.00°, ±1.35°) around EXACT ang
       let margin = 1;
       const l05 = rolloutShotPhysics(table, cue, targets, s.target, radius, ang - (0.50 * Math.PI) / 180, spd, physOverride).ok;
       const r05 = rolloutShotPhysics(table, cue, targets, s.target, radius, ang + (0.50 * Math.PI) / 180, spd, physOverride).ok;
@@ -1444,7 +1514,7 @@ function optimizeShotsWithPhysicsRollout(table, cue, targets, radius, shots, cal
       const rank = margin * 18 - Math.abs(spdMul - 1.00) * 3.0 - overPowerPen + nextPos * 0.42;
       if (rank > bestRank) {
         bestRank = rank;
-        bestAng = baseAng;
+        bestAng = ang;
         bestSpeedMul = spdMul;
         bestSimSpeed = spd;
         bestMargin = margin;
@@ -1455,6 +1525,8 @@ function optimizeShotsWithPhysicsRollout(table, cue, targets, radius, shots, cal
         bestFinalTargets = Array.isArray(center.finalTargets)
           ? center.finalTargets.map((b) => ({ color: b.color, x: Number(b.x.toFixed(1)), y: Number(b.y.toFixed(1)) }))
           : null;
+      }
+      if (bestMargin >= 7 && bestNextPos >= 82) break;
       }
       if (bestMargin >= 7 && bestNextPos >= 82) break;
     }
