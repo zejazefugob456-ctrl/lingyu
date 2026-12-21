@@ -1365,7 +1365,7 @@ function computeExactPhysicalSpeed(shot, table, calibration = null) {
   const t0Ms = Number.isFinite(pp?.t0Ms) ? pp.t0Ms : 120;
   const baseSlope = Number.isFinite(pp?.vSlope) ? pp.vSlope : 0.080;
   const vSlope = baseSlope * (tw / 1156);
-  const idealHoldMs = Math.max(300, Math.min(860, 680 * vNorm));
+  const idealHoldMs = Math.max(290, Math.min(840, 645 * vNorm));
   return {
     vNorm: Number(vNorm.toFixed(4)),
     eDrop,
@@ -2089,7 +2089,7 @@ function computeSafetyShot(table, cue, targets, radius, reqColor, width, height)
       inBaulk +
       nearLeftCushion +
       distanceBonus -
-      easyPotsLeft * 140
+      easyPotsLeft * 320
     );
   };
 

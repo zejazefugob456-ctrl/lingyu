@@ -342,7 +342,29 @@ class BilliardsLearner {
     }, null);
 
     const curColorCount = countColor(curTargets, shot.target.color);
-    const potted = curColorCount < shot.preColorCount && !targetStayedPut;
+    // In Snooker while reds remain, potted colors are immediately re-spotted onto their standard spots!
+    let colorRespotted = false;
+    if (shot.snooker && shot.target.color !== "red" && countColor(curTargets, "red") > 0 && nearestSame?.ball && shot.table) {
+      const t = shot.table;
+      const baulkX = t.x0 + t.tw * 0.2266;
+      const midY = (t.y0 + t.y1) * 0.5;
+      const dR = t.th * 0.1613;
+      const spots = {
+        yellow: { x: baulkX, y: midY + dR },
+        green: { x: baulkX, y: midY - dR },
+        brown: { x: baulkX, y: midY },
+        blue: { x: t.x0 + t.tw * 0.5, y: midY },
+        pink: { x: t.x0 + t.tw * 0.75, y: midY },
+        black: { x: t.x0 + t.tw * 0.909, y: midY },
+      };
+      const sp = spots[shot.target.color];
+      if (sp) {
+        const wasOnSpot = Math.hypot(shot.target.x - sp.x, shot.target.y - sp.y) < R * 1.4;
+        const nowOnSpot = Math.hypot(nearestSame.ball.x - sp.x, nearestSame.ball.y - sp.y) < R * 1.8;
+        if (!wasOnSpot && nowOnSpot) colorRespotted = true;
+      }
+    }
+    const potted = (curColorCount < shot.preColorCount && !targetStayedPut) || colorRespotted;
 
     let entry;
     if (potted) {
