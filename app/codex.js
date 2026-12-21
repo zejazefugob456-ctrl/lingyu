@@ -25,6 +25,8 @@ const {
 const {
   expectsVisualTransition,
   smartPostActionCapture,
+  createCycleGuard,
+  createGoalAnchor,
   extractMilestones,
   needsGoalContinuation,
 } = require("./lingyu/hyperflow");
@@ -1045,6 +1047,9 @@ class Subscription {
       milestones: typeof text === "string" ? extractMilestones(text) : [],
       autoContinueCount: 0,
       stuckGuard: createStuckGuard(6),
+      cycleGuard: createCycleGuard(4),
+      goalAnchor: longTask && typeof text === "string" ? createGoalAnchor(text, 4) : null,
+      forceNextHd: false,
       lastFrame: frameHash(url),
       lastFrameUrl: url,
       frameChanged: false,
@@ -1201,8 +1206,10 @@ class Subscription {
       this.arm();
       if (!active.isCombo) this.preScanSemantic?.();
       const semMapPromise = !active.isCombo && this.semanticMap ? this.semanticMap(true, 45).catch(() => "") : Promise.resolve("");
+      const useHdCapture = Boolean(active.isCombo || active.forceNextHd);
+      active.forceNextHd = false;
       const imageUrl = await smartPostActionCapture({
-        capture: () => this.frame(false, !!active.isCombo),
+        capture: () => this.frame(false, useHdCapture),
         prevFrameUrl: active.lastFrameUrl,
         frameDelta: this.frameDelta,
         steps,
@@ -1218,11 +1225,17 @@ class Subscription {
       const delta = this.frameDelta?.(active.lastFrameUrl, imageUrl);
       const unchanged = Boolean((hash && hash === active.lastFrame) || delta?.unchanged);
       const stuck = active.stuckGuard?.observe(Boolean(unchanged));
-      if (stuck?.abort) {
-        if (active.longTask) this.longTask?.pauseTask(stuck.directive);
+      const cycle = !isPureWait ? active.cycleGuard?.observe(steps, hash) : { loop: false, abort: false, directive: "" };
+      if (stuck?.abort || cycle?.abort) {
+        const stopMsg = stuck?.abort ? stuck.directive : cycle.directive;
+        if (active.longTask) this.longTask?.pauseTask(stopMsg);
         active.pending = false;
-        throw Error("Paused · " + stuck.directive);
+        throw Error("Paused · " + stopMsg);
       }
+      if ((stuck?.streak || 0) >= 2 || cycle?.loop) active.forceNextHd = true;
+      const stepSum = summarizeSteps(steps);
+      if (stepSum) active.goalAnchor?.record(stepSum);
+      const anchorHint = active.goalAnchor?.hint(active.rounds, Boolean(cycle?.loop || (stuck?.streak || 0) >= 2)) || "";
       const contentItems = [
         {
           type: "inputText",
@@ -1232,6 +1245,8 @@ class Subscription {
             unchanged &&
               "Fresh screenshot is attached below. Inspect carefully and try an alternative step if needed.",
             stuck?.directive,
+            cycle?.directive,
+            anchorHint,
             hint,
             semMap,
             active.isCombo && (() => {

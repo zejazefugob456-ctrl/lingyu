@@ -5,8 +5,8 @@
 <h1 align="center">灵驭 · Lingyu</h1>
 
 <p align="center">
-  <strong>极低延迟的 Windows &amp; macOS AI 桌面语音与视觉控制系统（v3.75.0 超维语音旗舰版）</strong><br />
-  自适应底噪 SNR 锁频 VAD · Soft-AGC + 静音裁剪 SenseVoice · 60 秒长段口述自动拆步 · 模糊语音意图推断 · 「灵瞳」0.02ms UIA 直达 · 「云瞳」0.09ms 磁吸纠偏
+  <strong>极低延迟的 Windows &amp; macOS AI 桌面语音与视觉控制系统（v3.76.0 旗舰终极版）</strong><br />
+  自适应底噪 SNR 锁频 VAD · Soft-AGC + 静音裁剪 SenseVoice · 60 秒长句拆步 · 破环纠偏 + 目标锚点 + 断网续连长任务引擎 · 「灵瞳」0.02ms 直达 · 「云瞳」0.09ms 磁吸纠偏
 </p>
 
 <p align="center">
@@ -15,7 +15,7 @@
 </p>
 
 <p align="center">
-  <img alt="Release: v3.75.0" src="https://img.shields.io/badge/Release-v3.75.0-38d9b5.svg" />
+  <img alt="Release: v3.76.0" src="https://img.shields.io/badge/Release-v3.76.0-38d9b5.svg" />
   <img alt="License: GPL-3.0" src="https://img.shields.io/badge/License-GPL--3.0-38d9b5.svg" />
   <img alt="Platform: Windows & macOS" src="https://img.shields.io/badge/Platform-Windows%2010%2F11%20%7C%20macOS%20(Apple%20Silicon%20%26%20Intel)-e8c782.svg" />
   <img alt="Node.js >= 22" src="https://img.shields.io/badge/Node.js-%3E%3D22.13-28c5a2.svg" />
@@ -47,7 +47,7 @@
 
 ### 🏆 为什么灵驭 v3.17.0 全面对标并超越 Skydive / Freefall / Opensky / OpenDive / OpenSkydive？
 
-| 核心能力 | **灵驭 (Lingyu v3.75.0)** | Skydive | Freefall | Opensky | OpenSkydive | openSkydive |
+| 核心能力 | **灵驭 (Lingyu v3.76.0)** | Skydive | Freefall | Opensky | OpenSkydive | openSkydive |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
 | **「灵瞳」语音预判 UIA 语义直达（0 Token）** | **✅ 0.02ms 查表 / 24–45ms 端到端** | 云端 ~400ms | ❌ | ❌ | ❌ | 部分 |
 | **「云瞳」微帧差聚焦 + 落点磁吸纠偏** | **✅ 0.09ms 磁吸 0.1px 靶心 + 免疫跳秒** | ❌ | ❌ | ❌ | ❌ | ❌ |
@@ -59,7 +59,7 @@
 | **本地声纹 + 防咳嗽 + 赛博猫域 RPG** | **✅ <8ms 声纹 + 84 关挂机肉鸽 RPG** | ❌ | ❌ | ❌ | ❌ | ❌ |
 | **双端一键装机 + 国内多镜像并发 OTA** | **✅ Win + Mac 并发竞速 SHA-256 热更新** | 闭源 | 手动 | 手动 | 仅 Mac | 手动 |
 
-### 核心亮点（v3.75.0 超维语音旗舰版 · 灵声 Ultra × 灵瞳 × 云瞳 三大原创引擎）
+### 核心亮点（v3.76.0 旗舰终极版 · 灵声 Ultra × 长任务破环锚点引擎 × 灵瞳 × 云瞳）
 
 - **👁️ 「灵瞳」语义 DOM 实时雷达 + 跨布局神经符号记忆（`v3.12.0`）**
   - **常驻编译级 C# UIA 守护进程**：开机静默预热、自动跳过灵驭悬浮窗与隐藏/最小化窗口，穿透最深 16 层 Chromium / Electron / 微信 / Office / 系统控件树。

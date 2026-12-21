@@ -1,7 +1,7 @@
 {
   "name": "lingyu",
   "productName": "灵驭 (Lingyu)",
-  "version": "3.75.0",
+  "version": "3.76.0",
   "private": false,
   "description": "Ultra-low-latency Windows & macOS AI desktop voice & vision controller (v3.75.0 Ultra-Voice Flagship) with adaptive SNR VAD, Soft-AGC/silence-trimmed SenseVoice, 60s structured multi-step voice execution, 0.02ms UIA radar, and 0.09ms magnetic snap.",
   "author": "Lingyu Contributors (originally based on Opensky by Saad Kamal)",

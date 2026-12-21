@@ -13,6 +13,8 @@ const {
 const {
   expectsVisualTransition,
   smartPostActionCapture,
+  createCycleGuard,
+  createGoalAnchor,
   extractMilestones,
   needsGoalContinuation,
 } = require("./lingyu/hyperflow");
@@ -271,7 +273,11 @@ class ChatCompletions {
           };
       const milestones = typeof text === "string" ? extractMilestones(text) : [];
       const maxRounds = longTask ? 80 : 30;
-      const stuckGuard = createStuckGuard(5);
+      const stuckGuard = createStuckGuard(6);
+      const cycleGuard = createCycleGuard(4);
+      const goalAnchor = longTask && typeof text === "string" ? createGoalAnchor(text, 4) : null;
+      let forceNextHd = false;
+      let lastCycleDirective = "";
       let lastFrameHash = "";
       let lastFrameUrl = "";
       let lastSteps = null;
@@ -288,11 +294,13 @@ class ChatCompletions {
         if (!dialogue) {
           this.status(longTask && i > 0 ? `⚡ 长任务推进中 · 第 ${i + 1} 轮…` : "Looking…");
           const semMapPromise = this.semanticMap ? this.semanticMap(i > 0, 45).catch(() => "") : Promise.resolve("");
+          const useHd = forceNextHd;
+          forceNextHd = false;
           const url =
             i === 0
-              ? prefetchedUrl || (localShotPromise ? await localShotPromise : "") || (await this.frame())
+              ? prefetchedUrl || (localShotPromise ? await localShotPromise : "") || (await this.frame(false, useHd))
               : await smartPostActionCapture({
-                  capture: () => this.frame(),
+                  capture: () => this.frame(false, useHd),
                   prevFrameUrl: lastFrameUrl,
                   frameDelta: this.frameDelta,
                   steps: lastSteps,
@@ -316,7 +324,11 @@ class ChatCompletions {
             this.done("Paused · " + stuck.directive);
             return;
           }
+          if ((stuck.streak || 0) >= 2) forceNextHd = true;
           const ledgerHint = longTask && ledger.length >= 4 ? `【已执行账本】${ledger.slice(-6).join(" → ")}` : "";
+          const anchorHint = goalAnchor?.hint(i + 1, Boolean(lastCycleDirective || (stuck.streak || 0) >= 2)) || "";
+          const cycleNote = lastCycleDirective;
+          lastCycleDirective = "";
           const content = [
             i
               ? {
@@ -325,6 +337,8 @@ class ChatCompletions {
                     unchanged ? "Fresh screenshot is unchanged. Refer to the last image." : "Updated screen after your actions.",
                     !unchanged && delta?.regionHint,
                     ledgerHint,
+                    anchorHint,
+                    cycleNote,
                     stuck.directive,
                   ]
                     .filter(Boolean)
@@ -348,23 +362,36 @@ class ChatCompletions {
           }
         }
         this.status("Thinking…");
-        const requestSignal = AbortSignal.any([
-          turn.signal,
-          AbortSignal.timeout(45000),
-        ]);
-        const res = await this.request(endpoint, {
-          method: "POST",
-          redirect: "error",
-          signal: requestSignal,
-          headers: {
-            ...(this.key ? { Authorization: "Bearer " + this.key } : {}),
-            "Content-Type": "application/json",
-            ...this.constructor.headers,
-          },
-          body: JSON.stringify(this.payload(messages, dialogue)),
-        }).catch((e) => {
-          throw Error(this.failure(e));
-        });
+        let res = null;
+        let requestSignal = null;
+        const bodyJson = JSON.stringify(this.payload(messages, dialogue));
+        for (let attempt = 0; attempt < 3; attempt++) {
+          requestSignal = AbortSignal.any([
+            turn.signal,
+            AbortSignal.timeout(45000),
+          ]);
+          try {
+            res = await this.request(endpoint, {
+              method: "POST",
+              redirect: "error",
+              signal: requestSignal,
+              headers: {
+                ...(this.key ? { Authorization: "Bearer " + this.key } : {}),
+                "Content-Type": "application/json",
+                ...this.constructor.headers,
+              },
+              body: bodyJson,
+            });
+            const transientHttp = res.status === 429 || res.status === 502 || res.status === 503 || res.status === 504;
+            if (!transientHttp || attempt === 2 || turn.signal.aborted) break;
+          } catch (netErr) {
+            if (turn.signal.aborted || attempt === 2) throw Error(this.failure(netErr));
+          }
+          const waitMs = attempt === 0 ? 1500 : 3500;
+          this.status(`⚡ 网络波动，${(waitMs / 1000).toFixed(1)}s 后自动续连…`);
+          await new Promise((r) => setTimeout(r, waitMs));
+          if (turn.signal.aborted) return;
+        }
         if (!res.ok) {
           let detail = "";
           try {
@@ -397,16 +424,17 @@ class ChatCompletions {
           if (typeof message.content !== "string" || !message.content.trim())
             throw Error("No answer from this model.");
           let answer = message.content;
-          if (!dialogue && longTask && autoContinueCount < 3 && i < maxRounds - 2) {
+          if (!dialogue && autoContinueCount < 3 && i < maxRounds - 2) {
             const cont = needsGoalContinuation({
-              goalText: text,
-              replyText: answer,
+              queryText: text,
+              reply: answer,
               milestones,
               stepCount: totalSteps,
-              rounds: i + 1,
+              autoContinueCount,
             });
-            if (cont.shouldContinue) {
+            if (cont.continueTask) {
               autoContinueCount++;
+              if (cont.forceHd) forceNextHd = true;
               messages.push({ role: "assistant", content: answer });
               messages.push({ role: "user", content: cont.prompt });
               continue;
@@ -467,8 +495,19 @@ class ChatCompletions {
             if (sum) {
               ledger.push(sum);
               if (ledger.length > 20) ledger.shift();
+              goalAnchor?.record(sum);
             }
             if (longTask) this.longTask?.recordRound(i + 1, sum);
+            const cyc = !isPureWait ? cycleGuard.observe(validSteps, lastFrameHash) : { loop: false, abort: false, directive: "" };
+            if (cyc.abort) {
+              if (longTask) this.longTask?.pauseTask(cyc.directive);
+              this.done("Paused · " + cyc.directive);
+              return;
+            }
+            if (cyc.loop) {
+              forceNextHd = true;
+              lastCycleDirective = cyc.directive;
+            }
           }
         } catch (actErr) {
           const msg = actErr?.message || "Action failed.";
@@ -477,8 +516,9 @@ class ChatCompletions {
           result = "Action failed (recover with a screen click or alternative step): " + msg;
         }
         if (turn.signal.aborted) return;
-        // Verified Final-Step Short-Circuit for official APIs too
-        if (parsed?.final === true && toolOk && !redundantWait && validSteps && !this.isUnverified?.()) {
+        // Verified Final-Step Short-Circuit for official APIs too (respects multi-milestone completion!)
+        const milestonesDone = milestones.length < 2 || totalSteps >= milestones.length;
+        if (parsed?.final === true && milestonesDone && toolOk && !redundantWait && validSteps && !this.isUnverified?.()) {
           let visualOk = !expectsVisualTransition(validSteps);
           if (!visualOk && this.frame) {
             const verifyUrl = await smartPostActionCapture({
