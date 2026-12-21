@@ -3143,9 +3143,9 @@ function tryLingyuSkillOrCompound(input) {
     if (
       /桌球|台球|斯诺克|pocketrpg/i.test(fgTitle) &&
       cleanIn.length > 0 &&
-      cleanIn.length <= 24 &&
-      !/(?:停|退出|关闭|设置|音量|最小化|换歌|打开|微信|浏览器|截图|看看)/i.test(cleanIn) &&
-      /(?:打|玩|练|托管|自动|开|诺|洛|克|球|帮我|来一|继续)/i.test(cleanIn)
+      cleanIn.length <= 20 &&
+      !/(?:停|退出|关闭|设置|音量|最小化|换歌|打开|微信|浏览器|截图|看看|查|搜索|天气|时间|翻译|总结|音乐|麦克风|你好)/i.test(cleanIn) &&
+      /(?:自动打|自动驾驶|全自动|托管|代打|开打|开始打|帮我打|帮我赢|继续打|一直打|打完|斯诺克|苏诺克|司诺克|思诺克|桌球|台球|来一把|来一局)/i.test(cleanIn)
     ) {
       poolCmd = { kind: "autopilot", raw: cleanIn };
     }

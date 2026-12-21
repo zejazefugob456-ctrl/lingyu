@@ -259,9 +259,13 @@ class ChatCompletions {
           }
         : { type: "text", text };
       let gameProfile = typeof text === "string" ? this.detectGame?.(text) || null : null;
-      if ((!gameProfile || gameProfile.id === "generic_game") && this.probeBilliardsOnScreen) {
+      const wantsBilliardsProbe =
+        gameProfile?.id === "billiards" ||
+        gameProfile?.id === "generic_game" ||
+        (typeof text === "string" && /台球|桌球|斯诺克|苏诺克|司诺克|思诺克|snooker|billiards|红球|彩球|白球|出杆|瞄准|摆球/i.test(text));
+      if (wantsBilliardsProbe && (!gameProfile || gameProfile.id === "generic_game") && this.probeBilliardsOnScreen) {
         const probed = await this.probeBilliardsOnScreen().catch(() => null);
-        if (probed?.profile) gameProfile = probed.profile;
+        if (probed?.profile) gameProfile = { ...probed.profile, continuous: Boolean(gameProfile?.continuous) };
       }
       const gameDirective = gameProfile ? this.formatGameDirective?.(gameProfile) || "" : "";
       const gameMastery = gameProfile ? this.gameLearnStart?.(gameProfile) || "" : "";

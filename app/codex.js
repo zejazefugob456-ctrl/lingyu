@@ -1012,11 +1012,16 @@ class Subscription {
     const url = (useHdFrame ? await this.frame(false, true).catch(() => "") : "") || prefetchedUrl || (localShotPromise ? await localShotPromise : "") || (await this.frame());
     if (this.closed || g !== this.generation) return;
     let probedBilliardsInfo = "";
-    // Unconditional 4ms visual safety net on the EXACT same frame url Codex sees!
-    if ((!gameProfile || gameProfile.id === "generic_game") && this.probeBilliardsOnScreen) {
+    // Only probe screen for a billiards table when gameProfile already indicates billiards/generic_game
+    // or the user explicitly mentions billiards/snooker — never hijack unrelated desktop/chat commands!
+    const wantsBilliardsProbe =
+      gameProfile?.id === "billiards" ||
+      gameProfile?.id === "generic_game" ||
+      (typeof text === "string" && /台球|桌球|斯诺克|苏诺克|司诺克|思诺克|snooker|billiards|红球|彩球|白球|出杆|瞄准|摆球/i.test(text));
+    if (wantsBilliardsProbe && (!gameProfile || gameProfile.id === "generic_game") && this.probeBilliardsOnScreen) {
       const probed = await this.probeBilliardsOnScreen(url).catch(() => null);
       if (probed?.profile) {
-        gameProfile = probed.profile;
+        gameProfile = { ...probed.profile, continuous: Boolean(gameProfile?.continuous) };
         probedBilliardsInfo = probed.telemetry || "";
       }
     }

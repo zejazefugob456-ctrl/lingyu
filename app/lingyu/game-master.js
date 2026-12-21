@@ -82,9 +82,13 @@ const GAME_PROFILES = [
 ];
 
 const CONTINUOUS_PLAY_RE =
-  /(?:打完|玩完|通关|赢下|赢一局|帮我赢|完整(?:完成|打完|玩)|一直打|继续打|自动打|自动玩|帮我玩|代打|挂机打|打到底|打赢)/i;
+  /(?:打完|玩完|通关|赢下|赢一局|帮我赢|完整(?:完成|打完|玩)|一直打|继续打|自动打|自动驾驶|全自动|自动玩|帮我玩|代打|托管|挂机打|打到底|打赢)/i;
 const SINGLE_STEP_ONLY_RE =
   /^(?:看看|看一眼|分析|截图|暂停|停止|退出|关闭|校准|测一下|怎么玩|这是什么游戏|只打一|打一杆|点一下)/i;
+const NON_GAME_DESKTOP_RE =
+  /(?:打开|启动|关闭|退出|最小化|最大化|切到|切换|搜索|查一下|查询|天气|时间|几点|翻译|总结|写|发送|发消息|微信|浏览器|抖音|音乐|换歌|音量|静音|亮度|关机|重启|锁屏|桌面|文件|文件夹|设置|提醒|闹钟|定时|麦克风|声纹|你好|在吗|谢谢|帮我找|帮我看|帮我查)/i;
+const NON_GAME_WINDOW_RE =
+  /(?:visual studio|vscode|antigravity|cursor|chrome|edge|firefox|微信|wechat|qq音乐|powershell|cmd|terminal|记事本|notepad|资源管理器|explorer|设置|settings)/i;
 
 /**
  * Detect active game profile from foreground window title and/or user utterance (<0.05ms).
@@ -95,20 +99,18 @@ function detectActiveGame(windowTitle = "", userText = "") {
   const text = String(userText || "").trim();
   if (!title && !text) return null;
 
-  const autoContinuous = Boolean(text && (CONTINUOUS_PLAY_RE.test(text) || !SINGLE_STEP_ONLY_RE.test(text)));
+  // Never hijack normal desktop/chat/search commands into a game or long task!
+  const explicitGameInText = GAME_PROFILES.some(
+    (p) => p.id !== "generic_game" && text && p.match.test(text),
+  );
+  if (text && NON_GAME_DESKTOP_RE.test(text) && !explicitGameInText) return null;
 
-  // 1. Check specific game genres against foreground window title first (most accurate)
-  for (const p of GAME_PROFILES) {
-    if (p.id === "generic_game") continue;
-    if (title && p.match.test(title)) {
-      return {
-        ...p,
-        windowTitle: title,
-        continuous: autoContinuous,
-      };
-    }
-  }
-  // 2. Check user utterance for explicit game names (e.g. "帮我打完这局台球")
+  // Only enable 200-round continuous long-task mode when the user explicitly asks to keep playing/winning.
+  const autoContinuous = Boolean(
+    text && CONTINUOUS_PLAY_RE.test(text) && !SINGLE_STEP_ONLY_RE.test(text),
+  );
+
+  // 1. Check user utterance for explicit game names first
   for (const p of GAME_PROFILES) {
     if (p.id === "generic_game") continue;
     if (text && p.match.test(text)) {
@@ -119,9 +121,25 @@ function detectActiveGame(windowTitle = "", userText = "") {
       };
     }
   }
+  // 2. Check specific game genres against foreground window title (skip browsers/IDEs/chat apps)
+  if (title && !NON_GAME_WINDOW_RE.test(title)) {
+    for (const p of GAME_PROFILES) {
+      if (p.id === "generic_game") continue;
+      if (p.match.test(title)) {
+        return {
+          ...p,
+          windowTitle: title,
+          continuous: autoContinuous,
+        };
+      }
+    }
+  }
   // 3. Generic game / emulator / mini-game portal fallback
   const generic = GAME_PROFILES[GAME_PROFILES.length - 1];
-  if ((title && generic.match.test(title)) || (text && /这局|这关|通关|游戏|代打/.test(text))) {
+  if (
+    (title && !NON_GAME_WINDOW_RE.test(title) && generic.match.test(title)) ||
+    (text && /这局|这关|通关|玩游戏|打游戏|代打/.test(text))
+  ) {
     return {
       ...generic,
       windowTitle: title,
