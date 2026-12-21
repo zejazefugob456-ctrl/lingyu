@@ -721,6 +721,18 @@ const pages = {
     ];
   },
   updates() {
+    const checkBtn = btn("sec", tr("Check now"), async () => {
+      if (checkBtn.disabled) return;
+      checkBtn.disabled = true;
+      checkBtn.textContent = "正在检查更新…";
+      try {
+        await sky.invoke("checkUpdates");
+      } catch {
+      } finally {
+        checkBtn.disabled = false;
+        checkBtn.textContent = tr("Check now");
+      }
+    });
     return [
       row("灵驭 " + (prefs.version || "1.0"), prefs.updateProgress, ""),
       prefs.packaged &&
@@ -731,11 +743,7 @@ const pages = {
           attempt((on) => set("automaticUpdates", on)),
         ),
       two(
-        btn(
-          "sec",
-          tr("Check now"),
-          quietly(() => sky.invoke("checkUpdates")),
-        ),
+        checkBtn,
         prefs.updateReady &&
           btn(
             "pri",

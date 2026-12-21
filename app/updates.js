@@ -18,13 +18,13 @@ const RELEASE_PAGE = `https://github.com/${REPO}/releases/latest`;
 const RAW_MANIFEST_LATEST = `https://github.com/${REPO}/releases/latest/download/update-manifest.json`;
 const GITHUB_API_LATEST = `https://api.github.com/repos/${REPO}/releases/latest`;
 
-// Verified live China + Global GitHub acceleration prefixes (ordered by reliability & China reachability)
+// Verified live China + Global GitHub acceleration prefixes (ordered by live China reachability)
 const MIRROR_PREFIXES = [
-  "https://edgeone.gh-proxy.org/",
-  "https://gh-proxy.com/",
-  "https://hk.gh-proxy.org/",
   "https://v6.gh-proxy.org/",
   "https://gh-proxy.org/",
+  "https://edgeone.gh-proxy.org/",
+  "https://hk.gh-proxy.org/",
+  "https://gh-proxy.com/",
   "", // Direct GitHub
 ];
 
@@ -238,15 +238,24 @@ class Updates {
   }
 
   async check(manual = true) {
-    if (this.getting) return this.getting;
+    if (this.getting) {
+      // Promote an in-flight silent background check so a manual click ALWAYS shows progress & result!
+      if (manual) {
+        this._manualRequested = true;
+        this.opts.progress?.("正在并发连接多路加速通道检查新版…", 5);
+      }
+      return this.getting;
+    }
+    this._manualRequested = Boolean(manual);
+    const isManual = () => Boolean(manual || this._manualRequested);
     this.getting = (async () => {
       try {
-        if (manual) {
+        if (isManual()) {
           this.opts.progress?.("正在并发连接多路加速通道检查新版…", 5);
         }
         const found = await this.latest();
         if (!found) {
-          if (manual) {
+          if (isManual()) {
             this.opts.progress?.(`当前 v${this.currentVersion} 已是最新版本`, undefined);
             await this.opts.ask?.({
               title: "已是最新版本",
@@ -274,10 +283,10 @@ class Updates {
           this.opts.progress?.(`发现新版本 v${found.version}（请前往发布页下载）`, undefined);
         }
         this.opts.offered?.();
-        if (manual && this.ready) {
+        if (isManual() && this.ready) {
           await new Promise((r) => setTimeout(r, 1200));
           await this.restart();
-        } else if (manual && !this.ready) {
+        } else if (isManual() && !this.ready) {
           const openPage = await this.opts.ask?.({
             title: `发现灵驭新版本 v${found.version}`,
             text: "当前运行模式不支持自动替换，点击前往官方发布页下载最新版。",
@@ -288,7 +297,7 @@ class Updates {
         return found;
       } catch (err) {
         this.opts.progress?.("检查更新失败，请稍后重试", undefined);
-        if (manual) {
+        if (isManual()) {
           const openPage = await this.opts.ask?.({
             title: "检查更新失败",
             text: "暂时无法连接灵驭更新通道（请检查网络或稍后再试），也可以直接前往 GitHub 发布页下载最新版。",
@@ -300,6 +309,7 @@ class Updates {
       }
     })().finally(() => {
       this.getting = null;
+      this._manualRequested = false;
     });
     return this.getting;
   }
