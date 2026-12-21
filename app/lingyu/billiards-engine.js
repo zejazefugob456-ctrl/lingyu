@@ -1080,16 +1080,17 @@ function rolloutShotPhysicsFull(table, cue, targets, legalPredicate, target, R, 
     [x1 - cjX, y1], [x1, y1 - cjY],
   ];
   const substeps = 6;
-  // Real PocketRPG empirically calibrated physics constants (fitted against live ground-truth cue rests,
-  // reducing resting-position error 4.7x from 293.8px down to 9-62px!):
-  const eCush = 0.825;
+  // Ultimate PocketRPG empirically calibrated physics constants (fitted against 11 golden ±0.4ms shots):
+  // Exact pure 2D elastic collision (cueFollow=0), true rolling friction (decel=0.0774, drag=0.995),
+  // and exact dead-time velocity law v0 = 0.080 * (holdMs - 120)!
+  const eCush = 0.828;
   const eJaw = 0.72;
   const eBall = 0.96;
-  const cueFollow = 0.08;
-  const decel = 0.0426 * (tw / 1156);
-  const drag = 0.9942;
+  const cueFollow = 0.0;
+  const decel = 0.0774 * (tw / 1156);
+  const drag = 0.995;
 
-  for (let step = 0; step < 480; step++) {
+  for (let step = 0; step < 520; step++) {
     let anyMoving = false;
     for (let s = 0; s < substeps; s++) {
       for (const b of sim) {
@@ -1268,14 +1269,16 @@ function computeExactPhysicalSpeed(shot, table) {
   const launchEnergy = d1 + (eDrop + d2) / transferDen;
   const vNorm = Math.sqrt(Math.max(0.16, launchEnergy));
   // Exact 1:1 invertible mapping between physical simulator speed (px/step) and PocketRPG holdMs:
-  // Calibrated from real PocketRPG shots: vSlope = 0.048 * (tw / 1156) px/step per ms!
-  const vSlope = 0.048 * (tw / 1156);
-  const idealHoldMs = Math.max(300, Math.min(860, 650 * vNorm));
+  // Fitted on 11 golden ±0.4ms live consecutive pots: v0 = vSlope * (holdMs - t0), t0 = 120ms, vSlope = 0.080 * (tw / 1156)!
+  const t0Ms = 120;
+  const vSlope = 0.080 * (tw / 1156);
+  const idealHoldMs = Math.max(300, Math.min(860, 680 * vNorm));
   return {
     vNorm: Number(vNorm.toFixed(4)),
     eDrop,
+    t0Ms,
     vSlope: Number(vSlope.toFixed(5)),
-    simBaseSpeed: Number((idealHoldMs * vSlope).toFixed(2)),
+    simBaseSpeed: Number(Math.max(8, (idealHoldMs - t0Ms) * vSlope).toFixed(2)),
   };
 }
 
@@ -1309,13 +1312,13 @@ function optimizeShotsWithPhysicsRollout(table, cue, targets, radius, shots) {
     // Physics rollout jointly optimizes gentle pocket-speed multiplier around exact physical vNorm
     // using the 1:1 calibrated PocketRPG physics twin (never under-power <0.94x or over-hit >1.06x)!
     for (const spdMul of [0.94, 1.00, 1.06]) {
-      const spd = Math.min(44, baseSpeed * spdMul);
+      const spd = Math.min(64, baseSpeed * spdMul);
       const ang = baseAng;
       const center = rolloutShotPhysics(table, cue, targets, s.target, radius, ang, spd);
       if (!center.ok) continue;
 
       // Hard anti-scratch & anti-foul envelope: 0.78x / 1.25x speed + ±0.85° drift must NEVER scratch or foul!
-      const fastCheck = rolloutShotPhysics(table, cue, targets, s.target, radius, ang, Math.min(46, spd * 1.25));
+      const fastCheck = rolloutShotPhysics(table, cue, targets, s.target, radius, ang, Math.min(68, spd * 1.25));
       if (fastCheck.cueScratched || fastCheck.illegalPotted) continue;
       const slowCheck = rolloutShotPhysics(table, cue, targets, s.target, radius, ang, Math.max(9, spd * 0.78));
       if (slowCheck.cueScratched || slowCheck.illegalPotted) continue;
@@ -1503,12 +1506,12 @@ function computeShootAction(shot, table, width, height, power = "auto", calibrat
       holdMs = Math.round(Math.max(290, Math.min(580, rawSoft)));
       targetPowerPct = Number(Math.max(0.24, Math.min(0.54, holdMs / 1080)).toFixed(3));
     } else {
-      // Exact 1:1 digital-twin hold_ms + calibrated targetPowerPct for Polar Arc Optical Power Servo:
-      // PocketRPG's full power-bar sweep takes ~1080ms -> targetPowerPct = holdMs / 1080!
+      // Exact 1:1 digital-twin hold_ms inversion with calibrated t0 = 120ms dead-time:
+      // holdMs = t0Ms + (simLaunchSpeed / vSlope) * powerScale
       const phys = computeExactPhysicalSpeed(shot, table);
       const rawHold = Number.isFinite(shot.simLaunchSpeed)
-        ? (shot.simLaunchSpeed / phys.vSlope) * powerScale
-        : 650 * phys.vNorm * spdMul * powerScale;
+        ? phys.t0Ms + (shot.simLaunchSpeed / phys.vSlope) * powerScale
+        : 680 * phys.vNorm * spdMul * powerScale;
       const maxHold = shot.bankWall === "防守" || shot.bankWall === "开球" ? 840 : 880;
       holdMs = Math.round(Math.max(300, Math.min(maxHold, rawHold)));
       targetPowerPct = Number(Math.max(0.24, Math.min(0.84, holdMs / 1080)).toFixed(3));

@@ -1,7 +1,7 @@
 {
   "name": "lingyu",
   "productName": "灵驭 (Lingyu)",
-  "version": "3.62.0",
+  "version": "3.63.0",
   "private": false,
   "description": "Ultra-low-latency Windows & macOS AI desktop voice & vision controller (v3.17.0) with LingTong 0.02ms pre-scanned UIA, CloudTurbo 0.09ms frame-delta & magnetic click snapper, LingVoice 140ms adaptive EOU, 120-round checkpointed workflows, and LingCue 11ms billiards physics.",
   "author": "Lingyu Contributors (originally based on Opensky by Saad Kamal)",
