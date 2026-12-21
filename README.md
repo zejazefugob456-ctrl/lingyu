@@ -5,8 +5,8 @@
 <h1 align="center">灵驭 · Lingyu</h1>
 
 <p align="center">
-  <strong>Ultra-low-latency Windows &amp; macOS AI desktop voice &amp; vision controller (v3.71.1 Flagship).</strong><br />
-  LingTong <code>0.02 ms</code> Pre-Scanned UIA · CloudTurbo <code>0.09 ms</code> Frame-Delta &amp; Magnetic Snap · LingVoice <code>140 ms</code> Adaptive EOU &amp; Silent-Sink Mic Engine · LingCue <code>0.016°</code> Sub-Pixel Billiards Physics &amp; 360° Reflection Solver.
+  <strong>Ultra-low-latency Windows &amp; macOS AI desktop voice &amp; vision controller (v3.72.0 Pure Desktop Flagship).</strong><br />
+  LingTong <code>0.02 ms</code> Pre-Scanned UIA · CloudTurbo <code>0.09 ms</code> Frame-Delta &amp; Magnetic Snap · LingVoice Silent-Sink Mic &amp; 3-Layer Noise Shield · <code>2.39 s</code> Turbo Execution · 120-Round Checkpointed Workflows.
 </p>
 
 <p align="center">
@@ -15,7 +15,7 @@
 </p>
 
 <p align="center">
-  <img alt="Release: v3.71.1" src="https://img.shields.io/badge/Release-v3.71.1-38d9b5.svg" />
+  <img alt="Release: v3.72.0" src="https://img.shields.io/badge/Release-v3.72.0-38d9b5.svg" />
   <img alt="License: GPL-3.0" src="https://img.shields.io/badge/License-GPL--3.0-38d9b5.svg" />
   <img alt="Platform: Windows & macOS" src="https://img.shields.io/badge/Platform-Windows%2010%2F11%20%7C%20macOS%20(Apple%20Silicon%20%26%20Intel)-e8c782.svg" />
   <img alt="Node.js >= 22" src="https://img.shields.io/badge/Node.js-%3E%3D22.13-28c5a2.svg" />
@@ -45,21 +45,21 @@ Download the latest release (~120 MB, with built-in 22 MB OTA auto-updates) for 
 - **Windows 10/11 (x64)**: Download `Lingyu-v*-win-x64.zip`, **extract all**, and double-click `0-一键全部安装灵驭.bat` (auto-installs the app, configures Python + SenseVoiceSmall local ASR via fast mirrors, and creates admin shortcuts).
 - **macOS (Apple Silicon M1–M4 & Intel)**: Download `Lingyu-v*-mac-arm64.dmg` or `Lingyu-v*-mac-x64.dmg`, open it, and double-click **`一键安装灵驭与本地语音.command`** (auto-installs into `/Applications`, clears Gatekeeper quarantine, creates an isolated Python venv immune to PEP 668, and sets up free local SenseVoiceSmall ASR).
 
-### 🏆 Why Lingyu v3.71.1 Rivals & Surpasses Skydive, Freefall, Opensky, OpenDive & OpenSkydive
+### 🏆 Why Lingyu v3.72.0 Rivals & Surpasses Skydive, Freefall, Opensky, OpenDive & OpenSkydive
 
-| Capability | **Lingyu v3.71.1** | Skydive | Freefall | Opensky | OpenSkydive | openSkydive |
+| Capability | **Lingyu v3.72.0** | Skydive | Freefall | Opensky | OpenSkydive | openSkydive |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
 | **LingTong Pre-Scanned Live-DOM Click (0 Token)** | **✅ 0.02 ms RAM / 24–45 ms E2E** | Cloud ~400ms | ❌ | ❌ | ❌ | Partial |
 | **CloudTurbo Frame-Delta + Magnetic Bullseye Snap** | **✅ 0.09 ms 0.1px Snap + Blink-Immune** | ❌ | ❌ | ❌ | ❌ | ❌ |
 | **LingVoice Adaptive EOU + Spoken Self-Correction** | **✅ 140 ms Fast / 560 ms Long + Barge-In** | Cloud VAD | ❌ | Fixed VAD | ❌ | ❌ |
 | **Hybrid 0-Token Pipelines + 120-Round Checkpoints** | **✅ Voice Workflows + StuckGuard Resume** | ❌ | ❌ | Eng JSON | ❌ | Partial |
 | **Native OS OCR Click / Double-Click / Right-Click** | **✅ Warm ~12–60 ms WinRT + Vision** | Cloud | ❌ | ❌ | macOS only | Partial |
-| **LingCue v2 Optical-Geometry Billiards Engine** | **✅ 11 ms Auto Table + Ghost-Ball Physics** | ❌ | ❌ | ❌ | ❌ | ❌ |
+| **Silent-Sink Mic + 3-Layer Execution Noise Shield** | **✅ WASAPI-Stall-Free + 0-Interrupt** | ❌ | ❌ | ❌ | ❌ | ❌ |
 | **Cross-Layout Neuro-Symbolic 16-Step Memory** | **✅ Self-Heals Across Moves & Themes** | ❌ | ❌ | ❌ | ❌ | ❌ |
 | **Local Voiceprint + Anti-Cough + Cyber-Cat RPG** | **✅ <8 ms DSP + 84-Stage Idle RPG** | ❌ | ❌ | ❌ | ❌ | ❌ |
 | **Win + Mac 1-Click Installer + Multi-Mirror OTA** | **✅ Parallel Race + SHA-256 Verified** | Closed | Manual | Manual | macOS only | Manual |
 
-### Key Highlights (v3.17.0 Flagship Edition · LingTong × CloudTurbo × LingVoice × LingCue)
+### Key Highlights (v3.72.0 Pure Desktop Flagship · LingTong × CloudTurbo × LingVoice)
 
 - **👁️ LingTong Semantic Live-DOM Radar & Cross-Layout Memory (`v3.12.0`)**
   - **Persistent Compiled C# UIA Daemon**: Silently pre-warmed after boot, auto-skips Lingyu's own overlay/minimized windows, and penetrates 16-level Chromium / Electron / Office / WeChat / Windows trees.
@@ -76,11 +76,9 @@ Download the latest release (~120 MB, with built-in 22 MB OTA auto-updates) for 
 - **🔄 Hybrid Zero-Token Pipelines & Autonomous 120-Round Long-Task Engine (`v3.11.0`)**
   - **Partial-Local + Seamless Cloud Handoff**: Multi-step requests execute all local/OCR/type/wait-for-text prefix steps in milliseconds with 0 tokens, handing only the remaining semantic steps (plus a completed-steps ledger) to the cloud LLM.
   - **Natural-Language Voice Workflows & Checkpoints**: Save, record, replay, and delete multi-step workflows by voice; autonomous 120-round Codex / 80-round API long-task budgets with `StuckGuard` anti-loop recovery and persistent `Resume Task` checkpoints.
-- **🎱 LingCue v3 Pure-CV Billiards & Snooker Engine (`v3.52.0–v3.71.1`)**
-  - **0.016° Closed-Loop Optical Precision**: 36-ray `0.25 px` bilinear sub-pixel circle fitting (`0.00–0.13 px`), Golden-Grid anti-quantization aim search, RANSAC white-guideline closed-loop lock, `<= 2 px` cursor lock-on, and `±0.4 ms` sub-millisecond strike timing.
-  - **12-Jaw Digital-Twin Physics & Omni-Angle 360° Reflection Solver**: Real pixel-measured 12-jaw cushion-corner physics, 5-speed 2-Ply break-building optimizer, online multi-ball trajectory identification, 1-cushion bank/kick + 12× 2-cushion kick + 360° physics ray-sweep reflection solver with cross-restitution zero-foul verification and 720-angle zero-foul snooker escape.
-- **🎙️ Rock-Solid Windows & macOS Microphone Pipeline (`v3.70.1–v3.70.3`)**
-  - **Silent Software Sink (`sinkId: { type: "none" }`)**: Completely eliminates Windows WASAPI speaker-clock stalls on USB/virtual headsets, paired with auto-resampling AudioWorklet, 2-channel USB mic fallback, complete Electron permission whitelist, and zero-hijack desktop voice routing.
+- **🎙️ Silent-Sink Microphone Engine & 3-Layer Anti-Noise Shield (`v3.32.0 + v3.72.0`)**
+  - **WASAPI-Stall-Free Audio Capture (`sinkId: { type: "none" }`)**: Eliminates Windows USB/virtual headset speaker-clock stalls, paired with an auto-resampling AudioWorklet, 2-channel USB mic fallback, and full Electron permission whitelist.
+  - **3-Layer Execution-Phase Noise Shield**: 120 ms / 200 ms speech gating, strict multi-char emergency stop, and junk-queue filtering so ambient sounds never interrupt running desktop tasks.
 - **🌐 Parallel Multi-Mirror SHA-256 OTA & High-DPI 0.1px Precision (`v3.9.2–v3.10.0`)**
   - Races `gh-proxy.com`, `gh.llkk.cc`, and `github.com` with JSON validation and per-mirror SHA-256 verification; fixes high-DPI (125%/150%/200%) click offset and upgrades GDI downscaling to `HALFTONE(4)`.
 - **🐾 Cyber-Cat Taskbar Hero Idle Roguelike + Complete Cat Sanctuary RPG (0 ms Voice Impact)**
@@ -145,7 +143,7 @@ flowchart LR
     LingVoice -->|"80ms speech onset"| Radar["LingTong Live-DOM Radar<br/>(0.02ms RAM lookup)"]
     LingVoice -->|"Parallel pre-ASR (≤9s)"| ASR["SenseVoiceSmall int8<br/>(~35ms local HTTP)"]
     ASR --> Route{"0-Token Instant Router"}
-    Route -->|"Workflows / LingCue / LingTong"| LocalExec["Win32/Quartz 0.1px Input<br/>(11–45ms · 0 Token)"]
+    Route -->|"Workflows / LingTong"| LocalExec["Win32/Quartz 0.1px Input<br/>(24–45ms · 0 Token)"]
     Route -->|"Warm OCR / 16-Step Semantic Memory"| LocalExec
     Route -->|"Complex Reasoning / Partial Handoff"| CloudTurbo["CloudTurbo Engine<br/>(0.09ms Frame-Delta + 45ms UIA Map + 1080p Q64)"]
     CloudTurbo --> Cloud["Cloud LLM (Codex / OpenAI / Gemini / DeepSeek)<br/>(120-Round Long Tasks + StuckGuard + Checkpoints)"]

@@ -12,7 +12,6 @@ const {
 const {
   expectsVisualTransition,
   smartPostActionCapture,
-  needsGoalContinuation,
 } = require("./lingyu/hyperflow");
 const {
   isStrictExecutionStop,
@@ -258,20 +257,9 @@ class ChatCompletions {
             input_audio: { format: "wav", data: audio.split(",")[1] },
           }
         : { type: "text", text };
-      let gameProfile = typeof text === "string" ? this.detectGame?.(text) || null : null;
-      const wantsBilliardsProbe =
-        gameProfile?.id === "billiards" ||
-        gameProfile?.id === "generic_game" ||
-        (typeof text === "string" && /台球|桌球|斯诺克|苏诺克|司诺克|思诺克|snooker|billiards|红球|彩球|白球|出杆|瞄准|摆球/i.test(text));
-      if (wantsBilliardsProbe && (!gameProfile || gameProfile.id === "generic_game") && this.probeBilliardsOnScreen) {
-        const probed = await this.probeBilliardsOnScreen().catch(() => null);
-        if (probed?.profile) gameProfile = { ...probed.profile, continuous: Boolean(gameProfile?.continuous) };
-      }
-      const gameDirective = gameProfile ? this.formatGameDirective?.(gameProfile) || "" : "";
-      const gameMastery = gameProfile ? this.gameLearnStart?.(gameProfile) || "" : "";
-      const longTask = Boolean((typeof text === "string" && isLongTask(text)) || gameProfile?.continuous);
-      const maxRounds = longTask || gameProfile ? 200 : 60;
-      const stuckGuard = createStuckGuard(longTask || gameProfile ? 60 : 18);
+      const longTask = typeof text === "string" && isLongTask(text);
+      const maxRounds = longTask ? 80 : 30;
+      const stuckGuard = createStuckGuard(5);
       let lastFrameHash = "";
       let lastFrameUrl = "";
       let lastSteps = null;
@@ -279,7 +267,6 @@ class ChatCompletions {
       let initialUrl = "";
       let totalSteps = 0;
       let singleStep = null;
-      let autoContinueCount = 0;
       const ledger = [];
       if (longTask) this.longTask?.startTask(text);
       const seen = new Set();
@@ -300,12 +287,9 @@ class ChatCompletions {
                 });
           if (i === 0 && url) initialUrl = url;
           if (turn.signal.aborted) return;
-          const [hint, semMap, billiardsInfo] = await Promise.all([
+          const [hint, semMap] = await Promise.all([
             this.observe ? this.observe(url) : Promise.resolve(""),
             semMapPromise,
-            gameProfile?.id === "billiards" && this.billiardsTelemetry
-              ? this.billiardsTelemetry(url).catch(() => "")
-              : Promise.resolve(""),
           ]);
           if (turn.signal.aborted) return;
           const curHash = typeof url === "string" ? createHash("sha256").update(url).digest("hex") : "";
@@ -313,11 +297,7 @@ class ChatCompletions {
           const unchanged = Boolean(i > 0 && ((curHash && curHash === lastFrameHash) || delta?.unchanged));
           lastFrameHash = curHash;
           if (url) lastFrameUrl = url;
-          const stuck = i > 0 ? stuckGuard.observe(Boolean(unchanged && !lastWasWait)) : { abort: false, directive: "" };
-          const gameLearnHint =
-            i > 0 && gameProfile && !lastWasWait
-              ? this.gameLearnStep?.(gameProfile, { unchanged, deltaRatio: delta?.ratio || 0 }) || ""
-              : "";
+          const stuck = i > 0 ? stuckGuard.observe(unchanged) : { abort: false, directive: "" };
           if (stuck.abort) {
             if (longTask) this.longTask?.pauseTask(stuck.directive);
             this.done("Paused · " + stuck.directive);
@@ -340,10 +320,6 @@ class ChatCompletions {
               : prompt,
             ...(hint ? [{ type: "text", text: hint }] : []),
             ...(semMap ? [{ type: "text", text: semMap }] : []),
-            ...(i === 0 && gameDirective ? [{ type: "text", text: gameDirective }] : []),
-            ...(i === 0 && gameMastery ? [{ type: "text", text: gameMastery }] : []),
-            ...(gameLearnHint ? [{ type: "text", text: gameLearnHint }] : []),
-            ...(billiardsInfo ? [{ type: "text", text: billiardsInfo }] : []),
             // Always attach fresh screenshot so the model never asks the user for screenshots
             ...(url ? [{ type: "image_url", image_url: { url } }] : []),
           ];
@@ -407,35 +383,6 @@ class ChatCompletions {
         if (!message.tool_calls?.length) {
           if (typeof message.content !== "string" || !message.content.trim())
             throw Error("No answer from this model.");
-          const cont = !dialogue
-            ? needsGoalContinuation({
-                queryText: typeof text === "string" ? text : "",
-                reply: message.content,
-                longTask,
-                gameProfile,
-                stepCount: totalSteps,
-                autoContinueCount,
-              })
-            : { continueTask: false };
-          if (cont.continueTask && i + 1 < maxRounds) {
-            autoContinueCount++;
-            stuckGuard.reset();
-            messages.push({ role: "assistant", content: message.content });
-            const freshUrl = await this.frame(false, Boolean(cont.forceHd || gameProfile?.hd)).catch(() => "");
-            const billiardsInfo =
-              gameProfile?.id === "billiards" && this.billiardsTelemetry
-                ? await this.billiardsTelemetry(freshUrl).catch(() => "")
-                : "";
-            messages.push({
-              role: "user",
-              content: [
-                ...(freshUrl ? [{ type: "image_url", image_url: { url: freshUrl } }] : []),
-                { type: "text", text: [billiardsInfo, cont.prompt].filter(Boolean).join("\n") },
-              ],
-            });
-            this.status("⚡ 本局未结束，自动继续推进…");
-            continue;
-          }
           this.history = [
             ...this.history,
             { role: "user", content: text || "Previous spoken request" },
@@ -447,7 +394,6 @@ class ChatCompletions {
               "These steps came back as text and didn’t run. Choose a model that supports native tool calls.";
             answer += "\n\n" + (this.tr?.(hint) ?? hint);
           }
-          if (gameProfile) this.gameLearnFinish?.(gameProfile);
           if (longTask) this.longTask?.completeTask();
           if (totalSteps === 1 && singleStep && typeof text === "string" && text && initialUrl) {
             this.remember?.(text, singleStep, initialUrl);
@@ -475,7 +421,7 @@ class ChatCompletions {
         let result, toolOk = true;
         const rawSteps = parsed?.steps;
         const isPureWait = Array.isArray(rawSteps) && rawSteps.length === 1 && rawSteps[0]?.action === "wait";
-        const redundantWait = isPureWait && !gameProfile && (i === 0 || lastWasWait);
+        const redundantWait = isPureWait && (i === 0 || lastWasWait);
         lastWasWait = isPureWait;
         let validSteps = null;
         try {
@@ -504,14 +450,7 @@ class ChatCompletions {
         }
         if (turn.signal.aborted) return;
         // Verified Final-Step Short-Circuit for official APIs too
-        if (
-          parsed?.final === true &&
-          toolOk &&
-          !redundantWait &&
-          !gameProfile?.continuous &&
-          validSteps &&
-          !this.isUnverified?.()
-        ) {
+        if (parsed?.final === true && toolOk && !redundantWait && validSteps && !this.isUnverified?.()) {
           let visualOk = !expectsVisualTransition(validSteps);
           if (!visualOk && this.frame) {
             const verifyUrl = await smartPostActionCapture({
@@ -536,8 +475,7 @@ class ChatCompletions {
               { role: "user", content: text || "Previous spoken request" },
               { role: "assistant", content: finalSummary },
             ].slice(-8);
-            if (gameProfile) this.gameLearnFinish?.(gameProfile);
-          if (longTask) this.longTask?.completeTask();
+            if (longTask) this.longTask?.completeTask();
             if (totalSteps === 1 && singleStep && typeof text === "string" && text && initialUrl) {
               this.remember?.(text, singleStep, initialUrl);
             }

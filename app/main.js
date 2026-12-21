@@ -127,39 +127,10 @@ const {
   formatSemanticMapForLLM,
 } = require("./lingyu/semantic-radar");
 const {
-  parseBilliardsCommand,
-  analyzeBilliardsFrame,
-  computeShootAction,
-  computeSafetyShot,
-  formatShotSummary,
-  formatBilliardsTelemetryForLLM,
-  solveBestCuePlacement,
-  isSnookerFrame,
-  detectTargetBallIcon,
-  samplePolarPowerArc,
-  countPowerBarDarkPx,
-} = require("./lingyu/billiards-engine");
-const { BilliardsLearner } = require("./lingyu/billiards-learner");
-const { runBilliardsAutopilot } = require("./lingyu/billiards-autopilot");
-let billiardsLearner = null;
-const getBilliardsLearner = () =>
-  (billiardsLearner ??= new BilliardsLearner(path.join(app.getPath("userData"), "billiards-calibration.json")));
-const {
-  detectActiveGame,
-  getGameProfileById,
-  formatGameDirective,
-} = require("./lingyu/game-master");
-const { GameLearner } = require("./lingyu/game-learner");
-let gameLearner = null;
-let activeGameRef = null;
-const getGameLearner = () =>
-  (gameLearner ??= new GameLearner(path.join(app.getPath("userData"), "game-mastery.json")));
-const {
   sampleFrameSignature,
   compareFrameSignatures,
   snapStepsToSemantic,
 } = require("./lingyu/cloud-turbo");
-let lastBilliardsLock = null;
 const frameSignatures = new Map();
 function recordFrameSignature(url, bitmap, width, height) {
   if (!url || !bitmap) return;
@@ -1219,15 +1190,10 @@ function watchEscape() {
       escapeTime = now;
     });
 }
-let autopilotBadgeActive = false;
 function clearOverlay() {
   clearTimeout(clearMarks);
   clearTimeout(pointerTimer);
   if (overlay && !overlay.isDestroyed()) {
-    if (autopilotBadgeActive) {
-      overlay.webContents.send("clear");
-      return;
-    }
     overlay.hide();
     if (pointing) overlay.setContentProtection(false);
     pointing = false;
@@ -1846,7 +1812,6 @@ async function execute(steps, localOnly, resolveStep) {
           place,
           a === "right_click" ? "right" : "left",
           a === "double_click" ? 2 : 1,
-          a === "click" ? s.hold_ms || 0 : 0,
         );
       };
       if (p && pointerInput) {
@@ -1886,7 +1851,6 @@ async function execute(steps, localOnly, resolveStep) {
           compositor ? last : screen.dipToScreenPoint(last),
           a === "right_click" ? "right" : "left",
           a === "double_click" ? 2 : 1,
-          a === "click" ? s.hold_ms || 0 : 0,
         );
       }
       if (a === "scroll") {
@@ -2072,152 +2036,6 @@ function connect() {
     isUnverified: () => !!(guard.unverified || guard.unverifiedClick),
     focusWindow: (q) => driver.focusWindow?.(q) || null,
     listMinimized: () => driver.listMinimizedWindows?.() || [],
-    detectGame: (text) => {
-      const prof = detectActiveGame(driver.activeTitle?.() || "", text);
-      activeGameRef = prof;
-      return prof;
-    },
-    probeBilliardsOnScreen: async (frameUrl = "") => {
-      try {
-        let raw = null;
-        if (typeof frameUrl === "string" && frameUrl.startsWith("data:image/")) {
-          const img = nativeImage.createFromDataURL(frameUrl);
-          const sz = img.getSize();
-          if (sz.width > 0 && sz.height > 0) raw = { bitmap: img.toBitmap(), width: sz.width, height: sz.height };
-        }
-        if (!raw?.bitmap) raw = await captureRawBitmapForVision(2560);
-        if (!raw?.bitmap || !raw.width || !raw.height) return null;
-        const learner = getBilliardsLearner();
-        const analysis = analyzeBilliardsFrame(raw.bitmap, raw.width, raw.height, {}, learner.getCalibration());
-        if (!analysis || !analysis.table || (analysis.targets?.length || 0) < 2) return null;
-        const prof = getGameProfileById("billiards", driver.activeTitle?.() || "2D桌球", true);
-        activeGameRef = prof;
-        const title = driver.activeTitle?.() || "2D桌球";
-        const snooker = isSnookerFrame(analysis.targets, title, analysis.redPack);
-        learner.observeFrame(analysis, raw.width, raw.height, title, snooker);
-        const telemetry = formatBilliardsTelemetryForLLM(
-          analysis,
-          raw.width,
-          raw.height,
-          title,
-          learner.getTelemetryContext(analysis.targets, snooker),
-        );
-        try {
-          const diagPath = path.join(app.getPath("userData"), "billiards-live-diag.jsonl");
-          let lines = fs.existsSync(diagPath) ? fs.readFileSync(diagPath, "utf8").split(/\r?\n/).filter(Boolean).slice(-29) : [];
-          lines.push(JSON.stringify({
-            at: new Date().toISOString(),
-            status: "OK",
-            source: frameUrl ? "visual_probe_url" : "visual_probe_gdi",
-            title,
-            rawSize: `${raw.width}x${raw.height}`,
-            snooker,
-            table: { tw: analysis.table.tw, th: analysis.table.th },
-            cue: analysis.cue ? { x: analysis.cue.x, y: analysis.cue.y } : null,
-            targets: analysis.targets.length,
-            shots: analysis.shots.length,
-            topShot: analysis.shots[0] ? { color: analysis.shots[0].target.color, pocket: analysis.shots[0].pocket.name, prob: analysis.shots[0].probability, pv: analysis.shots[0].physicsVerified, aim: analysis.shots[0].aimNorm } : null,
-          }));
-          fs.writeFileSync(diagPath, lines.join("\n") + "\n", "utf8");
-        } catch {}
-        return { profile: prof, telemetry };
-      } catch {
-        return null;
-      }
-    },
-    formatGameDirective,
-    gameLearnStart: (profile) => {
-      if (!profile) return "";
-      activeGameRef = profile;
-      return getGameLearner().formatForLLM(driver.activeTitle?.() || profile.windowTitle || "", profile);
-    },
-    gameLearnStep: (profile, outcome) => {
-      if (!profile) return "";
-      return getGameLearner().observeOutcome(driver.activeTitle?.() || profile.windowTitle || "", profile, outcome || {});
-    },
-    gameLearnFinish: (profile) => {
-      if (!profile) return;
-      getGameLearner().observeOutcome(driver.activeTitle?.() || profile.windowTitle || "", profile, { finished: true });
-      activeGameRef = null;
-    },
-    billiardsTelemetry: async (frameUrl = "") => {
-      const diagPath = path.join(app.getPath("userData"), "billiards-live-diag.jsonl");
-      const writeDiag = (obj) => {
-        try {
-          const line = JSON.stringify({ at: new Date().toISOString(), ...obj });
-          let lines = [];
-          if (fs.existsSync(diagPath)) {
-            lines = fs.readFileSync(diagPath, "utf8").split(/\r?\n/).filter(Boolean).slice(-29);
-          }
-          lines.push(line);
-          fs.writeFileSync(diagPath, lines.join("\n") + "\n", "utf8");
-        } catch {}
-      };
-      try {
-        let raw = null;
-        let capSrc = "gdi_4k";
-        // Prefer native 4K 1:1 physical pixels (R=15.7px, 8x sharper aiming!) when on Windows; fall back to frame_url
-        if (process.platform === "win32" && typeof driver.capture === "function") {
-          try {
-            const full = driver.capture(0);
-            if (full?.bitmap && full.width >= 1600) {
-              raw = full;
-            }
-          } catch {}
-        }
-        const learner = getBilliardsLearner();
-        let analysis = raw ? analyzeBilliardsFrame(raw.bitmap, raw.width, raw.height, {}, learner.getCalibration()) : null;
-        if (!analysis && typeof frameUrl === "string" && frameUrl.startsWith("data:image/")) {
-          const img = nativeImage.createFromDataURL(frameUrl);
-          const sz = img.getSize();
-          if (sz.width > 0 && sz.height > 0) {
-            raw = { bitmap: img.toBitmap(), width: sz.width, height: sz.height };
-            capSrc = "frame_url";
-            analysis = analyzeBilliardsFrame(raw.bitmap, raw.width, raw.height, {}, learner.getCalibration());
-          }
-        }
-        if (!raw?.bitmap || !raw.width || !raw.height) {
-          writeDiag({ status: "NO_RAW_BITMAP", capSrc });
-          return "";
-        }
-        const title = driver.activeTitle?.() || "";
-        if (!analysis) {
-          writeDiag({ status: "NO_TABLE_DETECTED", capSrc, title, rawSize: `${raw.width}x${raw.height}` });
-          return "";
-        }
-        const snooker = isSnookerFrame(analysis.targets, title, analysis.redPack);
-        const iconColor = snooker ? detectTargetBallIcon(raw.bitmap, raw.width, raw.height, analysis.table) : null;
-        if (snooker && iconColor === "red") learner.snookerPhase = "red";
-        else if (snooker && iconColor && iconColor !== "red" && analysis.targets.some((b) => b.color === "red")) {
-          learner.snookerPhase = "color";
-        }
-        learner.observeFrame(analysis, raw.width, raw.height, title, snooker);
-        writeDiag({
-          status: "OK",
-          source: capSrc,
-          title,
-          rawSize: `${raw.width}x${raw.height}`,
-          snooker,
-          iconColor,
-          phase: learner.snookerPhase,
-          table: { tw: analysis.table.tw, th: analysis.table.th },
-          cue: analysis.cue ? { x: analysis.cue.x, y: analysis.cue.y } : null,
-          targets: analysis.targets.length,
-          shots: analysis.shots.length,
-          topShot: analysis.shots[0] ? { color: analysis.shots[0].target.color, pocket: analysis.shots[0].pocket.name, prob: analysis.shots[0].probability, pv: analysis.shots[0].physicsVerified, aim: analysis.shots[0].aimNorm } : null,
-        });
-        return formatBilliardsTelemetryForLLM(
-          analysis,
-          raw.width,
-          raw.height,
-          title,
-          learner.getTelemetryContext(analysis.targets, snooker),
-        );
-      } catch (e) {
-        writeDiag({ status: "ERROR", error: String(e?.message || e) });
-        return "";
-      }
-    },
     numbers: (text) => {
       const command = numberCommand(text, numbers.active, config.language);
       if (command !== undefined) return navigate(command);
@@ -2225,77 +2043,7 @@ function connect() {
     },
     act: (steps, localOnly) => {
       semanticRadar.invalidate();
-      let execSteps = steps;
-      // Hard 1px Physics-Engine Snap for QQ 2D Billiards/Snooker:
-      // Eliminates LLM eye-balling & coordinate drift on both D-zone placement and hold_ms strikes!
-      if (activeGameRef?.id === "billiards" && billiardsLearner?.lastSnapshot?.analysis?.table && Array.isArray(steps)) {
-        const snap = billiardsLearner.lastSnapshot;
-        const { analysis, width, height, snooker } = snap;
-        const t = analysis.table;
-        const tx0 = (t.x0 / width) * 1000, tx1 = (t.x1 / width) * 1000;
-        const ty0 = (t.y0 / height) * 1000, ty1 = (t.y1 / height) * 1000;
-        const inTable = (s) =>
-          s && Number.isFinite(s.x) && Number.isFinite(s.y) &&
-          s.x >= tx0 - 15 && s.x <= tx1 + 15 && s.y >= ty0 - 15 && s.y <= ty1 + 15;
-        const cal = billiardsLearner.getCalibration();
-        const ctx = billiardsLearner.getTelemetryContext(analysis.targets, snooker);
-        const reqColor = snooker ? (ctx.snookerReq?.requiredColor || "red") : null;
-        const legalShots = (analysis.shots || []).filter((sh) => {
-          if (!snooker) return true;
-          if (reqColor === "red") return sh.target.color === "red";
-          if (reqColor === "color_any") return sh.target.color !== "red";
-          return sh.target.color === reqColor;
-        });
-        const verifiedLegal = legalShots.filter(
-          (sh) =>
-            sh.physicsVerified &&
-            (sh.bankWall === "开球" || (sh.cutAngleDeg <= 36 && (sh.robustMargin || 0) >= 4)),
-        );
-        let bestShot = verifiedLegal[0] || null;
-        // CRITICAL: In Snooker, NEVER attack impossible >36° thin cuts or illegal colors! Play legal safety touch instead!
-        if (!bestShot && snooker && analysis.cue) {
-          bestShot = computeSafetyShot(t, analysis.cue, analysis.targets, analysis.radius, reqColor, width, height);
-        }
-        if (!bestShot) {
-          bestShot = legalShots.find((sh) => sh.physicsVerified) || legalShots[0] || (!snooker ? (analysis.shots || [])[0] : null) || null;
-        }
-
-        execSteps = [];
-        for (const s of steps) {
-          if (!s || s.action !== "click" || !inTable(s)) {
-            execSteps.push(s);
-            continue;
-          }
-          // 1. D-Zone / Ball-in-Hand placement snap when cue ball is not yet on the table:
-          // Expand into 3-step [move, wait, click] so QQ 2D Billiards moves the white ball into the D-zone before dropping!
-          if (!analysis.cue && !s.hold_ms) {
-            const place = solveBestCuePlacement(t, analysis.targets, analysis.radius, width, height, {
-              snookerD: snooker,
-              color: snooker ? "red" : null,
-            });
-            if (place) {
-              execSteps.push(
-                { action: "move", x: place.placeNorm.x, y: place.placeNorm.y, effect: "none" },
-                { action: "wait", effect: "none" },
-                { ...s, x: place.placeNorm.x, y: place.placeNorm.y },
-              );
-              continue;
-            }
-          }
-          // 2. Strike snap: snap any hold_ms strike inside the table to the exact 1px physics-verified LEGAL shot!
-          if (Number(s.hold_ms || 0) >= 80 && bestShot) {
-            const actCfg = computeShootAction(bestShot, t, width, height, "auto", cal);
-            execSteps.push({ ...s, x: actCfg.shootHold.x, y: actCfg.shootHold.y, hold_ms: actCfg.holdMs });
-            continue;
-          }
-          execSteps.push(s);
-        }
-      }
-      billiardsLearner?.recordExecutedShot(execSteps);
-      if (activeGameRef) {
-        gameLearner?.recordAction(driver.activeTitle?.() || activeGameRef.windowTitle || "", activeGameRef, execSteps);
-      }
-      return act(execSteps, !!localOnly && !execSteps.some((s) => needsReview(s)));
+      return act(steps, !!localOnly && !steps.some((s) => needsReview(s)));
     },
     // After doing something, a few words are enough. An answer stays open.
     done: (message) =>
@@ -2948,19 +2696,14 @@ async function executeLingyuSkill(skill) {
   return `已完成「${skill.name}」(${elapsed}ms · 0 Token)`;
 }
 
-async function captureRawBitmapForVision(maxDim = 1280) {
-  // On Windows, GetDC(null) + StretchBlt works WITHOUT admin elevation and ALWAYS captures
-  // the real primary monitor (immune to Todesk / virtual display adapters in desktopCapturer)!
-  if (process.platform === "win32" && typeof driver.capture === "function") {
-    try {
-      const raw = driver.capture(maxDim);
-      if (raw?.bitmap) return { bitmap: raw.bitmap, width: raw.width, height: raw.height };
-    } catch {}
+async function captureRawBitmapForVision() {
+  if (winGdi) {
+    const raw = driver.capture(1280);
+    if (raw?.bitmap) return { bitmap: raw.bitmap, width: raw.width, height: raw.height };
   }
-  const h = Math.max(720, Math.round((maxDim * 9) / 16));
   const sources = await desktopCapturer.getSources({
     types: ["screen"],
-    thumbnailSize: { width: maxDim, height: h },
+    thumbnailSize: { width: 1280, height: 720 },
   });
   const thumb = sources?.[0]?.thumbnail;
   if (!thumb || thumb.isEmpty()) return null;
@@ -3132,312 +2875,6 @@ function tryLingyuSkillOrCompound(input) {
       skillStore.recordZeroTokenHit(`定时:${schedCmd.label}`, 1, 1500);
       playground.recordAction({ elapsedMs: 1, zeroToken: true, skillCount: skillStore.list().length });
       return `⏰ 已设好：${schedCmd.label}后${schedCmd.isReminder ? "提醒你" : "自动执行"}「${schedCmd.actionText}」`;
-    })();
-  }
-  let poolCmd = parseBilliardsCommand(input);
-  // If QQ 2D Billiards (PocketRPG) is already in the foreground, allow ANY short play/start/ASR-truncated
-  // utterance (e.g. "帮我打", "开始打", "托管", "洛客", "诺克") to launch 0-Token Autopilot directly!
-  if (!poolCmd) {
-    const fgTitle = driver.activeTitle?.() || "";
-    const cleanIn = String(input || "").trim();
-    if (
-      /桌球|台球|斯诺克|pocketrpg/i.test(fgTitle) &&
-      cleanIn.length > 0 &&
-      cleanIn.length <= 20 &&
-      !/(?:停|退出|关闭|设置|音量|最小化|换歌|打开|微信|浏览器|截图|看看|查|搜索|天气|时间|翻译|总结|音乐|麦克风|你好)/i.test(cleanIn) &&
-      /(?:自动打|自动驾驶|全自动|托管|代打|开打|开始打|帮我打|帮我赢|继续打|一直打|打完|斯诺克|苏诺克|司诺克|思诺克|桌球|台球|来一把|来一局)/i.test(cleanIn)
-    ) {
-      poolCmd = { kind: "autopilot", raw: cleanIn };
-    }
-  }
-  if (poolCmd) {
-    return (async () => {
-      const t0 = Date.now();
-      if (poolCmd.kind === "nudge") {
-        if (!lastBilliardsLock) return "🎱 尚未锁球，请先说「瞄准」锁定目标球。";
-        const { shot, width, height } = lastBilliardsLock;
-        const pt = shot.aimPt || shot.ghost;
-        const perpX = -shot.cueVec.y * poolCmd.dir * 1.6;
-        const perpY = shot.cueVec.x * poolCmd.dir * 1.6;
-        pt.x = Number((pt.x + perpX).toFixed(1));
-        pt.y = Number((pt.y + perpY).toFixed(1));
-        const nx = Number(Math.max(0, Math.min(1000, (pt.x / width) * 1000)).toFixed(1));
-        const ny = Number(Math.max(0, Math.min(1000, (pt.y / height) * 1000)).toFixed(1));
-        if (shot.aimNorm) { shot.aimNorm.x = nx; shot.aimNorm.y = ny; }
-        await act([{ action: "move", x: nx, y: ny }], true);
-        const elapsed = Math.max(1, Date.now() - t0);
-        return `🎱 已向${poolCmd.dir < 0 ? "左" : "右"}微调 0.2° (${elapsed}ms · 0 Token)`;
-      }
-      if (poolCmd.kind === "autopilot") {
-        const myEpoch = epoch;
-        let useNative4k = null;
-        const captureHdForBilliards = async () => {
-          // Prefer native 1:1 full-resolution physical screen capture (3840x2160 -> R=15.7px, 8x sharper aiming!)
-          // Probe once and cache for the session so we never run analyzeBilliardsFrame twice per frame!
-          if (useNative4k !== false && process.platform === "win32" && typeof driver.capture === "function") {
-            try {
-              const full = driver.capture(0);
-              if (full?.bitmap && full.width >= 1600) {
-                if (useNative4k === true) return full;
-                const probe = analyzeBilliardsFrame(full.bitmap, full.width, full.height, {});
-                if (probe?.table) {
-                  useNative4k = true;
-                  return full;
-                }
-                useNative4k = false;
-              }
-            } catch {
-              useNative4k = false;
-            }
-          }
-          try {
-            const url = await media(winGdi || mac ? "frame_hd" : "frame");
-            if (typeof url === "string" && url.startsWith("data:image/")) {
-              const img = nativeImage.createFromDataURL(url);
-              const sz = img.getSize();
-              if (sz.width > 0 && sz.height > 0) {
-                return { bitmap: img.toBitmap(), width: sz.width, height: sz.height };
-              }
-            }
-          } catch {}
-          return captureRawBitmapForVision(2560);
-        };
-        const learner = getBilliardsLearner();
-        const autopilotLogPath = path.join(app.getPath("userData"), "billiards-autopilot.log");
-        const setAutopilotBadge = (msg) => {
-          try {
-            if (!overlay || overlay.isDestroyed()) return;
-            if (!msg) {
-              autopilotBadgeActive = false;
-              overlay.webContents.send("mark", { action: "autopilot_badge", text: "" });
-              if (!pointing) {
-                overlay.setContentProtection(false);
-                overlay.hide();
-              }
-              return;
-            }
-            autopilotBadgeActive = true;
-            if (!overlay.isVisible()) overlay.setBounds(shared().bounds);
-            overlay.setContentProtection(true);
-            overlay.showInactive();
-            overlay.webContents.send("mark", { action: "autopilot_badge", text: msg });
-          } catch {}
-        };
-        // Direct 1:1 physical-pixel mouse driver for billiards autopilot:
-        // Zero DIP->Physical 1.5px rounding drift, zero pointer.borrow() snap-back, zero overlay flicker!
-        const billiardsAct = async (steps) => {
-          const physRect = process.platform === "win32"
-            ? screen.dipToScreenRect(null, primary().bounds)
-            : primary().bounds;
-          for (const s of steps) {
-            if (epoch !== myEpoch) throw Error("Cancelled");
-            if (s.action === "wait") {
-              await delay(s.ms || 120);
-              continue;
-            }
-            const pt = {
-              x: physRect.x + Math.min(physRect.width - 1, Math.max(0, Math.round((s.x * physRect.width) / 1000))),
-              y: physRect.y + Math.min(physRect.height - 1, Math.max(0, Math.round((s.y * physRect.height) / 1000))),
-            };
-            if (s.action === "move") {
-              await driver.move(pt);
-              await delay(60);
-            } else if (s.action === "click") {
-              await driver.move(pt);
-              await delay(s.hold_ms > 0 ? 160 : 80);
-              if (epoch !== myEpoch) throw Error("Cancelled");
-              if (s.hold_ms > 0) {
-                let curDip = screen.getCursorScreenPoint();
-                let curPhys = process.platform === "win32" ? screen.dipToScreenPoint(curDip) : curDip;
-                // Strict <= 2px cursor lock-on (up to 3 re-snaps): NEVER fire a crooked shot!
-                for (let retry = 0; retry < 3 && Math.hypot(curPhys.x - pt.x, curPhys.y - pt.y) > 2; retry++) {
-                  await driver.move(pt);
-                  await delay(80);
-                  curDip = screen.getCursorScreenPoint();
-                  curPhys = process.platform === "win32" ? screen.dipToScreenPoint(curDip) : curDip;
-                }
-                const finalDrift = Math.hypot(curPhys.x - pt.x, curPhys.y - pt.y);
-                try {
-                  fs.appendFileSync(
-                    autopilotLogPath,
-                    JSON.stringify({ at: new Date().toISOString(), event: "cursor_verify", wantedPhys: pt, curDip, curPhys, driftPx: Number(finalDrift.toFixed(1)), physRect }) + "\n",
-                    "utf8",
-                  );
-                } catch {}
-                if (finalDrift > 4) {
-                  // Cursor was pulled away externally -> abort this strike cleanly and re-aim!
-                  continue;
-                }
-                try {
-                  const snap = driver.capture?.(0);
-                  if (snap?.bitmap && snap.width > 0 && snap.height > 0) {
-                    const cw = Math.min(1400, snap.width), ch = Math.min(900, snap.height);
-                    const ox = Math.max(0, Math.min(snap.width - cw, Math.round(pt.x - cw / 2)));
-                    const oy = Math.max(0, Math.min(snap.height - ch, Math.round(pt.y - ch / 2)));
-                    const crop = Buffer.allocUnsafe(cw * ch * 4);
-                    for (let y = 0; y < ch; y++) {
-                      const srcOff = ((oy + y) * snap.width + ox) * 4;
-                      const dstOff = y * cw * 4;
-                      snap.bitmap.copy(crop, dstOff, srcOff, srcOff + cw * 4);
-                      for (let x = 3; x < cw * 4; x += 4) crop[dstOff + x] = 255;
-                    }
-                    // Draw a bright red 15px crosshair at exact mouse pt inside crop
-                    const mx = Math.max(0, Math.min(cw - 1, pt.x - ox));
-                    const my = Math.max(0, Math.min(ch - 1, pt.y - oy));
-                    for (let d = -12; d <= 12; d++) {
-                      const x1 = mx + d, y1 = my + d;
-                      if (x1 >= 0 && x1 < cw) { const o = (my * cw + x1) * 4; crop[o] = 0; crop[o + 1] = 0; crop[o + 2] = 255; crop[o + 3] = 255; }
-                      if (y1 >= 0 && y1 < ch) { const o = (y1 * cw + mx) * 4; crop[o] = 0; crop[o + 1] = 0; crop[o + 2] = 255; crop[o + 3] = 255; }
-                    }
-                    const proofPng = nativeImage.createFromBitmap(crop, { width: cw, height: ch }).toPNG();
-                    fs.writeFileSync(path.join(app.getPath("userData"), "last_shot_aim_proof.png"), proofPng);
-                  }
-                } catch {}
-              }
-              if (s.hold_ms > 0 && typeof driver.mouseDown === "function" && typeof driver.mouseUp === "function") {
-                // Ultra-Precision ±1ms Digital-Twin Hold:
-                // 1. Zero GDI capture before mouseUp (eliminates the +54ms systematic over-hold!)
-                // 2. Yield until 18ms remain, then high-resolution busy-spin the final <=18ms to
-                //    eliminate Windows 15.6ms timer jitter -> exact ±1ms physical release!
-                const targetMs = Math.max(200, Math.min(900, Math.round(s.hold_ms)));
-                const targetPct = Math.max(0.18, Math.min(0.84, Number(s.power_pct) || targetMs / 1080));
-                const tStart = performance.now();
-                driver.mouseDown(pt, "left");
-                try {
-                  while (true) {
-                    if (epoch !== myEpoch) break;
-                    const rem = targetMs - (performance.now() - tStart);
-                    if (rem <= 18) break;
-                    await delay(Math.min(12, Math.floor(rem - 16)));
-                  }
-                  while (epoch === myEpoch && performance.now() - tStart < targetMs) {
-                    // Sub-millisecond final spin for exact ±0.5ms release
-                  }
-                } finally {
-                  driver.mouseUp("left");
-                }
-                const elapsedMs = Number((performance.now() - tStart).toFixed(1));
-                try {
-                  fs.appendFileSync(
-                    autopilotLogPath,
-                    JSON.stringify({
-                      at: new Date().toISOString(),
-                      event: "precision_power_hold",
-                      elapsedMs,
-                      targetMs,
-                      errMs: Number((elapsedMs - targetMs).toFixed(1)),
-                      targetPct: Number(targetPct.toFixed(3)),
-                    }) + "\n",
-                    "utf8",
-                  );
-                } catch {}
-              } else {
-                await driver.click(pt, "left", 1, s.hold_ms || 0);
-              }
-            }
-          }
-        };
-        let res;
-        try {
-          res = await runBilliardsAutopilot({
-            captureFrame: captureHdForBilliards,
-            act: billiardsAct,
-            focusGame: () => {
-              try {
-                driver.focusWindow?.("PocketRPG") || driver.focusWindow?.("桌球") || driver.focusWindow?.("斯诺克");
-              } catch {}
-            },
-            learner,
-            getTitle: () => driver.activeTitle?.() || "2D桌球",
-            onStatus: (msg) => {
-              ui("status", msg);
-              setAutopilotBadge(msg);
-            },
-            isCancelled: () => epoch !== myEpoch,
-            delay,
-            log: (entry) => {
-              try {
-                fs.appendFileSync(autopilotLogPath, JSON.stringify(entry) + "\n", "utf8");
-              } catch {}
-            },
-            maxShots: 80,
-          });
-        } finally {
-          setAutopilotBadge("");
-        }
-        if (res?.handoffToCloud) {
-          return { handoffText: input };
-        }
-        return res?.message || "🎱 斯诺克自动驾驶已完成。";
-      }
-      const raw = await captureRawBitmapForVision(2560);
-      if (!raw?.bitmap) return "🎱 未能读取当前画面。";
-      const learner = getBilliardsLearner();
-      const cal = learner.getCalibration();
-      const analysis = analyzeBilliardsFrame(raw.bitmap, raw.width, raw.height, poolCmd.filter || {}, cal);
-      if (!analysis) return "🎱 未检测到桌球台面（请确保桌球窗口在前台可见）。";
-      const title = driver.activeTitle?.() || "";
-      const snooker = isSnookerFrame(analysis.targets, title);
-      learner.observeFrame(analysis, raw.width, raw.height, title, snooker);
-      if (poolCmd.kind === "calibrate") {
-        const t = analysis.table;
-        const elapsed = Math.max(1, Date.now() - t0);
-        skillStore.recordZeroTokenHit("灵杆:球桌校准", elapsed, 2000);
-        return `🎱 已精准锁死球桌：内框 ${t.tw}×${t.th}px · 球半径 R=${analysis.radius}px · 白球${analysis.cue ? "已定位" : "未见"} · 目标球 ${analysis.targets.length} 颗 (${elapsed}ms · 0 Token)`;
-      }
-      if (poolCmd.kind === "place") {
-        const snooker = isSnookerFrame(analysis.targets, driver.activeTitle?.() || "");
-        const placement = solveBestCuePlacement(
-          analysis.table,
-          analysis.targets,
-          analysis.radius,
-          raw.width,
-          raw.height,
-          {
-            snookerD: snooker,
-            color: snooker ? "red" : null,
-            group: snooker ? null : (poolCmd.filter?.group || null),
-          },
-        );
-        if (!placement) return "🎱 未找到无遮挡摆球位，请手动调整或换视角。";
-        await act(
-          [
-            { action: "move", x: placement.placeNorm.x, y: placement.placeNorm.y },
-            { action: "wait" },
-            { action: "click", x: placement.placeNorm.x, y: placement.placeNorm.y },
-          ],
-          true,
-        );
-        const elapsed = Math.max(1, Date.now() - t0);
-        skillStore.recordZeroTokenHit("灵杆:自由球摆位", elapsed, 2500);
-        return `🎱 已将白球精准摆至${snooker ? "斯诺克D区" : "0°必进"}位 (${placement.placeNorm.x},${placement.placeNorm.y}) → 直打${placement.pocket?.name || "袋口"} (${elapsed}ms · 0 Token)`;
-      }
-      if (!analysis.cue) return `🎱 已锁定球桌(${analysis.table.tw}×${analysis.table.th})，但未找到白球位置。`;
-      if (!analysis.shots.length) return `🎱 已锁定球桌(${analysis.table.tw}×${analysis.table.th})，当前无直接或一库可进方案，建议防球。`;
-
-      const best = analysis.shots[0];
-      lastBilliardsLock = { shot: best, table: analysis.table, width: raw.width, height: raw.height };
-
-      if (poolCmd.kind === "analyze") {
-        const top3 = analysis.shots.slice(0, 3).map((s, i) => `${i + 1}. ${formatShotSummary(s)}`).join(" | ");
-        const elapsed = Math.max(1, Date.now() - t0);
-        skillStore.recordZeroTokenHit("灵杆:球局分析", elapsed, 2500);
-        return `🎱 球桌${analysis.table.tw}×${analysis.table.th} 推荐 (${elapsed}ms)：${top3}`;
-      }
-
-      const { aimMove, shootHold, holdMs } = computeShootAction(best, analysis.table, raw.width, raw.height, poolCmd.power, cal);
-      if (poolCmd.kind === "aim") {
-        await act([aimMove], true);
-        const elapsed = Math.max(1, Date.now() - t0);
-        skillStore.recordZeroTokenHit("灵杆:高杠杆瞄准", elapsed, 2500);
-        return `🎱 灵杆锁死[${analysis.table.tw}×${analysis.table.th}]：${formatShotSummary(best)} (${elapsed}ms · 0 Token)`;
-      }
-      // Shoot mode: QQ 2D Billiards native hover-aim + stationary zero-drift power-bar charge & release
-      learner.recordExecutedShot([shootHold], best);
-      await act([shootHold], true);
-      const elapsed = Math.max(1, Date.now() - t0);
-      skillStore.recordZeroTokenHit("灵杆:精准击球", elapsed, 3000);
-      return `🎱 灵杆蓄力出杆[${holdMs}ms]：${formatShotSummary(best)} (${elapsed}ms · 0 Token)`;
     })();
   }
   const wfCmd = parseWorkflowEngineCommand(input);
@@ -3746,15 +3183,6 @@ async function run(input) {
         return;
       }
       if (token !== epoch) return;
-      const skillPromise = tryLingyuSkillOrCompound(input);
-      if (skillPromise) {
-        const skillRes = await skillPromise;
-        if (token !== epoch) return;
-        if (!(skillRes && typeof skillRes === "object" && typeof skillRes.handoffText === "string")) {
-          finish(String(skillRes || tr("Done")), "done");
-          return;
-        }
-      }
       if (!configured()) {
         finish(tr("Couldn’t find that on your screen."), "reply");
         return;

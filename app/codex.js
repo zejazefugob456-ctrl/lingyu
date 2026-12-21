@@ -648,21 +648,6 @@ class Subscription {
       if (this.closed || this.current !== turn) return;
       if (turn.id) this.abort(turn.id);
       this.current = null;
-      // On long tasks / games, auto-retry once or twice on transient turn stall instead of aborting!
-      if ((turn.longTask || turn.gameProfile) && (turn._timeoutRetries || 0) < 3 && this.threadId && !this.closed) {
-        turn._timeoutRetries = (turn._timeoutRetries || 0) + 1;
-        this._continueToCompletion(
-          turn,
-          `上一轮响应超时，已为你重新附上最新高清截图，请直接继续完成剩余目标：「${turn.queryText}」。`,
-          true,
-        ).then((ok) => {
-          if (!ok && !this.closed && !this.current) {
-            this.asking = false;
-            this.done("响应超时，请检查网络或代理连接后重试。");
-          }
-        });
-        return;
-      }
       this.asking = false;
       for (const q of this.queue) q.pending?.controller?.abort();
       this.queue = [];
@@ -675,36 +660,26 @@ class Subscription {
     const g = this.generation;
     this.status("⚡ 继续完成剩余目标…");
     const semMapPromise = this.semanticMap ? this.semanticMap(true, 45).catch(() => "") : Promise.resolve("");
-    const wantHd = Boolean(forceHd || prevActive.gameProfile?.hd);
     const url =
-      (wantHd ? await this.frame(false, true).catch(() => "") : "") ||
+      (forceHd ? await this.frame(false, true).catch(() => "") : "") ||
       (await this.frame().catch(() => "")) ||
       prevActive.lastFrameUrl ||
       "";
     if (this.closed || g !== this.generation || !url) return false;
-    const [hint, semMap, billiardsInfo] = await Promise.all([
+    const [hint, semMap] = await Promise.all([
       this.observe ? this.observe(url) : Promise.resolve(""),
       semMapPromise,
-      prevActive.gameProfile?.id === "billiards" && this.billiardsTelemetry
-        ? this.billiardsTelemetry(url).catch(() => "")
-        : Promise.resolve(""),
     ]);
     if (this.closed || g !== this.generation) return false;
-    prevActive.stuckGuard?.reset?.();
     const input = [
       { type: "image", url },
       ...(hint ? [{ type: "text", text: hint, text_elements: [] }] : []),
       ...(semMap ? [{ type: "text", text: semMap, text_elements: [] }] : []),
-      ...(billiardsInfo ? [{ type: "text", text: billiardsInfo, text_elements: [] }] : []),
       { type: "text", text: promptText, text_elements: [] },
     ];
     const nextTurn = {
       ...prevActive,
       id: null,
-      maxRounds:
-        (prevActive.rounds || 0) >= (prevActive.maxRounds || 200) - 20
-          ? (prevActive.maxRounds || 200) + 100
-          : prevActive.maxRounds || 200,
       autoContinueCount: (prevActive.autoContinueCount || 0) + 1,
       reply: "",
       pending: false,
@@ -1006,48 +981,22 @@ class Subscription {
     }
     this.status("Looking…");
     const isCardCmd = isCardCommand(text);
-    let gameProfile = typeof text === "string" ? this.detectGame?.(text) || null : null;
-    const useHdFrame = Boolean(isCardCmd || gameProfile?.hd);
     const semMapPromise = !isCardCmd && this.semanticMap ? this.semanticMap(false, 45).catch(() => "") : Promise.resolve("");
-    const url = (useHdFrame ? await this.frame(false, true).catch(() => "") : "") || prefetchedUrl || (localShotPromise ? await localShotPromise : "") || (await this.frame());
+    const url = (isCardCmd ? await this.frame(false, true).catch(() => "") : "") || prefetchedUrl || (localShotPromise ? await localShotPromise : "") || (await this.frame());
     if (this.closed || g !== this.generation) return;
-    let probedBilliardsInfo = "";
-    // Only probe screen for a billiards table when gameProfile already indicates billiards/generic_game
-    // or the user explicitly mentions billiards/snooker — never hijack unrelated desktop/chat commands!
-    const wantsBilliardsProbe =
-      gameProfile?.id === "billiards" ||
-      gameProfile?.id === "generic_game" ||
-      (typeof text === "string" && /台球|桌球|斯诺克|苏诺克|司诺克|思诺克|snooker|billiards|红球|彩球|白球|出杆|瞄准|摆球/i.test(text));
-    if (wantsBilliardsProbe && (!gameProfile || gameProfile.id === "generic_game") && this.probeBilliardsOnScreen) {
-      const probed = await this.probeBilliardsOnScreen(url).catch(() => null);
-      if (probed?.profile) {
-        gameProfile = { ...probed.profile, continuous: Boolean(gameProfile?.continuous) };
-        probedBilliardsInfo = probed.telemetry || "";
-      }
-    }
-    this.status(gameProfile ? `🎮 王者适配·${gameProfile.label}…` : "Thinking…");
+    this.status("Thinking…");
     const [hint, semMap] = await Promise.all([
       this.observe ? this.observe(url) : Promise.resolve(""),
       semMapPromise,
     ]);
     if (this.closed || g !== this.generation) return;
     const playHint = isCardCmd ? this.hintCoords?.("出牌") : null;
-    const longTask = Boolean((typeof text === "string" && isLongTask(text)) || gameProfile?.continuous);
+    const longTask = typeof text === "string" && isLongTask(text);
     if (longTask) this.longTask?.startTask(text);
-    const gameDirective = gameProfile ? this.formatGameDirective?.(gameProfile) || "" : "";
-    const gameMastery = gameProfile ? this.gameLearnStart?.(gameProfile) || "" : "";
-    const billiardsInfo =
-      probedBilliardsInfo ||
-      (gameProfile?.id === "billiards" && this.billiardsTelemetry
-        ? await this.billiardsTelemetry(url).catch(() => "")
-        : "");
     const input = [
       { type: "image", url },
       ...(hint ? [{ type: "text", text: hint, text_elements: [] }] : []),
       ...(semMap ? [{ type: "text", text: semMap, text_elements: [] }] : []),
-      ...(gameDirective ? [{ type: "text", text: gameDirective, text_elements: [] }] : []),
-      ...(gameMastery ? [{ type: "text", text: gameMastery, text_elements: [] }] : []),
-      ...(billiardsInfo ? [{ type: "text", text: billiardsInfo, text_elements: [] }] : []),
       audio
         ? { type: "audio", url: audio }
         : {
@@ -1061,7 +1010,7 @@ class Subscription {
                   : `（底部0-1000标尺：黄字=x，青字=y。直读牌左上角黄字x点击，勿估算！${playHint ? `「出牌」按钮约(${playHint.x},${playHint.y})。` : ""}若见「取消托管」先点掉再出牌。）`;
               }
               if (longTask && !isCardCmd) {
-                t += "（铁律：必须把用户交代的全部目标100%彻底执行完毕才能停止；严禁中途汇报、严禁说「没打完/你可以继续」，对手回合或加载中就调用 wait 等待，确定连续动作可单次打包最多4步，直至目标真正全部完成！）";
+                t += "（长任务/工作流模式：请分步稳健推进直至目标全部完成；确定连续动作可单次打包最多4步以减少等待。）";
               }
               if (!isCardCmd && this.listMinimized) {
                 const mins = this.listMinimized();
@@ -1084,13 +1033,11 @@ class Subscription {
       id: null,
       reply: "",
       rounds: 0,
-      maxRounds: longTask ? 200 : 60,
+      maxRounds: longTask ? 120 : 50,
       longTask,
-      gameProfile,
       milestones: typeof text === "string" ? extractMilestones(text) : [],
       autoContinueCount: 0,
-      wantHdNext: Boolean(gameProfile?.hd),
-      stuckGuard: createStuckGuard(longTask || gameProfile ? 60 : 18),
+      stuckGuard: createStuckGuard(6),
       lastFrame: frameHash(url),
       lastFrameUrl: url,
       frameChanged: false,
@@ -1218,7 +1165,7 @@ class Subscription {
       active.pending = true;
       let result, toolOk = true;
       const isPureWait = Array.isArray(steps) && steps.length === 1 && steps[0]?.action === "wait";
-      const redundantWait = isPureWait && !active.gameProfile && (active.rounds === 1 || active.lastWasWait);
+      const redundantWait = isPureWait && (active.rounds === 1 || active.lastWasWait);
       active.lastWasWait = isPureWait;
       try {
         if (redundantWait) {
@@ -1248,31 +1195,22 @@ class Subscription {
       if (!active.isCombo) this.preScanSemantic?.();
       const semMapPromise = !active.isCombo && this.semanticMap ? this.semanticMap(true, 45).catch(() => "") : Promise.resolve("");
       const imageUrl = await smartPostActionCapture({
-        capture: () => this.frame(false, Boolean(active.isCombo || active.wantHdNext)),
+        capture: () => this.frame(false, !!active.isCombo),
         prevFrameUrl: active.lastFrameUrl,
         frameDelta: this.frameDelta,
         steps,
         isCancelled: () => this.current !== active || this.closed,
       });
       if (this.current !== active) return;
-      const [hint, semMap, billiardsInfo] = await Promise.all([
+      const [hint, semMap] = await Promise.all([
         this.observe ? this.observe(imageUrl) : Promise.resolve(""),
         semMapPromise,
-        active.gameProfile?.id === "billiards" && this.billiardsTelemetry
-          ? this.billiardsTelemetry(imageUrl).catch(() => "")
-          : Promise.resolve(""),
       ]);
       if (this.current !== active) return;
       const hash = frameHash(imageUrl);
       const delta = this.frameDelta?.(active.lastFrameUrl, imageUrl);
       const unchanged = Boolean((hash && hash === active.lastFrame) || delta?.unchanged);
-      // Intentional wait actions (opponent turn, loading, ball rolling) must NEVER count as frozen/stuck!
-      const stuck = active.stuckGuard?.observe(Boolean(unchanged && !isPureWait));
-      const gameLearnHint =
-        active.gameProfile && !isPureWait
-          ? this.gameLearnStep?.(active.gameProfile, { unchanged, deltaRatio: delta?.ratio || 0 }) || ""
-          : "";
-      active.wantHdNext = Boolean(active.gameProfile?.hd || stuck?.needHd);
+      const stuck = active.stuckGuard?.observe(Boolean(unchanged));
       if (stuck?.abort) {
         if (active.longTask) this.longTask?.pauseTask(stuck.directive);
         active.pending = false;
@@ -1289,8 +1227,6 @@ class Subscription {
             stuck?.directive,
             hint,
             semMap,
-            gameLearnHint,
-            billiardsInfo,
             active.isCombo && (() => {
               const ph = this.hintCoords?.("出牌");
               const slots = this.cardSlots?.() || "";
@@ -1334,11 +1270,7 @@ class Subscription {
       // Verified Final-Step Short-Circuit: if the model explicitly marked final:true,
       // the action succeeded cleanly, AND visual change was verified (when expected),
       // finish immediately without wasting a 2-second trailing confirmation round!
-      const wantsFinal =
-        p.arguments?.final === true &&
-        !active.isCombo &&
-        !active.gameProfile?.continuous &&
-        !redundantWait;
+      const wantsFinal = p.arguments?.final === true && !active.isCombo && !redundantWait;
       const milestonesDone =
         !active.milestones ||
         active.milestones.length < 2 ||
@@ -1393,6 +1325,8 @@ class Subscription {
         throw Error("ChatGPT ended the turn during an action.");
       this.current = null;
       this.turns = (this.turns || 0) + 1;
+      if (this.turns >= 10 && !this.queue.length && !this.closed && !this.asking)
+        this._openThread().catch(() => { this.turns = 8; });
       if (this.queue.length && !this.closed) {
         const next = this.queue.shift();
         this._runAsk(next.text, next.url, next.pending, this.generation);
@@ -1401,32 +1335,15 @@ class Subscription {
       if (p.turn?.status !== "completed") {
         const msg = p.turn?.error?.message || "ChatGPT request interrupted.";
         if (/disconnected|stopped|launch|Sign in|timed out/i.test(msg)) throw Error(msg);
-        // Transient turn interruption mid-task: seamlessly auto-continue instead of aborting!
-        if (
-          active.queryText &&
-          (active.autoContinueCount || 0) < 30 &&
-          !this.closed &&
-          this.threadId
-        ) {
-          const ok = await this._continueToCompletion(
-            active,
-            `上一轮连接短暂中断，已为你重新附上最新高清截图，请直接继续把用户的完整目标彻底完成：「${active.queryText}」。`,
-            true,
-          );
-          if (ok) return;
-        }
         this.done(msg);
         return;
       }
-      // Clean same-thread goal-completion guard: MUST run BEFORE rotating thread so threadId is never wiped mid-task!
+      // Clean same-thread goal-completion guard: never stop halfway until goal is genuinely finished!
       const cont = needsGoalContinuation(active);
       if (cont.continueTask && !this.closed && this.threadId) {
         const ok = await this._continueToCompletion(active, cont.prompt, cont.forceHd);
         if (ok) return;
       }
-      if (this.turns >= 10 && !this.queue.length && !this.closed && !this.asking)
-        this._openThread().catch(() => { this.turns = 8; });
-      if (active.gameProfile) this.gameLearnFinish?.(active.gameProfile);
       if (active.longTask) this.longTask?.completeTask();
       if (active.stepCount === 1 && active.singleStep && active.queryText && active.initialUrl)
         this.remember?.(active.queryText, active.singleStep, active.initialUrl);

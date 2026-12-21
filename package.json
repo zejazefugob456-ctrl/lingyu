@@ -1,9 +1,9 @@
 {
   "name": "lingyu",
   "productName": "灵驭 (Lingyu)",
-  "version": "3.71.1",
+  "version": "3.72.0",
   "private": false,
-  "description": "Ultra-low-latency Windows & macOS AI desktop voice & vision controller (v3.71.1) with LingTong 0.02ms pre-scanned UIA, CloudTurbo 0.09ms frame-delta & magnetic click snapper, LingVoice silent-sink mic engine, and LingCue 0.016-deg sub-pixel billiards physics & 360-deg reflection solver.",
+  "description": "Ultra-low-latency Windows & macOS AI desktop voice & vision controller (v3.72.0 Pure Desktop Flagship) with LingTong 0.02ms pre-scanned UIA, CloudTurbo 0.09ms frame-delta & magnetic click snapper, LingVoice silent-sink mic engine, 3-layer anti-noise shield, and 120-round checkpointed workflows.",
   "author": "Lingyu Contributors (originally based on Opensky by Saad Kamal)",
   "main": "app/main.js",
   "dependencies": {

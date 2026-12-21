@@ -24,7 +24,7 @@ const EMERGENCY_STOP_RE =
 
 // Complete atomic commands that can fire at ultra-fast 140ms (7 blocks) without waiting
 const ATOMIC_FAST_RE =
-  /^(?:停|停下|停止|住手|别点了|不出|不要|要不起|过|过了|过牌|出牌|打出去|管上|压死|提示|托管|取消托管|解除托管|静音|取消静音|返回桌面|最小化|最大化|刷新|复制|粘贴|撤回|保存|截屏|暂停|播放|下一首|上一首|继续任务|断点续跑|结束录制|校准球桌|检测球桌|瞄准|桌球瞄准|自动打|打这杆|打球|打进|击球|出杆|轻推|中力打|大力打|微调左|微调右|分析球局)[。！!,.，]*$/i;
+  /^(?:停|停下|停止|住手|别点了|不出|不要|要不起|过|过了|过牌|出牌|打出去|管上|压死|提示|托管|取消托管|解除托管|静音|取消静音|返回桌面|最小化|最大化|刷新|复制|粘贴|撤回|保存|截屏|暂停|播放|下一首|上一首|继续任务|断点续跑|结束录制)[。！!,.，]*$/i;
 
 // Trailing continuation cues: ONLY explicit conjunctions/commas so short complete commands never stall!
 const CONTINUATION_TAIL_RE =

@@ -345,7 +345,6 @@ async function startVoice(automatic) {
       audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
     });
   } catch {
-    // Fallback for 2-channel USB microphones (e.g. AULA-GS8) that reject strict mono/AEC constraints
     mic = await navigator.mediaDevices.getUserMedia({ audio: true });
   }
   if (v !== version) {
@@ -373,7 +372,6 @@ async function startVoice(automatic) {
   }
   checkAudio();
   const rate = session.rate || 24000;
-  // Use silent software sink so capture never stalls when a USB/virtual speaker WASAPI output clock hangs.
   try {
     context = new AudioContext({ sampleRate: rate, sinkId: { type: "none" } });
   } catch {

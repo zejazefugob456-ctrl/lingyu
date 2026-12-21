@@ -55,73 +55,8 @@ function tapPointer() {
   void peak.offsetWidth;
   peak.classList.add("tap");
 }
-let autopilotBadge;
-function updateAutopilotBadge(text) {
-  if (!text) {
-    autopilotBadge?.remove();
-    autopilotBadge = null;
-    return;
-  }
-  if (!autopilotBadge?.isConnected) {
-    autopilotBadge = document.createElement("div");
-    autopilotBadge.id = "lingyu-autopilot-badge";
-    Object.assign(autopilotBadge.style, {
-      position: "fixed",
-      top: "14px",
-      left: "50%",
-      transform: "translateX(-50%)",
-      display: "flex",
-      alignItems: "center",
-      gap: "10px",
-      padding: "8px 18px",
-      borderRadius: "999px",
-      background: "rgba(14, 22, 32, 0.90)",
-      border: "1.5px solid rgba(56, 217, 181, 0.85)",
-      boxShadow: "0 8px 28px rgba(0, 0, 0, 0.45), 0 0 18px rgba(56, 217, 181, 0.28)",
-      color: "#f4f8ff",
-      fontFamily: "system-ui, -apple-system, 'Microsoft YaHei', sans-serif",
-      fontSize: "14px",
-      fontWeight: "600",
-      letterSpacing: "0.2px",
-      pointerEvents: "none",
-      zIndex: "999999",
-      whiteSpace: "nowrap",
-    });
-    const dot = document.createElement("span");
-    Object.assign(dot.style, {
-      width: "10px",
-      height: "10px",
-      borderRadius: "50%",
-      background: "#38d9b5",
-      boxShadow: "0 0 10px #38d9b5",
-      display: "inline-block",
-      flexShrink: "0",
-    });
-    const label = document.createElement("span");
-    label.className = "ap-text";
-    const hint = document.createElement("span");
-    hint.textContent = "Esc 停止";
-    Object.assign(hint.style, {
-      fontSize: "11px",
-      padding: "2px 8px",
-      borderRadius: "999px",
-      background: "rgba(255, 255, 255, 0.12)",
-      color: "#a8c5d8",
-      fontWeight: "500",
-    });
-    autopilotBadge.append(dot, label, hint);
-    document.body.append(autopilotBadge);
-  }
-  const label = autopilotBadge.querySelector(".ap-text");
-  if (label) label.textContent = text;
-}
-sky.on("clear", () => {
-  const keepBadge = autopilotBadge?.isConnected ? autopilotBadge : null;
-  document.body.replaceChildren();
-  if (keepBadge) document.body.append(keepBadge);
-});
+sky.on("clear", () => document.body.replaceChildren());
 sky.on("mark", (s) => {
-  if (s.action === "autopilot_badge") return updateAutopilotBadge(s.text || "");
   if (s.action === "pointer") return movePointer(s);
   if (s.action === "tap") return tapPointer();
   if (s.action === "numbers") {
