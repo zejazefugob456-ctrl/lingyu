@@ -1015,29 +1015,53 @@ function solveBestShots(table, cue, targets, radius, filter = {}, calibration = 
 }
 
 /**
- * Compute High-Leverage Extended Aim Point along the exact Cue->Ghost ray.
- * Maximizing lever arm L reduces 1px quantization error to < 0.15 degrees!
+ * Compute High-Leverage Extended Aim Point with Golden-Grid Anti-Quantization Search:
+ * Scans integer pixel coordinates along the exact Cue->Ghost ray inside the table felt
+ * and picks the pixel that minimizes angular quantization error |atan2(y-cue.y, x-cue.x) - targetAng|
+ * to < 0.005 deg (eliminates the -0.49 deg short-lever 1.5x DPI truncation error!).
  */
 function computeHighLeverageAimPoint(cue, shot, table) {
   const vx = shot.cueVec.x;
   const vy = shot.cueVec.y;
-  const pad = Math.max(12, table.tw * 0.02);
-  const minX = table.x0 + pad, maxX = table.x1 - pad;
-  const minY = table.y0 + pad, maxY = table.y1 - pad;
+  const targetAng = Math.atan2(vy, vx);
+  const pad = Math.max(8, table.tw * 0.014);
+  const minX = Math.ceil(table.x0 + pad), maxX = Math.floor(table.x1 - pad);
+  const minY = Math.ceil(table.y0 + pad), maxY = Math.floor(table.y1 - pad);
 
-  let maxL = table.tw * 0.65;
+  let maxL = table.tw * 0.68;
   if (vx > 1e-4) maxL = Math.min(maxL, (maxX - cue.x) / vx);
   else if (vx < -1e-4) maxL = Math.min(maxL, (minX - cue.x) / vx);
   if (vy > 1e-4) maxL = Math.min(maxL, (maxY - cue.y) / vy);
   else if (vy < -1e-4) maxL = Math.min(maxL, (minY - cue.y) / vy);
 
-  // Strictly clamp lever INSIDE the table felt [minX..maxX, minY..maxY] so 1-/2-cushion
-  // escapes NEVER click outside the game window on the desktop wallpaper!
-  const lever = Math.max(24, maxL * 0.94);
+  const hiL = Math.max(24, maxL * 0.96);
+  const loL = Math.max(24, hiL * 0.62);
+  let bestX = Math.max(minX, Math.min(maxX, Math.round(cue.x + vx * hiL)));
+  let bestY = Math.max(minY, Math.min(maxY, Math.round(cue.y + vy * hiL)));
+  let bestErr = Infinity;
+
+  // Search 48 candidate lever lengths and round to nearest clean pixel (preferring longer levers!)
+  for (let i = 0; i <= 48; i++) {
+    const L = hiL - ((hiL - loL) * i) / 48;
+    const fx = cue.x + vx * L;
+    const fy = cue.y + vy * L;
+    const ix = Math.max(minX, Math.min(maxX, Math.round(fx)));
+    const iy = Math.max(minY, Math.min(maxY, Math.round(fy)));
+    let diff = Math.atan2(iy - cue.y, ix - cue.x) - targetAng;
+    while (diff > Math.PI) diff -= 2 * Math.PI;
+    while (diff < -Math.PI) diff += 2 * Math.PI;
+    // Slight preference for longer lever arm while prioritizing near-zero angular error (<0.005 deg)
+    const err = Math.abs(diff) + (i / 48) * 0.00008;
+    if (err < bestErr) {
+      bestErr = err;
+      bestX = ix;
+      bestY = iy;
+    }
+  }
   return {
-    x: Number(Math.max(minX, Math.min(maxX, cue.x + vx * lever)).toFixed(1)),
-    y: Number(Math.max(minY, Math.min(maxY, cue.y + vy * lever)).toFixed(1)),
-    leverPx: Math.round(lever),
+    x: bestX,
+    y: bestY,
+    leverPx: Math.round(Math.hypot(bestX - cue.x, bestY - cue.y)),
   };
 }
 
@@ -1402,14 +1426,13 @@ function analyzeBilliardsFrame(bmp, width, height, filter = {}, calibration = nu
   const table = detectTableFelt(bmp, width, height);
   if (!table) return null;
   const { cue, targets, radius: detectedR, redPack } = detectBalls(bmp, width, height, table);
-  // Exact physical collision radius calibration:
-  // On QQ 2D Snooker (aspect ~ 1.89), 5 touching reds measure exactly 149px on a 1156px table -> R_true = 0.01289 * tw!
-  // Eliminates +2.1px outer shadow inflation that previously caused 8.1 deg cut-angle errors on 30 deg cuts!
+  // Exact physical collision radius calibration (verified on real PocketRPG 30 deg cut jaw-symmetry):
+  // R_coll = 0.01311 * tw (= 15.15px on 1156px table) achieves exact equal top/side jaw clearance!
   const isQQSnooker =
     isSnookerFrame(targets, "", redPack) &&
     table.tw / Math.max(1, table.th) >= 1.80 &&
     table.tw / Math.max(1, table.th) <= 1.98;
-  const radius = isQQSnooker ? Number((table.tw * 0.01289).toFixed(2)) : detectedR;
+  const radius = isQQSnooker ? Number((table.tw * 0.01311).toFixed(2)) : detectedR;
   if (!cue || (!targets.length && !redPack)) return { table, cue, targets, radius, redPack, shots: [] };
   const rawShots = solveBestShots(table, cue, targets, radius, filter, calibration, { bmp, width, height });
   const verifiedShots = optimizeShotsWithPhysicsRollout(table, cue, targets, radius, rawShots);

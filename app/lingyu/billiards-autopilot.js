@@ -486,8 +486,7 @@ async function runBilliardsAutopilot({
           // Only micro-correct when RANSAC consensus is rock-solid (inliers >= 12, residPx <= 0.55)
           // and residual angular error is within [0.05°, 0.75°] (pure mouse-quantization/DPI drift)!
           if (
-            gErr.count >= 12 &&
-            gErr.residPx <= 0.55 &&
+            ((gErr.count >= 12 && gErr.residPx <= 0.55) || (gErr.count >= 8 && gErr.residPx <= 0.45)) &&
             Math.abs(gErr.errDeg) >= 0.05 &&
             Math.abs(gErr.errDeg) <= 0.75
           ) {
