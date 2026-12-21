@@ -12,7 +12,7 @@ permissions:
 jobs:
   build-mac:
     name: macOS Build, Test & OTA Package (arm64 + x64)
-    runs-on: macos-latest
+    runs-on: macos-14
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -136,14 +136,14 @@ jobs:
 
   publish:
     name: Publish GitHub Release & OTA Channel
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: always() && startsWith(github.ref, 'refs/tags/v') && (needs.build-win.result == 'success' || needs.build-mac.result == 'success')
     needs: [build-mac, build-win]
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Download all release artifacts
+      - name: Download all available release artifacts
         uses: actions/download-artifact@v4
         with:
           path: release-assets
@@ -152,23 +152,32 @@ jobs:
       - name: Generate per-platform OTA update-manifest.json
         run: |
           VERSION=$(node -p "require('./package.json').version")
-          WIN_SHA=$(sha256sum release-assets/app-win-x64.asar | awk '{print $1}')
-          MAC_ARM_SHA=$(sha256sum release-assets/app-mac-arm64.asar | awk '{print $1}')
-          MAC_X64_SHA=$(sha256sum release-assets/app-mac-x64.asar | awk '{print $1}')
-          cp release-assets/app-win-x64.asar release-assets/app.asar
+          WIN_SHA=""
+          MAC_ARM_SHA=""
+          MAC_X64_SHA=""
+          if [ -f release-assets/app-win-x64.asar ]; then
+            WIN_SHA=$(sha256sum release-assets/app-win-x64.asar | awk '{print $1}')
+            cp release-assets/app-win-x64.asar release-assets/app.asar
+          fi
+          if [ -f release-assets/app-mac-arm64.asar ]; then
+            MAC_ARM_SHA=$(sha256sum release-assets/app-mac-arm64.asar | awk '{print $1}')
+          fi
+          if [ -f release-assets/app-mac-x64.asar ]; then
+            MAC_X64_SHA=$(sha256sum release-assets/app-mac-x64.asar | awk '{print $1}')
+          fi
           node -e "
             const fs = require('node:fs');
             const v = '$VERSION';
             const base = 'https://github.com/zejazefugob456-ctrl/lingyu/releases/download/v' + v;
+            const targets = {};
+            if ('$WIN_SHA') targets['win32-x64'] = { asarUrl: base + '/app-win-x64.asar', asarSha256: '$WIN_SHA' };
+            if ('$MAC_ARM_SHA') targets['darwin-arm64'] = { asarUrl: base + '/app-mac-arm64.asar', asarSha256: '$MAC_ARM_SHA' };
+            if ('$MAC_X64_SHA') targets['darwin-x64'] = { asarUrl: base + '/app-mac-x64.asar', asarSha256: '$MAC_X64_SHA' };
             const manifest = {
               version: v,
-              asarSha256: '$WIN_SHA',
-              asarUrl: base + '/app-win-x64.asar',
-              targets: {
-                'win32-x64':    { asarUrl: base + '/app-win-x64.asar',    asarSha256: '$WIN_SHA' },
-                'darwin-arm64': { asarUrl: base + '/app-mac-arm64.asar',  asarSha256: '$MAC_ARM_SHA' },
-                'darwin-x64':   { asarUrl: base + '/app-mac-x64.asar',    asarSha256: '$MAC_X64_SHA' }
-              },
+              asarSha256: '$WIN_SHA' || '$MAC_ARM_SHA' || '$MAC_X64_SHA',
+              asarUrl: '$WIN_SHA' ? (base + '/app-win-x64.asar') : (base + '/app-mac-arm64.asar'),
+              targets,
               pageUrl: 'https://github.com/zejazefugob456-ctrl/lingyu/releases/tag/v' + v,
               notes: '灵驭 (Lingyu) v' + v + ' 官方分平台自动更新包',
               publishedAt: new Date().toISOString()
