@@ -48,12 +48,32 @@ jobs:
           bash -n scripts/setup-sensevoice.sh
           bash -n "scripts/mac-installer/一键安装灵驭与本地语音.command"
 
+      - name: Cache Electron binaries
+        uses: actions/cache@v4
+        with:
+          path: ~/Library/Caches/electron
+          key: electron-mac-${{ hashFiles('package-lock.json', 'package.json') }}
+
       - name: Build macOS DMG & ZIP (arm64 + x64)
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
         run: |
-          npx electron-builder --mac dmg zip --arm64 --publish never
-          npx electron-builder --mac dmg zip --x64 --publish never
+          for arch in arm64 x64; do
+            ok=0
+            for attempt in 1 2 3; do
+              echo "Building macOS $arch (attempt $attempt/3)..."
+              if npx electron-builder --mac dmg zip --$arch --publish never; then
+                ok=1
+                break
+              fi
+              echo "Attempt $attempt for $arch failed (transient network/DNS), retrying in 8s..."
+              sleep 8
+            done
+            if [ "$ok" -ne 1 ]; then
+              echo "Failed to build macOS $arch after 3 attempts"
+              exit 1
+            fi
+          done
 
       - name: Extract macOS platform-specific app.asar files
         run: |
