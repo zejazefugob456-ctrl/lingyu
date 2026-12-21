@@ -3868,13 +3868,21 @@ else
     ocrWarmTimer.unref?.();
     // Voice works with every model here. Keep the choice of anyone who made one.
     if (whisper) config = { localVoice: true, ...config };
+    const allowedPermissions = new Set([
+      "media",
+      "microphone",
+      "audioCapture",
+      "display-capture",
+      "speaker-selection",
+      "clipboard-read",
+      "clipboard-sanitized-write",
+      "notifications",
+    ]);
     session.defaultSession.setPermissionCheckHandler((_, permission) => {
-      if (permission === "media" || permission === "microphone" || permission === "audioCapture") return true;
-      return false;
+      return allowedPermissions.has(permission);
     });
     session.defaultSession.setPermissionRequestHandler((_, permission, callback) => {
-      if (permission === "media" || permission === "microphone" || permission === "audioCapture") return callback(true);
-      callback(false);
+      callback(allowedPermissions.has(permission));
     });
     session.defaultSession.setDisplayMediaRequestHandler((req, callback) => {
       if (waylandOnly || req.frame !== bar.webContents.mainFrame)

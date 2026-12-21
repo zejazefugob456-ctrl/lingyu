@@ -406,11 +406,18 @@ const pages = {
         } catch {
           mic = await navigator.mediaDevices.getUserMedia({ audio: true });
         }
-        const ctx = new AudioContext({ sampleRate: 16000 });
+        let ctx;
+        try {
+          ctx = new AudioContext({ sampleRate: 16000, sinkId: { type: "none" } });
+        } catch {
+          ctx = new AudioContext({ sampleRate: 16000 });
+        }
         const chunks = [];
         try {
           await ctx.audioWorklet.addModule("audio.js");
-          const node = new AudioWorkletNode(ctx, "pcm");
+          const node = new AudioWorkletNode(ctx, "pcm", {
+            processorOptions: { targetRate: 16000 },
+          });
           node.port.onmessage = ({ data }) => chunks.push(new Uint8Array(data));
           ctx.createMediaStreamSource(mic).connect(node).connect(ctx.destination);
           await ctx.resume();

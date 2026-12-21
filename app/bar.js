@@ -373,10 +373,17 @@ async function startVoice(automatic) {
   }
   checkAudio();
   const rate = session.rate || 24000;
-  context = new AudioContext({ sampleRate: rate });
+  // Use silent software sink so capture never stalls when a USB/virtual speaker WASAPI output clock hangs.
+  try {
+    context = new AudioContext({ sampleRate: rate, sinkId: { type: "none" } });
+  } catch {
+    context = new AudioContext({ sampleRate: rate });
+  }
   await context.audioWorklet.addModule("audio.js");
   if (v !== version) return;
-  const processor = new AudioWorkletNode(context, "pcm");
+  const processor = new AudioWorkletNode(context, "pcm", {
+    processorOptions: { targetRate: rate },
+  });
   processor.onprocessorerror = audioFailed;
   processor.port.onmessage = ({ data }) => {
     if (!voice || v !== version) return;
