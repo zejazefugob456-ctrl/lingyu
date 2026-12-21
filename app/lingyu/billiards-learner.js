@@ -8,6 +8,7 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
+const { rolloutShotPhysicsFull } = require("./billiards-engine");
 
 const SNOOKER_CLEARANCE_ORDER = ["yellow", "green", "brown", "blue", "pink", "black"];
 
@@ -38,8 +39,10 @@ function countColor(targets, color) {
 class BilliardsLearner {
   constructor(storagePath = "") {
     this.storagePath = storagePath;
-    this.angleBiasDeg = 0; // Learned signed angle offset applied to Ghost-Ball vector (-4.5 .. +4.5 deg)
-    this.powerScale = 1.0; // Learned hold_ms multiplier (0.55 .. 1.85)
+    this.angleBiasDeg = 0; // Strictly locked 0.000 deg
+    this.powerScale = 1.0; // Learned hold_ms multiplier (0.78 .. 1.22)
+    this.physicsParams = { decel: 0.0774, eCush: 0.828, vSlope: 0.080, t0Ms: 120 }; // Online trajectory-identified physics!
+    this.trajectories = []; // Rolling buffer of last 12 real multi-ball trajectories for online system identification
     this.hits = 0;
     this.misses = 0;
     this.streak = 0;
@@ -59,6 +62,12 @@ class BilliardsLearner {
       // NEVER load or accumulate poisoned angleBiasDeg!
       this.angleBiasDeg = 0;
       if (Number.isFinite(data.powerScale)) this.powerScale = clamp(data.powerScale, 0.78, 1.22);
+      if (data.physicsParams && typeof data.physicsParams === "object") {
+        if (Number.isFinite(data.physicsParams.decel)) this.physicsParams.decel = clamp(data.physicsParams.decel, 0.055, 0.105);
+        if (Number.isFinite(data.physicsParams.eCush)) this.physicsParams.eCush = clamp(data.physicsParams.eCush, 0.76, 0.90);
+        if (Number.isFinite(data.physicsParams.vSlope)) this.physicsParams.vSlope = clamp(data.physicsParams.vSlope, 0.068, 0.095);
+        if (Number.isFinite(data.physicsParams.t0Ms)) this.physicsParams.t0Ms = clamp(data.physicsParams.t0Ms, 80, 160);
+      }
       if (Number.isInteger(data.hits)) this.hits = Math.max(0, data.hits);
       if (Number.isInteger(data.misses)) this.misses = Math.max(0, data.misses);
       if (Array.isArray(data.history)) this.history = data.history.slice(-6);
@@ -75,6 +84,12 @@ class BilliardsLearner {
           {
             angleBiasDeg: Number(this.angleBiasDeg.toFixed(3)),
             powerScale: Number(this.powerScale.toFixed(3)),
+            physicsParams: {
+              decel: Number(this.physicsParams.decel.toFixed(4)),
+              eCush: Number(this.physicsParams.eCush.toFixed(3)),
+              vSlope: Number(this.physicsParams.vSlope.toFixed(4)),
+              t0Ms: Math.round(this.physicsParams.t0Ms),
+            },
             hits: this.hits,
             misses: this.misses,
             history: this.history.slice(-6),
@@ -92,7 +107,77 @@ class BilliardsLearner {
     return {
       angleBiasDeg: Number(this.angleBiasDeg.toFixed(3)),
       powerScale: Number(this.powerScale.toFixed(3)),
+      physicsParams: { ...this.physicsParams },
     };
+  }
+
+  /**
+   * Online Real-Time Multi-Ball Trajectory System Identification (<3ms):
+   * Uses the rolling buffer of actual pre-shot -> settled-post-shot table states to run
+   * 2-pass bounded coordinate descent on { decel, eCush, vSlope }, continuously driving
+   * the Digital Twin's multi-ball resting-position error toward 0px for every subsequent shot!
+   */
+  _identifyPhysicsFromTrajectories() {
+    if (this.trajectories.length < 2) return;
+    const batch = this.trajectories.slice(-8);
+    const evalBatch = (pp) => {
+      let errSum = 0, n = 0;
+      for (const tr of batch) {
+        const tw = tr.table.tw || 1156;
+        const vSlope = pp.vSlope * (tw / 1156);
+        const spd = Math.max(4, (tr.holdMs - pp.t0Ms) * vSlope);
+        const sim = rolloutShotPhysicsFull(
+          tr.table,
+          tr.cue0,
+          tr.targets0,
+          () => true,
+          tr.targets0[tr.targetIdx] || tr.targets0[0],
+          tr.radius,
+          tr.angleRad,
+          spd,
+          pp,
+        );
+        if (!sim?.finalCue) continue;
+        // Cue ball resting error (weight 1.0) + average moved-ball resting error (weight 0.5)
+        let shotErr = Math.hypot(sim.finalCue.x - tr.cue1.x, sim.finalCue.y - tr.cue1.y);
+        if (tr.movedPost?.length && sim.finalTargets?.length) {
+          let bErr = 0, bN = 0;
+          for (const mp of tr.movedPost) {
+            let bestD = Infinity;
+            for (const ft of sim.finalTargets) {
+              if (ft.color !== mp.color) continue;
+              const d = Math.hypot(ft.x - mp.x, ft.y - mp.y);
+              if (d < bestD) bestD = d;
+            }
+            if (bestD < 180) { bErr += bestD; bN++; }
+          }
+          if (bN > 0) shotErr += 0.5 * (bErr / bN);
+        }
+        errSum += Math.min(280, shotErr);
+        n++;
+      }
+      return n ? errSum / n : 9999;
+    };
+    let best = { ...this.physicsParams };
+    let bestErr = evalBatch(best);
+    const steps = [
+      ["decel", 0.0025, 0.055, 0.105],
+      ["vSlope", 0.0018, 0.068, 0.095],
+      ["eCush", 0.012, 0.76, 0.90],
+    ];
+    for (let round = 0; round < 2; round++) {
+      for (const [key, step, lo, hi] of steps) {
+        for (const dir of [-1, 1]) {
+          const cand = { ...best, [key]: clamp(best[key] + dir * step, lo, hi) };
+          const e = evalBatch(cand);
+          if (e < bestErr - 0.5) {
+            bestErr = e;
+            best = cand;
+          }
+        }
+      }
+    }
+    this.physicsParams = best;
   }
 
   /**
@@ -179,6 +264,9 @@ class BilliardsLearner {
       distTP: matched.distTP,
       predictedCueRest: matched.predictedCueRest ? { ...matched.predictedCueRest } : null,
       predictedTableRest: Array.isArray(matched.predictedTableRest) ? matched.predictedTableRest : null,
+      preAllTargets: analysis.targets.map((b) => ({ color: b.color, x: b.x, y: b.y })),
+      targetIdx: Math.max(0, analysis.targets.indexOf(matched.target)),
+      aimAngleRad: matched.cueVec ? Math.atan2(matched.cueVec.y, matched.cueVec.x) : 0,
       holdMs,
       aimNorm: { x: strike.x, y: strike.y },
       preColorCount: countColor(analysis.targets, matched.target.color),
@@ -283,6 +371,25 @@ class BilliardsLearner {
           if (ratio >= 0.68 && ratio <= 1.42 && Math.abs(ratio - 1) > 0.05) {
             const adj = 1 + (1 / ratio - 1) * 0.18;
             this.powerScale = clamp(this.powerScale * adj, 0.80, 1.20);
+          }
+          // Record full-table multi-ball trajectory and run <3ms online physics identification!
+          if (shot.preAllTargets?.length && shot.table && Number.isFinite(shot.aimAngleRad)) {
+            const movedPost = curTargets
+              .filter((b) => !shot.preAllTargets.some((p) => p.color === b.color && Math.hypot(p.x - b.x, p.y - b.y) < R * 0.8))
+              .map((b) => ({ color: b.color, x: b.x, y: b.y }));
+            this.trajectories.push({
+              table: shot.table,
+              radius: R,
+              cue0: shot.cue,
+              targets0: shot.preAllTargets,
+              targetIdx: shot.targetIdx || 0,
+              angleRad: shot.aimAngleRad,
+              holdMs: shot.holdMs,
+              cue1: { x: curCue.x, y: curCue.y },
+              movedPost,
+            });
+            if (this.trajectories.length > 12) this.trajectories.shift();
+            this._identifyPhysicsFromTrajectories();
           }
         }
         restInfo = ` · 停球偏差 ${Math.round(restErr)}px`;

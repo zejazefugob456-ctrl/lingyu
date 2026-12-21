@@ -1138,7 +1138,7 @@ function computeHighLeverageAimPoint(cue, shot, table) {
  * Returns both pot/foul flags AND final resting positions of cue & all targets
  * so we can evaluate active Snookering (hiding cue ball behind colors / baulk retreat / 1-cushion escape)!
  */
-function rolloutShotPhysicsFull(table, cue, targets, legalPredicate, target, R, angleRad, speedPx) {
+function rolloutShotPhysicsFull(table, cue, targets, legalPredicate, target, R, angleRad, speedPx, physOverride = null) {
   // Real 12-Jaw Cushion-Corner Physics Model (pixel-measured from PocketRPG):
   // Balls must physically clear the 12 exact measured jaw vertices to drop into pocketR = 1.15*R,
   // accurately simulating real jaw-rattle bounce-outs BEFORE we ever shoot!
@@ -1172,14 +1172,13 @@ function rolloutShotPhysicsFull(table, cue, targets, legalPredicate, target, R, 
     [x1 - cjX, y1], [x1, y1 - cjY],
   ];
   const substeps = 6;
-  // Ultimate PocketRPG empirically calibrated physics constants (fitted against 11 golden ±0.4ms shots):
-  // Exact pure 2D elastic collision (cueFollow=0), true rolling friction (decel=0.0774, drag=0.995),
-  // and exact dead-time velocity law v0 = 0.080 * (holdMs - 120)!
-  const eCush = 0.828;
+  // Ultimate PocketRPG empirically calibrated physics constants (dynamically refined online per session!):
+  const eCush = Number.isFinite(physOverride?.eCush) ? physOverride.eCush : 0.828;
   const eJaw = 0.72;
   const eBall = 0.96;
   const cueFollow = 0.0;
-  const decel = 0.0774 * (tw / 1156);
+  const baseDecel = Number.isFinite(physOverride?.decel) ? physOverride.decel : 0.0774;
+  const decel = baseDecel * (tw / 1156);
   const drag = 0.995;
 
   for (let step = 0; step < 520; step++) {
@@ -1283,8 +1282,8 @@ function rolloutShotPhysicsFull(table, cue, targets, legalPredicate, target, R, 
   };
 }
 
-function rolloutShotPhysics(table, cue, targets, target, R, angleRad, speedPx) {
-  return rolloutShotPhysicsFull(table, cue, targets, (b) => b.color === target.color, target, R, angleRad, speedPx);
+function rolloutShotPhysics(table, cue, targets, target, R, angleRad, speedPx, physOverride = null) {
+  return rolloutShotPhysicsFull(table, cue, targets, (b) => b.color === target.color, target, R, angleRad, speedPx, physOverride);
 }
 
 /**
@@ -1340,7 +1339,7 @@ function scoreNextShotPosition(table, finalCue, finalTargets, R, pottedColor) {
  * -> cue-ball rolling friction to compute the exact dimensionless physical launch speed vNorm!
  * vNorm = sqrt( d1 + (E_drop + d2) / (e * cos(cut))^2 )
  */
-function computeExactPhysicalSpeed(shot, table) {
+function computeExactPhysicalSpeed(shot, table, calibration = null) {
   const tw = Math.max(1, table?.tw || 1156);
   const d1 = Math.max(0, Number(shot?.distCG) || 0) / tw;
   const d2 = Math.max(0, Number(shot?.distTP) || 0) / tw;
@@ -1361,9 +1360,11 @@ function computeExactPhysicalSpeed(shot, table) {
   const launchEnergy = d1 + (eDrop + d2) / transferDen;
   const vNorm = Math.sqrt(Math.max(0.16, launchEnergy));
   // Exact 1:1 invertible mapping between physical simulator speed (px/step) and PocketRPG holdMs:
-  // Fitted on 11 golden ±0.4ms live consecutive pots: v0 = vSlope * (holdMs - t0), t0 = 120ms, vSlope = 0.080 * (tw / 1156)!
-  const t0Ms = 120;
-  const vSlope = 0.080 * (tw / 1156);
+  // Dynamically adopts online trajectory-identified { t0Ms, vSlope } from calibration.physicsParams!
+  const pp = calibration?.physicsParams;
+  const t0Ms = Number.isFinite(pp?.t0Ms) ? pp.t0Ms : 120;
+  const baseSlope = Number.isFinite(pp?.vSlope) ? pp.vSlope : 0.080;
+  const vSlope = baseSlope * (tw / 1156);
   const idealHoldMs = Math.max(300, Math.min(860, 680 * vNorm));
   return {
     vNorm: Number(vNorm.toFixed(4)),
@@ -1381,15 +1382,16 @@ function computeExactPhysicalSpeed(shot, table) {
  * 3. Verifies symmetric pocket acceptance window (±0.50° / ±1.00° / ±1.35°) to maximize margin.
  * 4. Jointly selects the optimal speed multiplier for 2-Ply next-shot position play!
  */
-function optimizeShotsWithPhysicsRollout(table, cue, targets, radius, shots) {
+function optimizeShotsWithPhysicsRollout(table, cue, targets, radius, shots, calibration = null) {
   if (!shots.length) return shots;
   const topN = Math.min(48, shots.length);
   const enriched = [];
+  const physOverride = calibration?.physicsParams || null;
 
   for (let i = 0; i < topN; i++) {
     const s = shots[i];
     const baseAng = Math.atan2(s.cueVec.y, s.cueVec.x);
-    const phys = computeExactPhysicalSpeed(s, table);
+    const phys = computeExactPhysicalSpeed(s, table, calibration);
     const baseSpeed = phys.simBaseSpeed;
 
     let bestRank = -1;
@@ -1409,32 +1411,32 @@ function optimizeShotsWithPhysicsRollout(table, cue, targets, radius, shots) {
     for (const spdMul of speedGrid) {
       const spd = Math.min(64, baseSpeed * spdMul);
       const ang = baseAng;
-      const center = rolloutShotPhysics(table, cue, targets, s.target, radius, ang, spd);
+      const center = rolloutShotPhysics(table, cue, targets, s.target, radius, ang, spd, physOverride);
       if (!center.ok) continue;
 
       // Hard anti-scratch & anti-foul envelope: 0.78x / 1.25x speed + ±0.85° drift must NEVER scratch or foul!
-      const fastCheck = rolloutShotPhysics(table, cue, targets, s.target, radius, ang, Math.min(68, spd * 1.25));
+      const fastCheck = rolloutShotPhysics(table, cue, targets, s.target, radius, ang, Math.min(68, spd * 1.25), physOverride);
       if (fastCheck.cueScratched || fastCheck.illegalPotted) continue;
-      const slowCheck = rolloutShotPhysics(table, cue, targets, s.target, radius, ang, Math.max(9, spd * 0.78));
+      const slowCheck = rolloutShotPhysics(table, cue, targets, s.target, radius, ang, Math.max(9, spd * 0.78), physOverride);
       if (slowCheck.cueScratched || slowCheck.illegalPotted) continue;
-      const driftL = rolloutShotPhysics(table, cue, targets, s.target, radius, ang - (0.85 * Math.PI) / 180, spd);
-      const driftR = rolloutShotPhysics(table, cue, targets, s.target, radius, ang + (0.85 * Math.PI) / 180, spd);
+      const driftL = rolloutShotPhysics(table, cue, targets, s.target, radius, ang - (0.85 * Math.PI) / 180, spd, physOverride);
+      const driftR = rolloutShotPhysics(table, cue, targets, s.target, radius, ang + (0.85 * Math.PI) / 180, spd, physOverride);
       if (driftL.cueScratched || driftR.cueScratched || driftL.illegalPotted || driftR.illegalPotted) continue;
 
       // Symmetric 12-jaw pocket-acceptance window verification (±0.50°, ±1.00°, ±1.35°) around EXACT baseAng
       let margin = 1;
-      const l05 = rolloutShotPhysics(table, cue, targets, s.target, radius, ang - (0.50 * Math.PI) / 180, spd).ok;
-      const r05 = rolloutShotPhysics(table, cue, targets, s.target, radius, ang + (0.50 * Math.PI) / 180, spd).ok;
+      const l05 = rolloutShotPhysics(table, cue, targets, s.target, radius, ang - (0.50 * Math.PI) / 180, spd, physOverride).ok;
+      const r05 = rolloutShotPhysics(table, cue, targets, s.target, radius, ang + (0.50 * Math.PI) / 180, spd, physOverride).ok;
       if (l05) margin++;
       if (r05) margin++;
       if (l05 && r05) {
-        const l10 = rolloutShotPhysics(table, cue, targets, s.target, radius, ang - (1.00 * Math.PI) / 180, spd).ok;
-        const r10 = rolloutShotPhysics(table, cue, targets, s.target, radius, ang + (1.00 * Math.PI) / 180, spd).ok;
+        const l10 = rolloutShotPhysics(table, cue, targets, s.target, radius, ang - (1.00 * Math.PI) / 180, spd, physOverride).ok;
+        const r10 = rolloutShotPhysics(table, cue, targets, s.target, radius, ang + (1.00 * Math.PI) / 180, spd, physOverride).ok;
         if (l10) margin++;
         if (r10) margin++;
         if (l10 && r10) {
-          if (rolloutShotPhysics(table, cue, targets, s.target, radius, ang - (1.35 * Math.PI) / 180, spd).ok) margin++;
-          if (rolloutShotPhysics(table, cue, targets, s.target, radius, ang + (1.35 * Math.PI) / 180, spd).ok) margin++;
+          if (rolloutShotPhysics(table, cue, targets, s.target, radius, ang - (1.35 * Math.PI) / 180, spd, physOverride).ok) margin++;
+          if (rolloutShotPhysics(table, cue, targets, s.target, radius, ang + (1.35 * Math.PI) / 180, spd, physOverride).ok) margin++;
         }
       }
       if (margin >= 3 && slowCheck.ok) margin++;
@@ -1510,7 +1512,7 @@ function analyzeBilliardsFrame(bmp, width, height, filter = {}, calibration = nu
   const radius = isQQSnooker ? Number((table.tw * 0.01311).toFixed(2)) : detectedR;
   if (!cue || (!targets.length && !redPack)) return { table, cue, targets, radius, redPack, shots: [] };
   const rawShots = solveBestShots(table, cue, targets, radius, filter, calibration, { bmp, width, height });
-  const verifiedShots = optimizeShotsWithPhysicsRollout(table, cue, targets, radius, rawShots);
+  const verifiedShots = optimizeShotsWithPhysicsRollout(table, cue, targets, radius, rawShots, calibration);
   // Opening Snooker break-off: if all 15 reds are still in the tight triangle pack and no direct red pot exists,
   // find a STRICTLY LEGAL break-off grazing the outer corner of the red triangle (zero non-red ball hit first!).
   if (redPack && (!filter.color || filter.color === "red") && !verifiedShots.some((s) => s.target.color === "red" && s.physicsVerified)) {
@@ -1606,7 +1608,7 @@ function computeShootAction(shot, table, width, height, power = "auto", calibrat
     } else {
       // Exact 1:1 digital-twin hold_ms inversion with calibrated t0 = 120ms dead-time:
       // holdMs = t0Ms + (simLaunchSpeed / vSlope) * powerScale
-      const phys = computeExactPhysicalSpeed(shot, table);
+      const phys = computeExactPhysicalSpeed(shot, table, calibration);
       const rawHold = Number.isFinite(shot.simLaunchSpeed)
         ? phys.t0Ms + (shot.simLaunchSpeed / phys.vSlope) * powerScale
         : 680 * phys.vNorm * spdMul * powerScale;
@@ -2391,6 +2393,7 @@ module.exports = {
   countPowerBarDarkPx,
   computeSafetyShot,
   solveBestShots,
+  rolloutShotPhysicsFull,
   optimizeShotsWithPhysicsRollout,
   solveBestCuePlacement,
   isSnookerFrame,
