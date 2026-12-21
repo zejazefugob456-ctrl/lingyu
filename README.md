@@ -5,8 +5,8 @@
 <h1 align="center">灵驭 · Lingyu</h1>
 
 <p align="center">
-  <strong>Ultra-low-latency Windows &amp; macOS AI desktop voice &amp; vision controller (v3.72.0 Pure Desktop Flagship).</strong><br />
-  LingTong <code>0.02 ms</code> Pre-Scanned UIA · CloudTurbo <code>0.09 ms</code> Frame-Delta &amp; Magnetic Snap · LingVoice Silent-Sink Mic &amp; 3-Layer Noise Shield · <code>2.39 s</code> Turbo Execution · 120-Round Checkpointed Workflows.
+  <strong>Ultra-low-latency Windows &amp; macOS AI desktop voice &amp; vision controller (v3.75.0 Ultra-Voice Flagship).</strong><br />
+  Adaptive SNR VAD &amp; Soft-AGC SenseVoice · 60s Structured Multi-Step Dictation · Fuzzy Intent Inference · LingTong <code>0.02 ms</code> UIA Radar · CloudTurbo <code>0.09 ms</code> Magnetic Snap.
 </p>
 
 <p align="center">
@@ -15,7 +15,7 @@
 </p>
 
 <p align="center">
-  <img alt="Release: v3.72.0" src="https://img.shields.io/badge/Release-v3.72.0-38d9b5.svg" />
+  <img alt="Release: v3.75.0" src="https://img.shields.io/badge/Release-v3.75.0-38d9b5.svg" />
   <img alt="License: GPL-3.0" src="https://img.shields.io/badge/License-GPL--3.0-38d9b5.svg" />
   <img alt="Platform: Windows & macOS" src="https://img.shields.io/badge/Platform-Windows%2010%2F11%20%7C%20macOS%20(Apple%20Silicon%20%26%20Intel)-e8c782.svg" />
   <img alt="Node.js >= 22" src="https://img.shields.io/badge/Node.js-%3E%3D22.13-28c5a2.svg" />
@@ -45,9 +45,9 @@ Download the latest release (~120 MB, with built-in 22 MB OTA auto-updates) for 
 - **Windows 10/11 (x64)**: Download `Lingyu-v*-win-x64.zip`, **extract all**, and double-click `0-一键全部安装灵驭.bat` (auto-installs the app, configures Python + SenseVoiceSmall local ASR via fast mirrors, and creates admin shortcuts).
 - **macOS (Apple Silicon M1–M4 & Intel)**: Download `Lingyu-v*-mac-arm64.dmg` or `Lingyu-v*-mac-x64.dmg`, open it, and double-click **`一键安装灵驭与本地语音.command`** (auto-installs into `/Applications`, clears Gatekeeper quarantine, creates an isolated Python venv immune to PEP 668, and sets up free local SenseVoiceSmall ASR).
 
-### 🏆 Why Lingyu v3.72.0 Rivals & Surpasses Skydive, Freefall, Opensky, OpenDive & OpenSkydive
+### 🏆 Why Lingyu v3.75.0 Rivals & Surpasses Skydive, Freefall, Opensky, OpenDive & OpenSkydive
 
-| Capability | **Lingyu v3.72.0** | Skydive | Freefall | Opensky | OpenSkydive | openSkydive |
+| Capability | **Lingyu v3.75.0** | Skydive | Freefall | Opensky | OpenSkydive | openSkydive |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
 | **LingTong Pre-Scanned Live-DOM Click (0 Token)** | **✅ 0.02 ms RAM / 24–45 ms E2E** | Cloud ~400ms | ❌ | ❌ | ❌ | Partial |
 | **CloudTurbo Frame-Delta + Magnetic Bullseye Snap** | **✅ 0.09 ms 0.1px Snap + Blink-Immune** | ❌ | ❌ | ❌ | ❌ | ❌ |
@@ -59,7 +59,7 @@ Download the latest release (~120 MB, with built-in 22 MB OTA auto-updates) for 
 | **Local Voiceprint + Anti-Cough + Cyber-Cat RPG** | **✅ <8 ms DSP + 84-Stage Idle RPG** | ❌ | ❌ | ❌ | ❌ | ❌ |
 | **Win + Mac 1-Click Installer + Multi-Mirror OTA** | **✅ Parallel Race + SHA-256 Verified** | Closed | Manual | Manual | macOS only | Manual |
 
-### Key Highlights (v3.72.0 Pure Desktop Flagship · LingTong × CloudTurbo × LingVoice)
+### Key Highlights (v3.75.0 Ultra-Voice Flagship · LingVoice Ultra × LingTong × CloudTurbo)
 
 - **👁️ LingTong Semantic Live-DOM Radar & Cross-Layout Memory (`v3.12.0`)**
   - **Persistent Compiled C# UIA Daemon**: Silently pre-warmed after boot, auto-skips Lingyu's own overlay/minimized windows, and penetrates 16-level Chromium / Electron / Office / WeChat / Windows trees.

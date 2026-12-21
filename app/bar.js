@@ -358,9 +358,44 @@ async function startVoice(automatic) {
     // Drop queued audio and release capture before the main process replies.
     reset();
   }
+  let recoveringMic = false;
+  let sourceNode = null;
+  async function handleTrackEnded() {
+    if (v !== version || recoveringMic) return;
+    recoveringMic = true;
+    try {
+      // Seamless 1-shot hot-plug recovery when user switches USB/Bluetooth headset mid-session
+      await new Promise((r) => setTimeout(r, 350));
+      if (v !== version || !context) return;
+      let nextMic;
+      try {
+        nextMic = await navigator.mediaDevices.getUserMedia({
+          audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+        });
+      } catch {
+        nextMic = await navigator.mediaDevices.getUserMedia({ audio: true });
+      }
+      if (v !== version || !context) {
+        nextMic.getTracks().forEach((t) => t.stop());
+        return;
+      }
+      const nextTrack = nextMic.getAudioTracks()[0];
+      if (!nextTrack || nextTrack.readyState === "ended") return audioFailed();
+      try { sourceNode?.disconnect(); } catch {}
+      stream?.getTracks().forEach((t) => t.stop());
+      stream = nextMic;
+      nextTrack.onended = handleTrackEnded;
+      sourceNode = context.createMediaStreamSource(stream);
+      sourceNode.connect(processor);
+      recoveringMic = false;
+    } catch {
+      recoveringMic = false;
+      audioFailed();
+    }
+  }
   const track = mic.getAudioTracks()[0];
   if (!track || track.readyState === "ended") return audioFailed();
-  track.onended = audioFailed;
+  track.onended = handleTrackEnded;
   // Even complete silence produces a block every 20 ms. Start the deadline
   // after permission is granted, and avoid scheduling a timer per block.
   let lastBlock = performance.now();
@@ -394,10 +429,8 @@ async function startVoice(automatic) {
     wave.set(loudness(data));
     sky.send("audio", data);
   };
-  context
-    .createMediaStreamSource(stream)
-    .connect(processor)
-    .connect(context.destination);
+  sourceNode = context.createMediaStreamSource(stream);
+  sourceNode.connect(processor).connect(context.destination);
   await context.resume();
   if (v === version && session.capture) await capture();
 }

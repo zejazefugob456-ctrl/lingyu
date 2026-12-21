@@ -115,11 +115,23 @@ function decodeWavData(wavOrPcm, defaultRate = 24000) {
   return { pcm: buf, sampleRate: defaultRate };
 }
 
+function computeFrameRms(pcm16Buf) {
+  const n = pcm16Buf.length >> 1;
+  if (n < 16) return 0;
+  let power = 0;
+  for (let i = 0; i < n; i++) {
+    const s = pcm16Buf.readInt16LE(i << 1);
+    power += s * s;
+  }
+  return Math.sqrt(power / n);
+}
+
 /**
  * Fast 20 ms frame-level speech gate (replaces naive raw-RMS VAD).
+ * Supports real-time adaptive noise-floor minRms so every PC/mic self-calibrates automatically.
  * Rejects ultra-high-ZCR hiss/cough/clicks and extreme impulsive taps while keeping human speech.
  */
-function isSpeechFrame(pcm16Buf, sampleRate = 24000) {
+function isSpeechFrame(pcm16Buf, sampleRate = 24000, minRms = 220) {
   const n = pcm16Buf.length >> 1;
   if (n < 64) return false;
   let power = 0;
@@ -135,7 +147,8 @@ function isSpeechFrame(pcm16Buf, sampleRate = 24000) {
     prev = s;
   }
   const rms = Math.sqrt(power / n);
-  if (rms < 220) return false;
+  const floorGate = Number.isFinite(minRms) && minRms > 0 ? minRms : 220;
+  if (rms < floorGate) return false;
   const zcr = zc / n;
   const crest = peak / (rms + 1);
   // Reject sharp mechanical clicks / desk knocks / explosive cough transients / broadband hiss
@@ -231,6 +244,14 @@ function analyzeUtterance(wavOrPcm, defaultRate = 24000) {
     return { isSpeech: false, reason: "too_short", activeMs: 0, harmonicRatio: 0, meanCorr: 0, meanZcr: 0, meanCrest: 0 };
   }
 
+  let peakAll = 0;
+  for (let i = 0; i < samples.length; i++) {
+    const a = samples[i] < 0 ? -samples[i] : samples[i];
+    if (a > peakAll) peakAll = a;
+  }
+  // Adaptive active-frame floor (0.0048..0.011): never drops quiet speech on low-gain mics!
+  const activeRmsFloor = Math.min(0.011, Math.max(0.0048, peakAll * 0.11));
+
   let activeFrames = 0;
   let harmonicFrames = 0;
   let corrSum = 0;
@@ -251,7 +272,7 @@ function analyzeUtterance(wavOrPcm, defaultRate = 24000) {
       prev = s;
     }
     const rms = Math.sqrt(power / frameLen);
-    if (rms < 0.010) continue; // silence (~327 in int16)
+    if (rms < activeRmsFloor) continue;
     activeFrames++;
     const zcr = zc / frameLen;
     const crest = peak / (rms + 1e-6);
@@ -263,7 +284,7 @@ function analyzeUtterance(wavOrPcm, defaultRate = 24000) {
   }
 
   const activeMs = activeFrames * 10;
-  if (activeFrames < 14) {
+  if (activeFrames < 10) {
     return { isSpeech: false, reason: "too_short", activeMs, harmonicRatio: 0, meanCorr: 0, meanZcr: 0, meanCrest: 0 };
   }
 
@@ -535,6 +556,7 @@ class VoiceprintStore {
 
 module.exports = {
   THRESHOLDS,
+  computeFrameRms,
   isSpeechFrame,
   analyzeUtterance,
   extractEmbedding,

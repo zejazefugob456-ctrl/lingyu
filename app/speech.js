@@ -1,4 +1,4 @@
-const { isSpeechFrame, analyzeUtterance } = require("./lingyu/voiceprint");
+const { computeFrameRms, isSpeechFrame, analyzeUtterance } = require("./lingyu/voiceprint");
 const {
   cleanVoiceTranscript,
   computeAdaptivePauseBlocks,
@@ -26,8 +26,8 @@ function wave(data, rate = 24000) {
   h.writeUInt32LE(data.length, 40);
   return "data:audio/wav;base64," + Buffer.concat([h, data]).toString("base64");
 }
-function isLoud(data, rate = 24000) {
-  return isSpeechFrame(data, rate);
+function isLoud(data, rate = 24000, minRms = 220) {
+  return isSpeechFrame(data, rate, minRms);
 }
 function noTranscript(client) {
   // Clear any provisional words so they don't look like an accepted command.
@@ -40,6 +40,7 @@ class Speech {
   constructor(start, submit, prepare, rate = 24000) {
     this.rate = rate;
     this.pauseBlocks = 18;
+    this.noiseFloor = 80; // Real-time adaptive ambient noise floor (int16 RMS)
     this.prepare = prepare;
     this.start = start;
     this.submit = submit;
@@ -117,9 +118,17 @@ class Speech {
         this.reset();
       } else return;
     }
-    const loud = isLoud(data, this.rate);
-    this.parts.push(data);
     const executing = Boolean(this.isExecuting?.());
+    const frameRms = computeFrameRms(data);
+    // Adaptive SNR-locked speech gate: self-calibrates to ANY PC, mic gain, quiet room or noisy laptop fan!
+    const dynamicMinRms = Math.max(155, Math.round(this.noiseFloor * (executing ? 3.1 : 2.35)));
+    const loud = isLoud(data, this.rate, dynamicMinRms);
+    if (!loud) {
+      const alpha = this.active ? 0.02 : 0.06;
+      const clampedRms = Math.max(25, Math.min(900, frameRms));
+      this.noiseFloor = this.noiseFloor * (1 - alpha) + clampedRms * alpha;
+    }
+    this.parts.push(data);
     if (!this.active) {
       if (this.parts.length > 16) this.parts.shift();
       this.loud = loud ? this.loud + 1 : 0;
