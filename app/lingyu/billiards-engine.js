@@ -1211,6 +1211,8 @@ function rolloutShotPhysicsFull(table, cue, targets, legalPredicate, target, R, 
   let firstHitColor = null;
   let firstHitIsTarget = null;
   let targetPotted = false;
+  let legalPotted = false;
+  let pottedLegalBall = null;
   let illegalPotted = false;
   let cueScratched = false;
   const { x0, y0, x1, y1, pockets } = table;
@@ -1254,8 +1256,16 @@ function rolloutShotPhysicsFull(table, cue, targets, legalPredicate, target, R, 
             b.potted = true;
             b.vx = 0; b.vy = 0;
             if (b.isCue) cueScratched = true;
-            else if (b.isTarget) targetPotted = true;
-            else if (!legalPredicate(b)) illegalPotted = true;
+            else if (b.isTarget) {
+              targetPotted = true;
+              legalPotted = true;
+              if (!pottedLegalBall) pottedLegalBall = b;
+            } else if (legalPredicate(b)) {
+              legalPotted = true;
+              if (!pottedLegalBall) pottedLegalBall = b;
+            } else {
+              illegalPotted = true;
+            }
             break;
           }
         }
@@ -1333,8 +1343,11 @@ function rolloutShotPhysicsFull(table, cue, targets, legalPredicate, target, R, 
   const legalFirstHit = firstHitColor !== null && legalPredicate({ color: firstHitColor });
   return {
     ok: Boolean(targetPotted && firstHitIsTarget === true && !cueScratched && !illegalPotted),
+    legalPotOk: Boolean(legalPotted && legalFirstHit && !cueScratched && !illegalPotted),
     foulFree: Boolean(legalFirstHit && !cueScratched && !illegalPotted),
     targetPotted,
+    legalPotted,
+    pottedLegalColor: pottedLegalBall?.color || null,
     firstHitColor,
     cueScratched,
     illegalPotted,
@@ -2256,15 +2269,26 @@ function computeSafetyShot(table, cue, targets, radius, reqColor, width, height)
     }
   }
 
-  // Pass 3: 2-Cushion Grandmaster Full-360° Escape ONLY when BOTH Pass 1 (direct) and Pass 2 (1-cushion) found NO solution!
+  // Pass 3: 2-3 Cushion Grandmaster Full-360° 1.0° Sweep + 0.15° Fine Center-Lock when Pass 1 & Pass 2 found NO solution!
   if (!best) {
     const t0 = sortedLegal[0];
     if (t0) {
-      for (const envDeg of [0.75, 0.40]) {
-        for (let deg = 0; deg < 360; deg += 5) {
-          const ang = (deg * Math.PI) / 180;
-          for (const [spd, spdMul] of [[28, 1.10], [33, 1.22]]) {
-            evalCandidateAngle(t0, ang, spd, spdMul, "两库大师解球", envDeg, 0.86, 1.15);
+      const seeds = [];
+      for (let deg = 0; deg < 360; deg += 1) {
+        const ang = (deg * Math.PI) / 180;
+        for (const [spd, spdMul] of [[27, 1.08], [34, 1.24]]) {
+          const r = rolloutShotPhysicsFull(table, cue, targets, legalPredicate, t0, R, ang, spd);
+          if (r.foulFree) {
+            seeds.push({ deg, spd, spdMul });
+            break;
+          }
+        }
+      }
+      for (const envDeg of [0.75, 0.45, 0.25]) {
+        for (const seed of seeds) {
+          for (let off = -0.75; off <= 0.751; off += 0.15) {
+            const ang = ((seed.deg + off) * Math.PI) / 180;
+            evalCandidateAngle(t0, ang, seed.spd, seed.spdMul, "多库零犯规解球", envDeg, 0.86, 1.15);
           }
         }
         if (best) break;
@@ -2448,6 +2472,232 @@ function countPowerBarDarkPx(bmp, width, height, table) {
   return darkPx;
 }
 
+/**
+ * Transcendent Omni-Angle Reflection-Pot Solver (Law of Reflection θi = θr + 12-Jaw Elastic Physics):
+ * Activated whenever no high-confidence direct pot exists. Searches ALL reflection geometries
+ * (1-cushion bank, 1-cushion kick-pot, 12x 2-cushion kick-pots, AND full-360° 1.0° physics ray-sweep
+ * with 0.08° golden center-locking) to pocket a STRICTLY LEGAL target ball with ZERO fouls!
+ */
+function solveOmniAngleReflectionPot(table, cue, targets, radius, reqColor, width, height, calibration = null) {
+  if (!table || !cue || !targets?.length) return null;
+  const R = Math.max(8, radius || 15);
+  const legalPredicate = (b) => {
+    if (!reqColor) return true;
+    if (reqColor === "red") return b.color === "red";
+    if (reqColor === "color_any") return b.color !== "red";
+    return b.color === reqColor;
+  };
+  const legalTargets = targets.filter(legalPredicate);
+  if (!legalTargets.length) return null;
+
+  const physOverride = calibration?.physicsParams || null;
+  const eCush = Number.isFinite(physOverride?.eCush) ? physOverride.eCush : 0.828;
+  const minX = table.x0 + R, maxX = table.x1 - R;
+  const minY = table.y0 + R, maxY = table.y1 - R;
+  const pockets = table.pockets || [];
+
+  const mirrorPt = (pt, rail, e) => {
+    if (rail === 0) return { x: pt.x, y: minY - (pt.y - minY) / e }; // Top
+    if (rail === 1) return { x: pt.x, y: maxY + (maxY - pt.y) / e }; // Bottom
+    if (rail === 2) return { x: minX - (pt.x - minX) / e, y: pt.y }; // Left
+    return { x: maxX + (maxX - pt.x) / e, y: pt.y }; // Right
+  };
+  const railNames = ["上", "下", "左", "右"];
+
+  let best = null;
+  const evaluatePotAngle = (angRad, speedPx, spdMul, tag, hintTarget) => {
+    const center = rolloutShotPhysicsFull(table, cue, targets, legalPredicate, hintTarget, R, angRad, speedPx, physOverride);
+    if (!center.legalPotOk) return;
+    // HARD ZERO-FOUL INVARIANT: ±0.55° angle drift & 0.85x/1.15x speed drift must NEVER hit an illegal ball or scratch!
+    const d55 = (0.55 * Math.PI) / 180;
+    const fL = rolloutShotPhysicsFull(table, cue, targets, legalPredicate, hintTarget, R, angRad - d55, speedPx, physOverride);
+    if (!fL.foulFree) return;
+    const fR = rolloutShotPhysicsFull(table, cue, targets, legalPredicate, hintTarget, R, angRad + d55, speedPx, physOverride);
+    if (!fR.foulFree) return;
+    const fSlow = rolloutShotPhysicsFull(table, cue, targets, legalPredicate, hintTarget, R, angRad, Math.max(12, speedPx * 0.85), physOverride);
+    if (!fSlow.foulFree) return;
+    const fFast = rolloutShotPhysicsFull(table, cue, targets, legalPredicate, hintTarget, R, angRad, Math.min(54, speedPx * 1.15), physOverride);
+    if (!fFast.foulFree) return;
+
+    // Symmetric pot-acceptance margin (±0.30°, ±0.60°, ±0.95°)
+    let margin = 1;
+    const l30 = rolloutShotPhysicsFull(table, cue, targets, legalPredicate, hintTarget, R, angRad - (0.30 * Math.PI) / 180, speedPx, physOverride).legalPotOk;
+    const r30 = rolloutShotPhysicsFull(table, cue, targets, legalPredicate, hintTarget, R, angRad + (0.30 * Math.PI) / 180, speedPx, physOverride).legalPotOk;
+    if (l30) margin++;
+    if (r30) margin++;
+    if (l30 && r30) {
+      const l60 = rolloutShotPhysicsFull(table, cue, targets, legalPredicate, hintTarget, R, angRad - (0.60 * Math.PI) / 180, speedPx, physOverride).legalPotOk;
+      const r60 = rolloutShotPhysicsFull(table, cue, targets, legalPredicate, hintTarget, R, angRad + (0.60 * Math.PI) / 180, speedPx, physOverride).legalPotOk;
+      if (l60) margin++;
+      if (r60) margin++;
+      if (l60 && r60) {
+        if (rolloutShotPhysicsFull(table, cue, targets, legalPredicate, hintTarget, R, angRad - (0.95 * Math.PI) / 180, speedPx, physOverride).legalPotOk) margin++;
+        if (rolloutShotPhysicsFull(table, cue, targets, legalPredicate, hintTarget, R, angRad + (0.95 * Math.PI) / 180, speedPx, physOverride).legalPotOk) margin++;
+      }
+    }
+    if (fSlow.legalPotOk) margin++;
+    if (fFast.legalPotOk) margin++;
+
+    const pottedTarget =
+      legalTargets.find((b) => b.color === center.pottedLegalColor) || hintTarget || legalTargets[0];
+    const nextPos = scoreNextShotPosition(table, center.finalCue, center.finalTargets, R, pottedTarget.color);
+    const score = margin * 26 + nextPos * 0.35 - Math.abs(spdMul - 1.06) * 8;
+    if (!best || score > best.score) {
+      best = {
+        score,
+        margin,
+        nextPos,
+        angRad,
+        speedPx,
+        spdMul,
+        tag,
+        target: pottedTarget,
+        finalCue: center.finalCue,
+        finalTargets: center.finalTargets,
+      };
+    }
+  };
+
+  // Layer 1: Exact Analytic Law-of-Reflection (1-Cushion Bank, 1-Cushion Kick-Pot, 12x 2-Cushion Kick-Pots)
+  // Tests BOTH pure mirror (e=1.0, θi=θr) and calibrated elastic rail (e=eCush) for maximum hit rate!
+  const candidateAngles = [];
+  const seenDeg = new Set();
+  const addSeed = (angRad, tag, target) => {
+    const norm = ((angRad % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
+    const key = Math.round((norm * 180) / Math.PI * 2); // 0.5° dedup bucket
+    if (seenDeg.has(key)) return;
+    seenDeg.add(key);
+    candidateAngles.push({ angRad: norm, tag, target });
+  };
+
+  const eModels = [eCush, 1.0];
+  for (const t of legalTargets.slice(0, 8)) {
+    for (const p of pockets) {
+      const dx = p.x - t.x, dy = p.y - t.y;
+      const dTP = Math.hypot(dx, dy);
+      if (dTP < R * 1.8) continue;
+      const ux = dx / dTP, uy = dy / dTP;
+      const ghost = { x: t.x - 2 * R * ux, y: t.y - 2 * R * uy };
+      const ghostInBounds = ghost.x >= minX && ghost.x <= maxX && ghost.y >= minY && ghost.y <= maxY;
+
+      for (const e of eModels) {
+        // 1A) 1-Cushion Bank Shots (target reflects off rail into pocket)
+        for (let r1 = 0; r1 < 4; r1++) {
+          const mp = mirrorPt(p, r1, e);
+          const bdx = mp.x - t.x, bdy = mp.y - t.y;
+          const bLen = Math.hypot(bdx, bdy);
+          if (bLen < R * 2) continue;
+          const bgx = t.x - (2 * R * bdx) / bLen;
+          const bgy = t.y - (2 * R * bdy) / bLen;
+          if (bgx >= minX && bgx <= maxX && bgy >= minY && bgy <= maxY) {
+            addSeed(Math.atan2(bgy - cue.y, bgx - cue.x), `${railNames[r1]}库翻袋`, t);
+          }
+        }
+        if (!ghostInBounds) continue;
+        // 1B) 1-Cushion Kick-Pots (cue reflects off 1 rail -> hits Ghost Ball -> pots target)
+        for (let r1 = 0; r1 < 4; r1++) {
+          const gm1 = mirrorPt(ghost, r1, e);
+          addSeed(Math.atan2(gm1.y - cue.y, gm1.x - cue.x), `${railNames[r1]}库踢进`, t);
+          // 1C) 2-Cushion Kick-Pots (12 ordered 2-rail sequences -> hits Ghost Ball -> pots target)
+          for (let r2 = 0; r2 < 4; r2++) {
+            if (r2 === r1) continue;
+            const gm2 = mirrorPt(gm1, r2, e);
+            addSeed(Math.atan2(gm2.y - cue.y, gm2.x - cue.x), `${railNames[r2]}${railNames[r1]}两库踢进`, t);
+          }
+        }
+      }
+    }
+  }
+
+  // Fast coarse check on analytic seeds -> fine 0.15° lock around any promising seed
+  const analyticHits = [];
+  for (const cand of candidateAngles) {
+    for (const [spd, spdMul] of [[25, 1.02], [32, 1.15]]) {
+      const r = rolloutShotPhysicsFull(table, cue, targets, legalPredicate, cand.target, R, cand.angRad, spd, physOverride);
+      if (r.legalPotOk) {
+        analyticHits.push({ ...cand, spd, spdMul });
+        break;
+      }
+    }
+  }
+  for (const hit of analyticHits) {
+    for (let off = -0.60; off <= 0.601; off += 0.15) {
+      const ang = hit.angRad + (off * Math.PI) / 180;
+      for (const [spd, spdMul] of [[24, 0.98], [29, 1.08], [35, 1.20]]) {
+        evaluatePotAngle(ang, spd, spdMul, hit.tag, hit.target);
+      }
+    }
+    if (best && best.margin >= 6) break;
+  }
+
+  // Layer 2: Full-360° Omni-Angle Physics Ray-Sweep (catches 2-cushion banks, 3-cushion kicks, and legal plants!)
+  if (!best || best.margin < 4) {
+    const rayHits = [];
+    for (let deg = 0; deg < 360; deg += 1) {
+      const ang = (deg * Math.PI) / 180;
+      for (const [spd, spdMul] of [[26, 1.04], [35, 1.20]]) {
+        const r = rolloutShotPhysicsFull(table, cue, targets, legalPredicate, null, R, ang, spd, physOverride);
+        if (r.legalPotOk) {
+          rayHits.push({ deg, spd, spdMul, color: r.pottedLegalColor });
+          break;
+        }
+      }
+    }
+    for (const hit of rayHits) {
+      const hintT = legalTargets.find((b) => b.color === hit.color) || legalTargets[0];
+      for (let off = -0.64; off <= 0.641; off += 0.08) {
+        const ang = ((hit.deg + off) * Math.PI) / 180;
+        for (const [spd, spdMul] of [[23, 0.96], [28, 1.06], [34, 1.18], [40, 1.28]]) {
+          evaluatePotAngle(ang, spd, spdMul, "全角反射必进", hintT);
+        }
+      }
+      if (best && best.margin >= 6) break;
+    }
+  }
+
+  if (!best || best.margin < 2) return null;
+  const vx = Math.cos(best.angRad), vy = Math.sin(best.angRad);
+  const shot = {
+    target: best.target,
+    pocket: { idx: 0, name: best.tag, x: best.target.x, y: best.target.y },
+    bankWall: best.tag,
+    ghost: { x: Number(best.target.x.toFixed(1)), y: Number(best.target.y.toFixed(1)) },
+    cueVec: { x: Number(vx.toFixed(4)), y: Number(vy.toFixed(4)) },
+    cutAngleDeg: 0,
+    distCG: Math.round(Math.hypot(best.target.x - cue.x, best.target.y - cue.y) * 1.25),
+    distTP: Math.round(table.tw * 0.25),
+    probability: Math.min(98, 74 + Math.min(8, best.margin) * 3),
+    physicsVerified: true,
+    robustMargin: best.margin,
+    nextPosScore: best.nextPos,
+    recommendedSpeedPx: best.speedPx,
+    recommendedSpeedMul: Number(best.spdMul.toFixed(2)),
+    simLaunchSpeed: Number(best.speedPx.toFixed(2)),
+    predictedCueRest: best.finalCue ? { x: Number(best.finalCue.x.toFixed(1)), y: Number(best.finalCue.y.toFixed(1)) } : null,
+    predictedTableRest: Array.isArray(best.finalTargets)
+      ? best.finalTargets.map((b) => ({ color: b.color, x: Number(b.x.toFixed(1)), y: Number(b.y.toFixed(1)) }))
+      : null,
+    score: Number(best.score.toFixed(1)),
+  };
+  const aimPt = computeHighLeverageAimPoint(cue, shot, table);
+  return {
+    ...shot,
+    aimPt,
+    aimNorm: {
+      x: Number(Math.max(0, Math.min(1000, (aimPt.x / width) * 1000)).toFixed(3)),
+      y: Number(Math.max(0, Math.min(1000, (aimPt.y / height) * 1000)).toFixed(3)),
+    },
+    ghostNorm: {
+      x: Number(Math.max(0, Math.min(1000, (best.target.x / width) * 1000)).toFixed(1)),
+      y: Number(Math.max(0, Math.min(1000, (best.target.y / height) * 1000)).toFixed(1)),
+    },
+    cueNorm: {
+      x: Number(Math.max(0, Math.min(1000, (cue.x / width) * 1000)).toFixed(1)),
+      y: Number(Math.max(0, Math.min(1000, (cue.y / height) * 1000)).toFixed(1)),
+    },
+  };
+}
+
 module.exports = {
   parseBilliardsCommand,
   detectTableFelt,
@@ -2461,6 +2711,7 @@ module.exports = {
   samplePolarPowerArc,
   countPowerBarDarkPx,
   computeSafetyShot,
+  solveOmniAngleReflectionPot,
   solveBestShots,
   rolloutShotPhysicsFull,
   optimizeShotsWithPhysicsRollout,

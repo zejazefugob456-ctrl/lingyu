@@ -18,64 +18,64 @@ const {
   diffTableMotionSamples,
   measureAimGuidelineErrorDeg,
   computeSafetyShot,
+  solveOmniAngleReflectionPot,
+  rolloutShotPhysicsFull,
   COLOR_CN,
 } = require("./billiards-engine");
 
 const SNOOKER_CLEAR_ORDER = ["yellow", "green", "brown", "blue", "pink", "black"];
 
-function buildEmergencyEscapeShot(table, cue, targets, reqColor, width, height, radius = 15) {
+function buildEmergencyEscapeShot(table, cue, targets, reqColor, width, height, radius = 15, calibration = null) {
   if (!table || !cue || !targets?.length) return null;
-  const legal = targets.filter((b) => {
+  const legalPredicate = (b) => {
     if (!reqColor) return true;
     if (reqColor === "red") return b.color === "red";
     if (reqColor === "color_any") return b.color !== "red";
     return b.color === reqColor;
-  });
-  if (!legal.length) return null;
-  const illegals = targets.filter((b) => !legal.includes(b));
-  const R = Math.max(8, radius || 15);
-  const isClear = (ax, ay, bx, by) => {
-    const dx = bx - ax, dy = by - ay, lenSq = dx * dx + dy * dy;
-    if (lenSq < 1) return true;
-    for (const o of illegals) {
-      const t = Math.max(0, Math.min(1, ((o.x - ax) * dx + (o.y - ay) * dy) / lenSq));
-      if (Math.hypot(o.x - (ax + t * dx), o.y - (ay + t * dy)) < R * 2.1) return false;
-    }
-    return true;
   };
-  const sorted = [...legal].sort(
-    (a, b) => Math.hypot(a.x - cue.x, a.y - cue.y) - Math.hypot(b.x - cue.x, b.y - cue.y),
-  );
-  const clearTarget = sorted.find((b) => isClear(cue.x, cue.y, b.x, b.y));
-  const target = clearTarget || sorted[0];
-  let aimTarget = target;
-  let tag = "合法直解保底";
-  let spdMul = 0.96;
-  if (!clearTarget) {
-    // Direct path is blocked by an illegal ball -> bank off top or bottom cushion so we NEVER hit an illegal ball first!
-    const mirrorTop = { x: target.x, y: 2 * (table.y0 + R) - target.y };
-    const mirrorBot = { x: target.x, y: 2 * (table.y1 - R) - target.y };
-    aimTarget = Math.abs(cue.y - table.y0) <= Math.abs(table.y1 - cue.y) ? mirrorTop : mirrorBot;
-    tag = "一库防犯规解球";
-    spdMul = 1.08;
+  const legal = targets.filter(legalPredicate);
+  if (!legal.length) return null;
+  const R = Math.max(8, radius || 15);
+  const physOverride = calibration?.physicsParams || null;
+
+  // Physics-Verified Zero-Foul 720-Angle (0.5°) Escape Search: NEVER blindly hit an illegal ball!
+  let best = null;
+  for (let deg = 0; deg < 360; deg += 0.5) {
+    const ang = (deg * Math.PI) / 180;
+    for (const [spd, spdMul] of [[24, 1.00], [31, 1.15], [38, 1.28]]) {
+      const r = rolloutShotPhysicsFull(table, cue, targets, legalPredicate, null, R, ang, spd, physOverride);
+      if (!r.foulFree) continue;
+      // Reward symmetric ±0.40° zero-foul margin + bonus if a legal ball even drops in!
+      const d40 = (0.40 * Math.PI) / 180;
+      const lOk = rolloutShotPhysicsFull(table, cue, targets, legalPredicate, null, R, ang - d40, spd, physOverride).foulFree;
+      const rOk = rolloutShotPhysicsFull(table, cue, targets, legalPredicate, null, R, ang + d40, spd, physOverride).foulFree;
+      const score = (r.legalPotOk ? 200 : 0) + (lOk ? 40 : 0) + (rOk ? 40 : 0) - spd * 0.5;
+      if (!best || score > best.score) {
+        const hitTarget = legal.find((b) => b.color === r.firstHitColor) || legal[0];
+        best = { score, ang, spd, spdMul, target: hitTarget, legalPot: r.legalPotOk };
+      }
+      if (best && best.score >= 270) break;
+    }
+    if (best && best.score >= 270) break;
   }
-  const dx = aimTarget.x - cue.x;
-  const dy = aimTarget.y - cue.y;
-  const dist = Math.max(1, Math.hypot(dx, dy));
-  const vx = dx / dist;
-  const vy = dy / dist;
+  if (!best) return null;
+
+  const vx = Math.cos(best.ang);
+  const vy = Math.sin(best.ang);
+  const tag = best.legalPot ? "极限反射必进" : "多库零犯规解球";
   const shot = {
-    target,
-    pocket: { idx: 0, name: tag, x: target.x, y: target.y },
-    bankWall: "防守",
-    ghost: { x: Number(target.x.toFixed(1)), y: Number(target.y.toFixed(1)) },
+    target: best.target,
+    pocket: { idx: 0, name: tag, x: best.target.x, y: best.target.y },
+    bankWall: best.legalPot ? tag : "防守",
+    ghost: { x: Number(best.target.x.toFixed(1)), y: Number(best.target.y.toFixed(1)) },
     cueVec: { x: Number(vx.toFixed(4)), y: Number(vy.toFixed(4)) },
     cutAngleDeg: 0,
-    distCG: Math.round(dist),
+    distCG: Math.round(Math.hypot(best.target.x - cue.x, best.target.y - cue.y)),
     distTP: Math.round(table.tw * 0.2),
-    probability: 80,
-    physicsVerified: false,
-    recommendedSpeedMul: spdMul,
+    probability: best.legalPot ? 88 : 92,
+    physicsVerified: true,
+    recommendedSpeedPx: best.spd,
+    recommendedSpeedMul: best.spdMul,
   };
   const aimPt = computeHighLeverageAimPoint(cue, shot, table);
   return {
@@ -86,8 +86,8 @@ function buildEmergencyEscapeShot(table, cue, targets, reqColor, width, height, 
       y: Number(Math.max(0, Math.min(1000, (aimPt.y / height) * 1000)).toFixed(3)),
     },
     ghostNorm: {
-      x: Number(Math.max(0, Math.min(1000, (target.x / width) * 1000)).toFixed(1)),
-      y: Number(Math.max(0, Math.min(1000, (target.y / height) * 1000)).toFixed(1)),
+      x: Number(Math.max(0, Math.min(1000, (best.target.x / width) * 1000)).toFixed(1)),
+      y: Number(Math.max(0, Math.min(1000, (best.target.y / height) * 1000)).toFixed(1)),
     },
     cueNorm: {
       x: Number(Math.max(0, Math.min(1000, (cue.x / width) * 1000)).toFixed(1)),
@@ -425,14 +425,43 @@ async function runBilliardsAutopilot({
     });
 
     // STRICT ZERO-FOUL SHOT SELECTION:
-    // T1: Physics-verified zero-scratch & zero-foul legal pot <= 38° ONLY!
-    // NEVER allow unverified tier2 or unverified legalShots[0] to hit an illegal ball first!
+    // T1: Physics-verified high-confidence direct pot <= 38° (or <= 45° with >=4 margin).
+    // T2: Transcendent Omni-Angle Reflection-Pot Solver (1-cushion bank / 1-cushion kick / 2-cushion kick / 360° ray-sweep, 0-foul verified!).
+    // T3: Any other physics-verified legal pot with strong margin.
+    // T4: Zero-foul Safety / Active Snookering / Multi-Cushion Legal Escape.
     const tier1 = legalShots.filter(
       (s) =>
         s.physicsVerified &&
-        (s.bankWall === "开球" || s.cutAngleDeg <= 38 || (s.cutAngleDeg <= 45 && (s.robustMargin || 0) >= 4)),
+        !s.bankWall &&
+        (s.cutAngleDeg <= 38 || (s.cutAngleDeg <= 45 && (s.robustMargin || 0) >= 4)),
     );
-    let chosen = tier1[0] || null;
+    const openBreakShot = legalShots.find((s) => s.physicsVerified && s.bankWall === "开球") || null;
+    let chosen = openBreakShot || tier1[0] || null;
+    if (!chosen) {
+      chosen = solveOmniAngleReflectionPot(
+        analysis.table,
+        analysis.cue,
+        analysis.targets,
+        analysis.radius,
+        reqColor,
+        raw.width,
+        raw.height,
+        cal,
+      );
+      if (chosen) {
+        trace("omni_reflection_pot", {
+          cycle,
+          reqColor,
+          wall: chosen.bankWall,
+          target: chosen.target.color,
+          margin: chosen.robustMargin,
+          spd: chosen.recommendedSpeedPx,
+        });
+      }
+    }
+    if (!chosen) {
+      chosen = legalShots.find((s) => s.physicsVerified && (s.robustMargin || 0) >= 3) || null;
+    }
     if (!chosen) {
       chosen = computeSafetyShot(analysis.table, analysis.cue, analysis.targets, analysis.radius, reqColor, raw.width, raw.height);
     }
@@ -446,8 +475,8 @@ async function runBilliardsAutopilot({
         await delay(550);
         continue;
       }
-      // NEVER time out AND NEVER smash through an illegal ball: legal direct or 1-cushion escape!
-      chosen = buildEmergencyEscapeShot(analysis.table, analysis.cue, analysis.targets, reqColor, raw.width, raw.height, analysis.radius);
+      // Physics-verified 720-angle zero-foul escape: NEVER hit an illegal ball first!
+      chosen = buildEmergencyEscapeShot(analysis.table, analysis.cue, analysis.targets, reqColor, raw.width, raw.height, analysis.radius, cal);
       if (!chosen) {
         await delay(550);
         continue;
