@@ -59,9 +59,9 @@ class BilliardsLearner {
       if (!fs.existsSync(this.storagePath)) return;
       const data = JSON.parse(fs.readFileSync(this.storagePath, "utf8"));
       // Pure 2D rigid-body Ghost-Ball geometry has exact zero systematic angle bias;
-      // NEVER load or accumulate poisoned angleBiasDeg!
+      // NEVER load or accumulate poisoned angleBiasDeg or runaway powerScale!
       this.angleBiasDeg = 0;
-      if (Number.isFinite(data.powerScale)) this.powerScale = clamp(data.powerScale, 0.78, 1.22);
+      if (Number.isFinite(data.powerScale)) this.powerScale = clamp(data.powerScale, 0.88, 1.06);
       if (data.physicsParams && typeof data.physicsParams === "object") {
         if (Number.isFinite(data.physicsParams.decel)) this.physicsParams.decel = clamp(data.physicsParams.decel, 0.055, 0.105);
         if (Number.isFinite(data.physicsParams.eCush)) this.physicsParams.eCush = clamp(data.physicsParams.eCush, 0.76, 0.90);
@@ -248,8 +248,9 @@ class BilliardsLearner {
       if (bestDist > 90) matched = analysis.shots[0];
     }
     if (!matched || !matched.target || !matched.pocket) return;
-    // Defensive safeties and opening break-offs are NOT pot attempts: never let them corrupt angleBiasDeg/powerScale!
-    if (matched.bankWall === "防守" || matched.bankWall === "开球") return;
+    // Defensive safeties, opening break-offs, and multi-cushion reflection shots have different rail energy loss:
+    // NEVER let them corrupt direct-pot powerScale!
+    if (matched.bankWall) return;
 
     this.pendingShot = {
       at: Date.now(),
@@ -391,8 +392,8 @@ class BilliardsLearner {
         if (predTravel > R * 4 && realTravel > R * 2 && restErr < R * 14) {
           const ratio = realTravel / predTravel;
           if (ratio >= 0.68 && ratio <= 1.42 && Math.abs(ratio - 1) > 0.05) {
-            const adj = 1 + (1 / ratio - 1) * 0.18;
-            this.powerScale = clamp(this.powerScale * adj, 0.80, 1.20);
+            const adj = 1 + (1 / ratio - 1) * 0.14;
+            this.powerScale = clamp(this.powerScale * adj, 0.88, 1.06);
           }
           // Record full-table multi-ball trajectory and run <3ms online physics identification!
           if (shot.preAllTargets?.length && shot.table && Number.isFinite(shot.aimAngleRad)) {
@@ -460,7 +461,7 @@ class BilliardsLearner {
         if (proj < tlen - R * 0.5) stoppedShort = true;
       }
       if (stoppedShort || (cur.cue && cueMoved < shot.distCG * 0.92)) {
-        this.powerScale = clamp(this.powerScale * 1.08, 0.72, 1.25);
+        this.powerScale = clamp(this.powerScale * 1.04, 0.88, 1.06);
         return {
           outcome: "miss_short",
           color: shot.target.color,
@@ -511,7 +512,7 @@ class BilliardsLearner {
 
     // Subcase B1: Straight line toward pocket (|errDeg| <= 4.5°) but stopped short!
     if (Math.abs(errDeg) <= 4.5 && dot > 0.85 && distToPocket < idealLen * 0.55) {
-      this.powerScale = clamp(this.powerScale * 1.06, 0.72, 1.25);
+      this.powerScale = clamp(this.powerScale * 1.03, 0.88, 1.06);
       return {
         outcome: "miss_underpower",
         color: shot.target.color,
@@ -525,7 +526,7 @@ class BilliardsLearner {
 
     // Subcase B2: Over-power rebound off pocket jaws (ball bounced back after travelling > 85% distance)
     if (dot < -0.25 && distToPocket < idealLen * 0.65) {
-      this.powerScale = clamp(this.powerScale * 0.92, 0.72, 1.25);
+      this.powerScale = clamp(this.powerScale * 0.95, 0.88, 1.06);
       return {
         outcome: "miss_overpower",
         color: shot.target.color,

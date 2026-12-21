@@ -433,7 +433,7 @@ async function runBilliardsAutopilot({
       (s) =>
         s.physicsVerified &&
         !s.bankWall &&
-        (s.cutAngleDeg <= 38 || (s.cutAngleDeg <= 45 && (s.robustMargin || 0) >= 4)),
+        (s.cutAngleDeg <= 38 || (s.cutAngleDeg <= 48 && (s.robustMargin || 0) >= 5)),
     );
     const openBreakShot = legalShots.find((s) => s.physicsVerified && s.bankWall === "开球") || null;
     let chosen = openBreakShot || tier1[0] || null;

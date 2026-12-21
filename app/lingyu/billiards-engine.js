@@ -1691,12 +1691,14 @@ function computeShootAction(shot, table, width, height, power = "auto", calibrat
       // Exact 1:1 digital-twin hold_ms inversion with calibrated t0 = 120ms dead-time:
       // holdMs = t0Ms + (simLaunchSpeed / vSlope) * powerScale
       const phys = computeExactPhysicalSpeed(shot, table, calibration);
+      const isReflectionPot = Boolean(shot.bankWall && shot.bankWall !== "开球" && shot.bankWall !== "防守");
       const rawHold = Number.isFinite(shot.simLaunchSpeed)
-        ? phys.t0Ms + (shot.simLaunchSpeed / phys.vSlope) * powerScale
+        ? phys.t0Ms + (shot.simLaunchSpeed / phys.vSlope) * powerScale * (isReflectionPot ? 1.12 : 1.0)
         : 680 * phys.vNorm * spdMul * powerScale;
-      const maxHold = shot.bankWall === "防守" || shot.bankWall === "开球" ? 840 : 880;
-      holdMs = Math.round(Math.max(300, Math.min(maxHold, rawHold)));
-      targetPowerPct = Number(Math.max(0.24, Math.min(0.84, holdMs / 1080)).toFixed(3));
+      const minHold = isReflectionPot ? 540 : 300;
+      const maxHold = shot.bankWall === "防守" || shot.bankWall === "开球" ? 840 : 860;
+      holdMs = Math.round(Math.max(minHold, Math.min(maxHold, rawHold)));
+      targetPowerPct = Number(Math.max(0.24, Math.min(0.82, holdMs / 1080)).toFixed(3));
     }
   }
   const endX = Number(
@@ -2518,6 +2520,9 @@ function solveOmniAngleReflectionPot(table, cue, targets, radius, reqColor, widt
     if (!fSlow.foulFree) return;
     const fFast = rolloutShotPhysicsFull(table, cue, targets, legalPredicate, hintTarget, R, angRad, Math.min(54, speedPx * 1.15), physOverride);
     if (!fFast.foulFree) return;
+    // Cross-restitution safety check: must remain foul-free even if real cushion bounce differs slightly (eCush ± 0.03)!
+    const altPhys = { ...(physOverride || {}), eCush: Math.max(0.76, eCush - 0.03) };
+    if (!rolloutShotPhysicsFull(table, cue, targets, legalPredicate, hintTarget, R, angRad, speedPx, altPhys).foulFree) return;
 
     // Symmetric pot-acceptance margin (±0.30°, ±0.60°, ±0.95°)
     let margin = 1;
@@ -2612,7 +2617,7 @@ function solveOmniAngleReflectionPot(table, cue, targets, radius, reqColor, widt
   // Fast coarse check on analytic seeds -> fine 0.15° lock around any promising seed
   const analyticHits = [];
   for (const cand of candidateAngles) {
-    for (const [spd, spdMul] of [[25, 1.02], [32, 1.15]]) {
+    for (const [spd, spdMul] of [[30, 1.08], [37, 1.18]]) {
       const r = rolloutShotPhysicsFull(table, cue, targets, legalPredicate, cand.target, R, cand.angRad, spd, physOverride);
       if (r.legalPotOk) {
         analyticHits.push({ ...cand, spd, spdMul });
@@ -2623,7 +2628,7 @@ function solveOmniAngleReflectionPot(table, cue, targets, radius, reqColor, widt
   for (const hit of analyticHits) {
     for (let off = -0.60; off <= 0.601; off += 0.15) {
       const ang = hit.angRad + (off * Math.PI) / 180;
-      for (const [spd, spdMul] of [[24, 0.98], [29, 1.08], [35, 1.20]]) {
+      for (const [spd, spdMul] of [[29, 1.04], [34, 1.12], [40, 1.22]]) {
         evaluatePotAngle(ang, spd, spdMul, hit.tag, hit.target);
       }
     }
@@ -2631,11 +2636,11 @@ function solveOmniAngleReflectionPot(table, cue, targets, radius, reqColor, widt
   }
 
   // Layer 2: Full-360° Omni-Angle Physics Ray-Sweep (catches 2-cushion banks, 3-cushion kicks, and legal plants!)
-  if (!best || best.margin < 4) {
+  if (!best || best.margin < 5) {
     const rayHits = [];
     for (let deg = 0; deg < 360; deg += 1) {
       const ang = (deg * Math.PI) / 180;
-      for (const [spd, spdMul] of [[26, 1.04], [35, 1.20]]) {
+      for (const [spd, spdMul] of [[31, 1.08], [38, 1.20]]) {
         const r = rolloutShotPhysicsFull(table, cue, targets, legalPredicate, null, R, ang, spd, physOverride);
         if (r.legalPotOk) {
           rayHits.push({ deg, spd, spdMul, color: r.pottedLegalColor });
@@ -2647,7 +2652,7 @@ function solveOmniAngleReflectionPot(table, cue, targets, radius, reqColor, widt
       const hintT = legalTargets.find((b) => b.color === hit.color) || legalTargets[0];
       for (let off = -0.64; off <= 0.641; off += 0.08) {
         const ang = ((hit.deg + off) * Math.PI) / 180;
-        for (const [spd, spdMul] of [[23, 0.96], [28, 1.06], [34, 1.18], [40, 1.28]]) {
+        for (const [spd, spdMul] of [[29, 1.04], [34, 1.12], [39, 1.20], [44, 1.28]]) {
           evaluatePotAngle(ang, spd, spdMul, "全角反射必进", hintT);
         }
       }
@@ -2655,7 +2660,7 @@ function solveOmniAngleReflectionPot(table, cue, targets, radius, reqColor, widt
     }
   }
 
-  if (!best || best.margin < 2) return null;
+  if (!best || best.margin < 4) return null;
   const vx = Math.cos(best.angRad), vy = Math.sin(best.angRad);
   const shot = {
     target: best.target,
