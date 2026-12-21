@@ -5,8 +5,8 @@
 <h1 align="center">灵驭 · Lingyu</h1>
 
 <p align="center">
-  <strong>极低延迟的 Windows &amp; macOS AI 桌面语音与视觉控制系统（v3.17.0 旗舰版）</strong><br />
-  「灵瞳」0.02ms 预判 UIA 语义直达 · 「云瞳」0.09ms 微帧差与落点磁吸纠偏 · 「灵声」140ms 弹性断句与口误自修 · 120 轮长任务断点续跑 · 「灵杆」11ms 桌球光学几何瞄准
+  <strong>极低延迟的 Windows &amp; macOS AI 桌面语音与视觉控制系统（v3.71.1 旗舰版）</strong><br />
+  「灵瞳」0.02ms 预判 UIA 语义直达 · 「云瞳」0.09ms 微帧差与落点磁吸纠偏 · 「灵声」140ms 弹性断句与静默软件时钟防卡麦引擎 · 「灵杆」0.016° 亚像素桌球物理与全 360° 反射必进求解器
 </p>
 
 <p align="center">
@@ -15,7 +15,7 @@
 </p>
 
 <p align="center">
-  <img alt="Release: v3.17.0" src="https://img.shields.io/badge/Release-v3.17.0-38d9b5.svg" />
+  <img alt="Release: v3.71.1" src="https://img.shields.io/badge/Release-v3.71.1-38d9b5.svg" />
   <img alt="License: GPL-3.0" src="https://img.shields.io/badge/License-GPL--3.0-38d9b5.svg" />
   <img alt="Platform: Windows & macOS" src="https://img.shields.io/badge/Platform-Windows%2010%2F11%20%7C%20macOS%20(Apple%20Silicon%20%26%20Intel)-e8c782.svg" />
   <img alt="Node.js >= 22" src="https://img.shields.io/badge/Node.js-%3E%3D22.13-28c5a2.svg" />

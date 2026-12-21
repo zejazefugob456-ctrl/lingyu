@@ -5,8 +5,8 @@
 <h1 align="center">灵驭 · Lingyu</h1>
 
 <p align="center">
-  <strong>Ultra-low-latency Windows &amp; macOS AI desktop voice &amp; vision controller (v3.17.0 Flagship).</strong><br />
-  LingTong <code>0.02 ms</code> Pre-Scanned UIA · CloudTurbo <code>0.09 ms</code> Frame-Delta &amp; Magnetic Snap · LingVoice <code>140 ms</code> Adaptive EOU · 120-Round Long Tasks · LingCue <code>11 ms</code> Pool Physics.
+  <strong>Ultra-low-latency Windows &amp; macOS AI desktop voice &amp; vision controller (v3.71.1 Flagship).</strong><br />
+  LingTong <code>0.02 ms</code> Pre-Scanned UIA · CloudTurbo <code>0.09 ms</code> Frame-Delta &amp; Magnetic Snap · LingVoice <code>140 ms</code> Adaptive EOU &amp; Silent-Sink Mic Engine · LingCue <code>0.016°</code> Sub-Pixel Billiards Physics &amp; 360° Reflection Solver.
 </p>
 
 <p align="center">
@@ -15,7 +15,7 @@
 </p>
 
 <p align="center">
-  <img alt="Release: v3.17.0" src="https://img.shields.io/badge/Release-v3.17.0-38d9b5.svg" />
+  <img alt="Release: v3.71.1" src="https://img.shields.io/badge/Release-v3.71.1-38d9b5.svg" />
   <img alt="License: GPL-3.0" src="https://img.shields.io/badge/License-GPL--3.0-38d9b5.svg" />
   <img alt="Platform: Windows & macOS" src="https://img.shields.io/badge/Platform-Windows%2010%2F11%20%7C%20macOS%20(Apple%20Silicon%20%26%20Intel)-e8c782.svg" />
   <img alt="Node.js >= 22" src="https://img.shields.io/badge/Node.js-%3E%3D22.13-28c5a2.svg" />
@@ -45,9 +45,9 @@ Download the latest release (~120 MB, with built-in 22 MB OTA auto-updates) for 
 - **Windows 10/11 (x64)**: Download `Lingyu-v*-win-x64.zip`, **extract all**, and double-click `0-一键全部安装灵驭.bat` (auto-installs the app, configures Python + SenseVoiceSmall local ASR via fast mirrors, and creates admin shortcuts).
 - **macOS (Apple Silicon M1–M4 & Intel)**: Download `Lingyu-v*-mac-arm64.dmg` or `Lingyu-v*-mac-x64.dmg`, open it, and double-click **`一键安装灵驭与本地语音.command`** (auto-installs into `/Applications`, clears Gatekeeper quarantine, creates an isolated Python venv immune to PEP 668, and sets up free local SenseVoiceSmall ASR).
 
-### 🏆 Why Lingyu v3.17.0 Rivals & Surpasses Skydive, Freefall, Opensky, OpenDive & OpenSkydive
+### 🏆 Why Lingyu v3.71.1 Rivals & Surpasses Skydive, Freefall, Opensky, OpenDive & OpenSkydive
 
-| Capability | **Lingyu v3.17.0** | Skydive | Freefall | Opensky | OpenSkydive | openSkydive |
+| Capability | **Lingyu v3.71.1** | Skydive | Freefall | Opensky | OpenSkydive | openSkydive |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
 | **LingTong Pre-Scanned Live-DOM Click (0 Token)** | **✅ 0.02 ms RAM / 24–45 ms E2E** | Cloud ~400ms | ❌ | ❌ | ❌ | Partial |
 | **CloudTurbo Frame-Delta + Magnetic Bullseye Snap** | **✅ 0.09 ms 0.1px Snap + Blink-Immune** | ❌ | ❌ | ❌ | ❌ | ❌ |
@@ -76,8 +76,11 @@ Download the latest release (~120 MB, with built-in 22 MB OTA auto-updates) for 
 - **🔄 Hybrid Zero-Token Pipelines & Autonomous 120-Round Long-Task Engine (`v3.11.0`)**
   - **Partial-Local + Seamless Cloud Handoff**: Multi-step requests execute all local/OCR/type/wait-for-text prefix steps in milliseconds with 0 tokens, handing only the remaining semantic steps (plus a completed-steps ledger) to the cloud LLM.
   - **Natural-Language Voice Workflows & Checkpoints**: Save, record, replay, and delete multi-step workflows by voice; autonomous 120-round Codex / 80-round API long-task budgets with `StuckGuard` anti-loop recovery and persistent `Resume Task` checkpoints.
-- **🎱 LingCue v2 Optical-Geometry Billiards Engine (`v3.14.0–v3.15.0`)**
-  - **~11 ms Zero-Token Auto Table Calibration & Ghost-Ball Physics**: Lighting-invariant HSV felt detection + 1 px rail edge refinement + 6-pocket dark cutout centering + shadow-immune 1 px ball centroids + exact Ghost-Ball vector $\vec{G}=\vec{T}-2R\hat{u}$ + CIT micro-compensation + dual-segment obstacle/scratch checks + automatic 1-cushion bank shots + high-leverage extended aiming & co-linear zero-drift pull-back strikes.
+- **🎱 LingCue v3 Pure-CV Billiards & Snooker Engine (`v3.52.0–v3.71.1`)**
+  - **0.016° Closed-Loop Optical Precision**: 36-ray `0.25 px` bilinear sub-pixel circle fitting (`0.00–0.13 px`), Golden-Grid anti-quantization aim search, RANSAC white-guideline closed-loop lock, `<= 2 px` cursor lock-on, and `±0.4 ms` sub-millisecond strike timing.
+  - **12-Jaw Digital-Twin Physics & Omni-Angle 360° Reflection Solver**: Real pixel-measured 12-jaw cushion-corner physics, 5-speed 2-Ply break-building optimizer, online multi-ball trajectory identification, 1-cushion bank/kick + 12× 2-cushion kick + 360° physics ray-sweep reflection solver with cross-restitution zero-foul verification and 720-angle zero-foul snooker escape.
+- **🎙️ Rock-Solid Windows & macOS Microphone Pipeline (`v3.70.1–v3.70.3`)**
+  - **Silent Software Sink (`sinkId: { type: "none" }`)**: Completely eliminates Windows WASAPI speaker-clock stalls on USB/virtual headsets, paired with auto-resampling AudioWorklet, 2-channel USB mic fallback, complete Electron permission whitelist, and zero-hijack desktop voice routing.
 - **🌐 Parallel Multi-Mirror SHA-256 OTA & High-DPI 0.1px Precision (`v3.9.2–v3.10.0`)**
   - Races `gh-proxy.com`, `gh.llkk.cc`, and `github.com` with JSON validation and per-mirror SHA-256 verification; fixes high-DPI (125%/150%/200%) click offset and upgrades GDI downscaling to `HALFTONE(4)`.
 - **🐾 Cyber-Cat Taskbar Hero Idle Roguelike + Complete Cat Sanctuary RPG (0 ms Voice Impact)**
