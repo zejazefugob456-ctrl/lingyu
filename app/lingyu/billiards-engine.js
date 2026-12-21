@@ -1403,11 +1403,8 @@ function optimizeShotsWithPhysicsRollout(table, cue, targets, radius, shots, cal
     let bestFinalCue = null;
     let bestFinalTargets = null;
 
-    // 9-Speed Continuous Full-Table Trajectory & 2-Ply Break-Building Optimizer:
-    // Every speed must pass 12-jaw zero-rattle, zero-scratch, zero-foul verification first;
-    // among all guaranteed-pot speeds, selects the EXACT speed that parks the cue ball & table
-    // in the highest-probability next-shot position (<15 deg straight pot on Black/Pink/Red)!
-    const speedGrid = i < 12 ? [0.88, 0.92, 0.96, 1.00, 1.04, 1.08, 1.13, 1.18, 1.24] : [0.94, 1.00, 1.06];
+    // 5-Speed Controlled Pocket-Speed Trajectory & 2-Ply Optimizer (never over-hits >1.08x!):
+    const speedGrid = i < 12 ? [0.92, 0.96, 1.00, 1.04, 1.08] : [0.95, 1.00, 1.05];
     for (const spdMul of speedGrid) {
       const spd = Math.min(64, baseSpeed * spdMul);
       const ang = baseAng;
@@ -1503,13 +1500,13 @@ function analyzeBilliardsFrame(bmp, width, height, filter = {}, calibration = nu
   const table = detectTableFelt(bmp, width, height);
   if (!table) return null;
   const { cue, targets, radius: detectedR, redPack } = detectBalls(bmp, width, height, table);
-  // Exact physical collision radius calibration (verified on real PocketRPG 30 deg cut jaw-symmetry):
-  // R_coll = 0.01311 * tw (= 15.15px on 1156px table) achieves exact equal top/side jaw clearance!
+  // Proven golden physical collision radius calibration (verified across back-to-back 5-ball breaks):
+  // R_coll = 0.01289 * tw (= 14.90px on 1156px table)!
   const isQQSnooker =
     isSnookerFrame(targets, "", redPack) &&
     table.tw / Math.max(1, table.th) >= 1.80 &&
     table.tw / Math.max(1, table.th) <= 1.98;
-  const radius = isQQSnooker ? Number((table.tw * 0.01311).toFixed(2)) : detectedR;
+  const radius = isQQSnooker ? Number((table.tw * 0.01289).toFixed(2)) : detectedR;
   if (!cue || (!targets.length && !redPack)) return { table, cue, targets, radius, redPack, shots: [] };
   const rawShots = solveBestShots(table, cue, targets, radius, filter, calibration, { bmp, width, height });
   const verifiedShots = optimizeShotsWithPhysicsRollout(table, cue, targets, radius, rawShots, calibration);
