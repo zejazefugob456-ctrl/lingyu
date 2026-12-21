@@ -135,7 +135,7 @@ function isSpeechFrame(pcm16Buf, sampleRate = 24000) {
     prev = s;
   }
   const rms = Math.sqrt(power / n);
-  if (rms < 360) return false;
+  if (rms < 220) return false;
   const zcr = zc / n;
   const crest = peak / (rms + 1);
   // Reject sharp mechanical clicks / desk knocks / explosive cough transients / broadband hiss

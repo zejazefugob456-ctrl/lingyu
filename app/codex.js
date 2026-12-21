@@ -30,6 +30,7 @@ const {
 } = require("./lingyu/hyperflow");
 const {
   cleanVoiceTranscript,
+  buildFuzzyIntentHint,
   isStrictExecutionStop,
   isValidQueuedCommand,
 } = require("./lingyu/voice-optimizer");
@@ -1010,10 +1011,13 @@ class Subscription {
                   ? `\n${slots}\n${playHint ? `「出牌」按钮约(${playHint.x},${playHint.y})。` : ""}若见「取消托管」先点掉；选牌必须原样照抄上面编号的(x,y)点击，绝不估算！`
                   : `（底部0-1000标尺：黄字=x，青字=y。直读牌左上角黄字x点击，勿估算！${playHint ? `「出牌」按钮约(${playHint.x},${playHint.y})。` : ""}若见「取消托管」先点掉再出牌。）`;
               }
-              if (longTask && !isCardCmd) {
-                const plan = formatStructuredStepPlan(t);
+              if (!isCardCmd) {
+                const plan = longTask ? formatStructuredStepPlan(t) : "";
+                t += buildFuzzyIntentHint(t);
                 if (plan) t += plan;
-                t += "\n（长任务/分步工作流模式：请严格按上述编号步骤逐一推进并核对画面直至全部完成；确定连续动作可单次打包最多4步以减少等待。）";
+                if (longTask) {
+                  t += "\n（长任务/分步工作流模式：请严格按上述编号步骤逐一推进并核对画面直至全部完成；确定连续动作可单次打包最多4步以减少等待。）";
+                }
               }
               if (!isCardCmd && this.listMinimized) {
                 const mins = this.listMinimized();

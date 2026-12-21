@@ -38,14 +38,43 @@ const FULL_RESET_CORRECT_RE =
 const CLAUSE_CORRECT_RE =
   /(?:^|([，。！？,;.；、]|然后|接着|之后|随后|并且|顺便)\s*)[^，。！？,;.；、]+?(?:[，,\s]*(?:不对|说错了|不不不|等等不对|算了改)[，,：:\s]+)([^，。！？,;.；、]+)/;
 
-// High-frequency Chinese ASR homophone repairs for desktop commands & workflows
+// High-frequency Chinese ASR homophone, dialect & mumbled-speech repairs (60+ entries)
 const HOMOPHONE_FIXES = [
-  [/网易云(?:阴乐|音月|音乐盒?的?音月)/g, "网易云音乐"],
+  // Apps & platforms
+  [/网易云(?:阴乐|音月|音乐盒?的?音月)|网易运(?:音乐)?|云音月/g, "网易云音乐"],
+  [/QQ(?:阴乐|音月)|扣扣音乐/gi, "QQ音乐"],
+  [/酷狗(?:阴乐|音月)|苦狗音乐/g, "酷狗音乐"],
   [/腾讯视屏|腾迅视频|疼讯视频/g, "腾讯视频"],
-  [/微新|威信|微心|为信/g, "微信"],
+  [/爱奇艺?|爱其艺|爱棋艺/g, "爱奇艺"],
+  [/微新|威信|微心|为信|微星聊天/g, "微信"],
+  [/扣扣|球球聊天/g, "QQ"],
+  [/抖因|斗音|兜音|抖阴/g, "抖音"],
+  [/快守|块手/g, "快手"],
+  [/小红树|小洪书|小鸿书/g, "小红书"],
+  [/比利比利|毕哩毕哩|逼站|B站|b站/g, "哔哩哔哩"],
+  [/之乎|只呼|知呼/g, "知乎"],
+  [/淘保|桃宝/g, "淘宝"],
+  [/京冬|精东/g, "京东"],
+  [/拼多躲|品多多/g, "拼多多"],
+  [/百度往盘|百度网盼|白度网盘/g, "百度网盘"],
+  [/高得地图|高德地涂/g, "高德地图"],
+  [/夸客|垮克/g, "夸克"],
+  [/剪硬|减映|简映/g, "剪映"],
+  [/腾讯会意|腾迅会议/g, "腾讯会议"],
+  [/丁丁|定定/g, "钉钉"],
+  [/飞叔|非书/g, "飞书"],
+  [/游览器|流览器|刘览器|浏览气/g, "浏览器"],
+  [/谷哥浏览器|谷歌流览器|克罗姆|酷容/g, "Chrome"],
+  [/爱知浏览器|爱吉浏览器/g, "Edge"],
+  [/记事奔|计事本|记事笨/g, "记事本"],
+  [/计算气|计蒜器/g, "计算器"],
+  [/资源管理气|文件管理气/g, "资源管理器"],
+  [/任务管理气/g, "任务管理器"],
+  [/控制面版/g, "控制面板"],
+  [/回收战/g, "回收站"],
   [/斗地猪|逗地主|豆地主/g, "斗地主"],
-  [/小红树|小洪书/g, "小红书"],
-  [/比利比利|毕哩毕哩|逼站/g, "哔哩哔哩"],
+  [/斯蒂姆|四梯姆/g, "Steam"],
+  // Actions & system commands
   [/保存工作留|保存工作刘/g, "保存工作流"],
   [/运行工作留|运行工作刘/g, "运行工作流"],
   [/执行工作留|执行工作刘/g, "执行工作流"],
@@ -53,8 +82,48 @@ const HOMOPHONE_FIXES = [
   [/查看工作留|查看工作刘/g, "查看工作流"],
   [/删除工作留|删除工作刘/g, "删除工作流"],
   [/断电续跑|断点须跑|断电须跑/g, "断点续跑"],
-  [/灵域|灵玉|零驭|凌驭/g, "灵驭"],
+  [/灵域|灵玉|零驭|凌驭|领驭/g, "灵驭"],
+  [/截平|结屏|接屏/g, "截屏"],
+  [/结图|接图|街图/g, "截图"],
+  [/刷心|耍新/g, "刷新"],
+  [/进音|敬音|静因/g, "静音"],
+  [/最小话|最晓化/g, "最小化"],
+  [/最大话/g, "最大化"],
+  [/全平|权屏/g, "全屏"],
+  [/返回桌免|回到桌免/g, "返回桌面"],
+  [/复至|负制/g, "复制"],
+  [/粘帖|占贴/g, "粘贴"],
+  [/撤毁|车回/g, "撤回"],
+  [/下衣首|下艺首/g, "下一首"],
+  [/上衣首|上艺首/g, "上一首"],
+  [/战停|站停/g, "暂停"],
+  [/播访|波放/g, "播放"],
+  [/搜所|收索|搜素/g, "搜索"],
+  [/翻意|反译/g, "翻译"],
+  [/总节|宗结/g, "总结"],
 ];
+
+// Mid-sentence hesitation filler pruning (keeps sentence intact while stripping mumbled fillers)
+const INLINE_HESITATION_RE =
+  /(?:[，,\s]*(?:嗯+|呃+|额+|啊+)[，,\s]+|(?:就是说|怎么说呢|那个啥|那啥|就是那个|呃那个|嗯那个)[，,\s]*)/g;
+
+// Colloquial / vague Chinese intent normalizations for unambiguous direct desktop actions
+const COLLOQUIAL_INTENT_MAP = [
+  [/^(?:声音|音量)?(?:太吵了?|太大了?|有点吵|吵死了|弄小一点|调小一点|小声点|轻一点|声音小点)[。！!？?]*$/, "调小音量"],
+  [/^(?:声音|音量)?(?:太小了?|听不见|听不清|弄大一点|调大一点|大声点|响一点|声音大点)[。！!？?]*$/, "调大音量"],
+  [/^(?:别响了|闭嘴|消音|把声音关了?|关掉声音|静音一下)[。！!？?]*$/, "静音"],
+  [/^(?:网页|页面)?(?:卡了?重来一下|重新加载一下?|刷一下页面|重刷一下)[。！!？?]*$/, "刷新"],
+  [/^(?:全部收起来|退回桌面|回到桌面|把窗口全收了|显示桌面)[。！!？?]*$/, "返回桌面"],
+  [/^(?:把这个叉掉|叉掉这个|把当前这个关了?|关掉当前窗口|关闭这个窗口)[。！!？?]*$/, "关闭当前窗口"],
+  [/^(?:换一首歌?|切一首歌?|切歌|下一曲)[。！!？?]*$/, "下一首"],
+  [/^(?:上一曲|放上一首|听上一首)[。！!？?]*$/, "上一首"],
+  [/^(?:把音乐停了?|停一下音乐|先暂停一下?)[。！!？?]*$/, "暂停"],
+  [/^(?:继续放音乐|继续播|把音乐放起来)[。！!？?]*$/, "播放"],
+];
+
+// Detects vague pronouns, indirect descriptions, or colloquial shorthand that benefit from screen-grounded disambiguation
+const FUZZY_INTENT_RE =
+  /(?:那个|这个|刚才那个|上面那个|下面那个|左边那个|右边那个|旁边那个|弄一下|搞一下|处理一下|帮我弄|帮我搞|什么软件|什么东西|发给他|发过去|点进去|太亮|太暗|太卡|它|那玩意|这玩意)/;
 
 /**
  * Clean, sanitize, self-correct, and repair a raw ASR transcript (<0.1ms).
@@ -70,9 +139,23 @@ function cleanVoiceTranscript(raw) {
   if (!s) return "";
   if (PURE_FILLER_RE.test(s)) return "";
 
+  // Strip mid-sentence mumbled hesitation fillers without losing real content
+  if (s.length >= 6) {
+    const pruned = s.replace(INLINE_HESITATION_RE, "").replace(/\s+/g, " ").trim();
+    if (pruned.length >= 2 && !PURE_FILLER_RE.test(pruned)) s = pruned;
+  }
+
   // Apply high-frequency command homophone fixes
   for (const [re, rep] of HOMOPHONE_FIXES) {
     s = s.replace(re, rep);
+  }
+
+  // Normalize unambiguous colloquial/vague shorthand into crisp canonical intents
+  for (const [re, canonical] of COLLOQUIAL_INTENT_MAP) {
+    if (re.test(s)) {
+      s = canonical;
+      break;
+    }
   }
 
   // Spoken self-correction:
@@ -148,9 +231,23 @@ function isValidQueuedCommand(text) {
   return true;
 }
 
+/**
+ * Build a compact screen-grounded phonetic & vague-intent disambiguation directive
+ * so Cloud LLMs accurately understand mumbled ASR typos, dialect phrasing, and vague pronouns ("那个/弄一下").
+ */
+function buildFuzzyIntentHint(text) {
+  const s = String(text || "").trim();
+  if (!s) return "";
+  if (FUZZY_INTENT_RE.test(s)) {
+    return "\n【模糊语音意图深度推断】用户语音含口语模糊指代或可能存在同音误识。请结合当前屏幕画面、前景窗口、可见按钮文字及历史上下文，按发音相近词与视觉焦点主动推断用户的真实目的并直接执行；仅在涉及删除/支付/发给陌生人等不可逆高危操作且无法确认时才简短询问。";
+  }
+  return "\n【语音同音容错】若指令中个别字词疑似语音识别同音错字，请优先匹配当前屏幕实际可见的软件名、按钮名或菜单文字直接执行。";
+}
+
 module.exports = {
   cleanVoiceTranscript,
   computeAdaptivePauseBlocks,
+  buildFuzzyIntentHint,
   isEmergencyStop,
   isStrictExecutionStop,
   isValidQueuedCommand,

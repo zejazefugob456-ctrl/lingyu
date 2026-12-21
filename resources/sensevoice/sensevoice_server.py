@@ -127,9 +127,22 @@ def main():
                     return
                 rms = float(np.sqrt(np.mean(samples * samples)))
                 peak = float(np.max(np.abs(samples)))
-                if rms < 0.004 or peak < 0.015:
+                if rms < 0.0022 or peak < 0.010:
                     self._send_json(200, {"text": ""})
                     return
+                # Acoustic front-end for quiet / mumbled / far-field speech:
+                # 1) Remove DC offset
+                samples = samples - float(np.mean(samples))
+                # 2) Mild high-frequency pre-emphasis (sharpens muffled Chinese consonants)
+                if samples.size > 4:
+                    samples = np.append(samples[0], samples[1:] - 0.92 * samples[:-1]).astype(np.float32)
+                # 3) Adaptive Soft-AGC normalization (boosts quiet speech up to 6x with soft tanh limiter)
+                cur_rms = float(np.sqrt(np.mean(samples * samples)))
+                if 0.0022 <= cur_rms < 0.085:
+                    gain = min(6.0, 0.085 / max(cur_rms, 1e-6))
+                    samples = np.tanh(samples * gain * 0.92).astype(np.float32)
+                elif peak > 0.98:
+                    samples = (samples / peak * 0.95).astype(np.float32)
                 with lock:
                     chunk_limit = int(22.0 * (sr or 16000))
                     if samples.size <= chunk_limit:

@@ -17,6 +17,7 @@ const {
   needsGoalContinuation,
 } = require("./lingyu/hyperflow");
 const {
+  buildFuzzyIntentHint,
   isStrictExecutionStop,
   isValidQueuedCommand,
 } = require("./lingyu/voice-optimizer");
@@ -256,6 +257,7 @@ class ChatCompletions {
       ];
       const longTask = typeof text === "string" && isLongTask(text);
       const stepPlan = !audio && typeof text === "string" ? formatStructuredStepPlan(text) : "";
+      const fuzzyHint = !audio && typeof text === "string" ? buildFuzzyIntentHint(text) : "";
       const prompt = audio
         ? {
             type: "input_audio",
@@ -264,8 +266,8 @@ class ChatCompletions {
         : {
             type: "text",
             text: stepPlan
-              ? `${text}${stepPlan}\n（请严格按上述编号步骤逐一验证执行，确定连续动作可单次打包最多4步，全部完成后再汇报结果。）`
-              : text,
+              ? `${text}${fuzzyHint}${stepPlan}\n（请严格按上述编号步骤逐一验证执行，确定连续动作可单次打包最多4步，全部完成后再汇报结果。）`
+              : `${text}${fuzzyHint}`,
           };
       const milestones = typeof text === "string" ? extractMilestones(text) : [];
       const maxRounds = longTask ? 80 : 30;
