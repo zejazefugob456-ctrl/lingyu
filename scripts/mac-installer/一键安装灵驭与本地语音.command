@@ -41,9 +41,10 @@ else
   exit 1
 fi
 
-# 3. Remove macOS Gatekeeper quarantine attribute so users never see "app is damaged"
-echo "[步骤 3/4] 正在解除 macOS 安全隔离属性（避免未公证拦截）..."
+# 3. Remove macOS Gatekeeper quarantine attribute & refresh ad-hoc signature so Apple Silicon never shows "app is damaged"
+echo "[步骤 3/4] 正在解除 macOS 安全隔离属性并刷新本地签名（彻底避免「已损坏」弹窗）..."
 xattr -cr "$TARGET_APP" 2>/dev/null || true
+codesign --force --deep --sign - "$TARGET_APP" >/dev/null 2>&1 || true
 
 # 4. Run local Chinese ASR setup (SenseVoiceSmall int8)
 echo "[步骤 4/4] 正在配置免费本地中文语音识别（SenseVoiceSmall）..."

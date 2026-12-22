@@ -497,7 +497,13 @@ class Updates {
         `for i in $(seq 1 30); do kill -0 ${process.pid} 2>/dev/null || break; sleep 0.2; done`,
         `cp -f "${this.stagedPath}" "${targetAsar}"`,
         `rm -f "${this.stagedPath}"`,
-        appBundle ? `open -n "${appBundle}"` : `"${exePath}" &`,
+        ...(appBundle
+          ? [
+              `xattr -cr "${appBundle}" 2>/dev/null || true`,
+              `codesign --force --deep --sign - "${appBundle}" >/dev/null 2>&1 || true`,
+              `open -n "${appBundle}"`,
+            ]
+          : [`"${exePath}" &`]),
         `rm -f "$0"`,
       ].join("\n");
       fs.writeFileSync(shPath, sh, { mode: 0o700 });
