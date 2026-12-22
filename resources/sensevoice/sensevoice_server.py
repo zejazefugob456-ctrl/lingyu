@@ -75,10 +75,11 @@ def main():
     model_name = "model.int8.onnx" if os.path.exists("model.int8.onnx") else "model.onnx"
     tokens_name = "tokens.txt"
 
+    optimal_threads = max(1, min(int(args.threads or 8), os.cpu_count() or 4, 8))
     recognizer = sherpa_onnx.OfflineRecognizer.from_sense_voice(
         model=model_name,
         tokens=tokens_name,
-        num_threads=args.threads,
+        num_threads=optimal_threads,
         use_itn=True,
         language=args.language,
         provider="cpu",

@@ -543,12 +543,16 @@ class Subscription {
     }
     // Recheck the live account catalog before requesting higher usage.
     this.tier = model.tiers.find((t) => t.id === this.speed)?.id || model.tiers[0]?.id;
-    this.speech.pauseBlocks = this.localVoice ? 9 : 14;
+    this.speech.pauseBlocks = this.localVoice ? 8 : 14;
     this.selected?.(model.id);
     this.modelId = model.id;
+    const rawEntry = Array.isArray(data) ? data.find((m) => (m.model || m.id) === model.id) : null;
+    const efforts = (rawEntry?.supportedReasoningEfforts || []).map((e) => e?.reasoningEffort || e).filter(Boolean);
+    this.fastEffort = efforts.includes("minimal") ? "minimal" : "low";
+    this.deepEffort = efforts.includes("medium") ? "medium" : "low";
     this.turns = 0;
     await this._openThread();
-    if (this.threadId) this._preheatThread(this.threadId, this.tier).catch(() => {});
+    // Skip bogus "ping" preheat turn: model/list + thread/start already warmed the connection and skipping prevents 6.1 turn-hijack stalls.
   }
   async _preheatThread(threadId, tier) {
     if (this.closed || !threadId || this.current || this.asking || this.disablePreheat) return;
@@ -738,7 +742,8 @@ class Subscription {
       const { turn } = await this.server.request("turn/start", {
         threadId: this.threadId,
         input,
-        effort: "low",
+        // Adaptive Reasoning Chain: step up to "medium" ONLY on HD recovery/stuck escalation; stay ultra-fast "low" on normal turns!
+        effort: forceHd ? (this.deepEffort || "low") : "low",
         ...(this.tier ? { serviceTierForTurn: this.tier } : {}),
       });
       if (this.closed || g !== this.generation || this.current !== nextTurn) {
@@ -821,7 +826,7 @@ class Subscription {
       this.status("Transcribing locally…");
       const ps = this._preShot;
       this._preShot = null;
-      localShotPromise = (ps && performance.now() - ps.at < 900)
+      localShotPromise = (ps && performance.now() - ps.at < 1500)
         ? ps.promise
         : this.frame().catch(() => "");
       text = await this.speech.transcript(
@@ -867,6 +872,9 @@ class Subscription {
           this.done(result);
           return;
         }
+      }
+      if (!localShotPromise && this.frame && !isCardCommand(text)) {
+        localShotPromise = this.frame(true).catch(() => "");
       }
       if (this.fastSemantic) {
         const semDone = await this.fastSemantic(text);
@@ -993,6 +1001,9 @@ class Subscription {
           return;
         }
       }
+      if (!localShotPromise && this.frame && !isCardCommand(text)) {
+        localShotPromise = this.frame(true).catch(() => "");
+      }
       if (this.fastSemantic) {
         const semDone = await this.fastSemantic(text);
         if (this.closed || g !== this.generation) return;
@@ -1024,7 +1035,7 @@ class Subscription {
     }
     this.status("Looking…");
     const isCardCmd = isCardCommand(text);
-    const semMapPromise = !isCardCmd && this.semanticMap ? this.semanticMap(false, 45).catch(() => "") : Promise.resolve("");
+    const semMapPromise = !isCardCmd && this.semanticMap ? this.semanticMap(false, 22).catch(() => "") : Promise.resolve("");
     const url = (isCardCmd ? await this.frame(false, true).catch(() => "") : "") || prefetchedUrl || (localShotPromise ? await localShotPromise : "") || (await this.frame());
     if (this.closed || g !== this.generation) return;
     this.status("Thinking…");
@@ -1112,7 +1123,7 @@ class Subscription {
       ({ turn } = await this.server.request("turn/start", {
         threadId: this.threadId,
         input,
-        effort: "low",
+        effort: taskMode === "atomic" ? (this.fastEffort || "low") : "low",
         ...(this.tier ? { serviceTierForTurn: this.tier } : {}),
       }));
     } catch (e) {
@@ -1259,7 +1270,7 @@ class Subscription {
       if (this.current !== active) return;
       this.arm();
       if (!active.isCombo) this.preScanSemantic?.();
-      const semMapPromise = !active.isCombo && this.semanticMap ? this.semanticMap(true, 45).catch(() => "") : Promise.resolve("");
+      const semMapPromise = !active.isCombo && this.semanticMap ? this.semanticMap(true, 22).catch(() => "") : Promise.resolve("");
       const useHdCapture = Boolean(active.isCombo || active.forceNextHd);
       active.forceNextHd = false;
       const imageUrl = await smartPostActionCapture({
@@ -1287,18 +1298,21 @@ class Subscription {
         active.pending = false;
         throw Error("Paused · " + stopMsg);
       }
-      if ((stuck?.streak || 0) >= 2 || cycle?.loop) active.forceNextHd = true;
+      const firstMiss = Boolean(unchanged && !isPureWait && expectsVisualTransition(steps));
+      if (firstMiss || (stuck?.streak || 0) >= 2 || cycle?.loop) active.forceNextHd = true;
       const stepSum = summarizeSteps(steps);
       if (stepSum) active.goalAnchor?.record(stepSum);
-      const anchorHint = active.goalAnchor?.hint(active.rounds, Boolean(cycle?.loop || (stuck?.streak || 0) >= 2)) || "";
+      const anchorHint = active.goalAnchor?.hint(active.rounds, Boolean(cycle?.loop || firstMiss || (stuck?.streak || 0) >= 2)) || "";
       const contentItems = [
         {
           type: "inputText",
           text: [
             result || "Executed",
             !unchanged && delta?.regionHint,
-            unchanged &&
-              "Fresh screenshot is attached below. Inspect carefully and try an alternative step if needed.",
+            firstMiss
+              ? "【操作未生效】刚才的动作未引起画面变化，下帧将自动切换 1600px 高清图；请核对坐标、窗口焦点或改用键盘快捷键/菜单入口！"
+              : unchanged &&
+                "Fresh screenshot is attached below. Inspect carefully and try an alternative step if needed.",
             stuck?.directive,
             cycle?.directive,
             anchorHint,
@@ -1314,7 +1328,8 @@ class Subscription {
             .join("\n"),
         },
       ];
-      if (imageUrl) contentItems.push({ type: "inputImage", imageUrl });
+      const skipRedundantWaitImg = Boolean(isPureWait && unchanged && !useHdCapture);
+      if (imageUrl && !skipRedundantWaitImg) contentItems.push({ type: "inputImage", imageUrl });
       const nowMs = performance.now();
       if (!toolOk || this.isUnverified?.()) active.seqDirty = true;
       if (!active.seqDirty && Array.isArray(steps)) {
@@ -1361,8 +1376,8 @@ class Subscription {
         if (active.id) this.abort(active.id);
         this.current = null;
         this.turns = (this.turns || 0) + 1;
-        if (this.turns >= 10 && !this.queue.length && !this.closed && !this.asking)
-          this._openThread().catch(() => { this.turns = 8; });
+        if (this.turns >= 28 && !this.queue.length && !this.closed && !this.asking)
+          this._openThread().catch(() => { this.turns = 24; });
         if (active.longTask) this.longTask?.completeTask();
         if (active.stepCount === 1 && active.singleStep && active.queryText && active.initialUrl)
           this.remember?.(active.queryText, active.singleStep, active.initialUrl);
@@ -1417,8 +1432,8 @@ class Subscription {
         if (ok) return;
       }
       this.turns = (this.turns || 0) + 1;
-      if (this.turns >= 10 && !this.queue.length && !this.closed && !this.asking)
-        this._openThread().catch(() => { this.turns = 8; });
+      if (this.turns >= 28 && !this.queue.length && !this.closed && !this.asking)
+        this._openThread().catch(() => { this.turns = 24; });
       if (active.longTask) this.longTask?.completeTask();
       if (active.stepCount === 1 && active.singleStep && active.queryText && active.initialUrl)
         this.remember?.(active.queryText, active.singleStep, active.initialUrl);

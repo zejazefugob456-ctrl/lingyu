@@ -5,6 +5,7 @@ const {
   isEmergencyStop,
   isStrictExecutionStop,
 } = require("./lingyu/voice-optimizer");
+const { isInstantCommitCommand } = require("./lingyu/hyperflow");
 let speechGuard = null;
 function setSpeechGuard(fn) {
   speechGuard = typeof fn === "function" ? fn : null;
@@ -48,7 +49,7 @@ class Speech {
     this.reset();
   }
   useLocalTranscription(recognize, onPartial, onEmergencyStop) {
-    this.pauseBlocks = 10;
+    this.pauseBlocks = 8;
     this.recognize = recognize;
     this.onPartial = onPartial;
     if (typeof onEmergencyStop === "function") this.onEmergencyStop = onEmergencyStop;
@@ -162,11 +163,15 @@ class Speech {
       }
       if (loud) this.voicedBlocks++;
       this.quiet = loud ? 0 : this.quiet + 1;
-      const pauseLimit = this.recognize
+      const basePauseLimit = this.recognize
         ? computeAdaptivePauseBlocks(this.voicedBlocks, this.lastPartial, this.pauseBlocks)
         : this.pauseBlocks;
+      const pauseLimit =
+        this.recognize && this.voicedBlocks <= 60 && isInstantCommitCommand(this.lastPartial)
+          ? Math.min(basePauseLimit, 5)
+          : basePauseLimit;
       const specAt = this.recognize
-        ? Math.max(5, Math.min(pauseLimit - 3, (this.voicedBlocks || 0) <= 35 ? 6 : 12))
+        ? Math.max(4, Math.min(pauseLimit - 2, (this.voicedBlocks || 0) <= 45 ? 4 : 10))
         : Math.max(4, pauseLimit - 4);
       // Hide the bar while waiting for the end of speech. Pre-transcribe &
       // pre-capture start here so both finish before pauseLimit.

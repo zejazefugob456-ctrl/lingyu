@@ -151,7 +151,10 @@ function snapClickToSemantic(step, snapshot, maxRadius = 16) {
     normHalfH > 0 &&
     Math.abs(step.x - nearest.nx) <= normHalfW &&
     Math.abs(step.y - nearest.ny) <= normHalfH;
-  if (!insideBox && nearestScore > maxRadius && nearestCenterDist > maxRadius) return step;
+  // Bullseye Magnetic Snap 2.0: allow up to 20 norm units (~2% screen) for isolated unmistakable controls
+  // (no competing neighbor within 26 norm units), while keeping crowded UIs tightly guarded.
+  const effectiveRadius = secondScore >= 26 ? Math.max(maxRadius, 20) : maxRadius;
+  if (!insideBox && nearestScore > effectiveRadius && nearestCenterDist > effectiveRadius) return step;
   // Do not snap in crowded toolbars where 2 controls sit right next to each other
   if (secondScore < 18 && secondScore - nearestScore < 6) return step;
   // Preserve intentional sub-position when clicking inside an Edit box or wide ListItem/DataItem row

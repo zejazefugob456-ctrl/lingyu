@@ -219,12 +219,41 @@ let visibility;
 const provider = () =>
   config.provider || availableKey(config, providerEnv) || "chatgpt";
 let auth;
+let cachedCodexModels = null;
+let cachedCodexModelsAt = 0;
 async function account(login) {
+  if (!login && cachedCodexModels?.length && Date.now() - cachedCodexModelsAt < 600000) {
+    return cachedCodexModels;
+  }
+  if (!login && live?.server && typeof live.server.request === "function") {
+    try {
+      const res = await Promise.race([
+        live.server.request("model/list"),
+        new Promise((_, rej) => setTimeout(() => rej(Error("Model list timed out.")), 12000)),
+      ]);
+      const models = codexModels(res?.data);
+      if (models.length) {
+        cachedCodexModels = models;
+        cachedCodexModelsAt = Date.now();
+        return models;
+      }
+    } catch {}
+  }
   auth?.close("Sign-in cancelled.");
   const client = (auth = new Server());
   try {
-    const list = async () =>
-      codexModels((await client.request("model/list")).data);
+    const list = async () => {
+      const res = await Promise.race([
+        client.request("model/list"),
+        new Promise((_, rej) => setTimeout(() => rej(Error("Model list timed out.")), 12000)),
+      ]);
+      const models = codexModels(res?.data);
+      if (models.length) {
+        cachedCodexModels = models;
+        cachedCodexModelsAt = Date.now();
+      }
+      return models;
+    };
     if (await client.account()) return await list();
     if (!login) return [];
     const { authUrl, loginId } = await client.request("account/login/start", {
@@ -1347,8 +1376,9 @@ async function takeMedia(kind, arg) {
   if (driver.gnome && kind === "record") shared();
   if (winGdi && kind !== "record") {
     const isHd = kind === "frame_hd";
-    // 1366x768 matches OpenAI's exact 3x2 (6-tile, 768px short-edge) vision grid: +14% sharper CJK pixels with 0 extra tokens!
-    const raw = driver.capture(kind === "crop" ? 0 : isHd ? 1600 : 1366);
+    // 1024x576 aligns to exact 2x2 (4-tile) cloud vision grid (-31% vision tokens & -36% bytes vs 6-tile),
+    // while HD escalation (firstMiss / cardCombo / final visual audit) captures crisp 1600px @ JPEG 84!
+    const raw = driver.capture(kind === "crop" ? 0 : isHd ? 1600 : 1024);
     const { width, height } = raw;
     let bmp = raw.bitmap;
     if (isHd) {
@@ -1364,7 +1394,7 @@ async function takeMedia(kind, arg) {
       const h = Math.max(1, Math.min(height - y, Math.floor((height * arg.h) / 1000)));
       return img.crop({ x, y, width: w, height: h }).toDataURL();
     }
-    const dataUrl = "data:image/jpeg;base64," + img.toJPEG(isHd ? 82 : 78).toString("base64");
+    const dataUrl = "data:image/jpeg;base64," + img.toJPEG(isHd ? 84 : 72).toString("base64");
     // Copy raw.bitmap before caching so subsequent GDI captures reusing the scratch buffer never corrupt ActionCache/SequenceCache!
     actionCache?.setFrame(dataUrl, Buffer.from(raw.bitmap), width, height);
     recordFrameSignature(dataUrl, raw.bitmap, width, height);
@@ -1451,7 +1481,7 @@ async function showPointer({ x, y }) {
   overlay.showInactive();
   const slow = !!config.slow;
   overlay.webContents.send("mark", { action: "pointer", x, y, slow });
-  await delay(slow ? 500 : 12);
+  await delay(slow ? 500 : 4);
 }
 function tapPointer() {
   if (pointing) overlay.webContents.send("mark", { action: "tap" });
@@ -1908,7 +1938,7 @@ async function execute(steps, localOnly, resolveStep) {
       }
     }
     if (a === "type") guard.wrote(s.text);
-    if (!localOnly) await delay(config.slow ? 220 : 18);
+    if (!localOnly && s !== steps[steps.length - 1]) await delay(config.slow ? 220 : 14);
     await verify();
     if (guard.unverified) break;
   }

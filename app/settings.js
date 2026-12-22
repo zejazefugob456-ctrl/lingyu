@@ -307,10 +307,14 @@ const pages = {
                 )
               : tip(tr("Nothing found. Only models that can see are listed.")),
           );
+          refresh();
         };
         find.oninput();
       },
-      (error) => list.replaceChildren(tip(tr(reason(error)), "warn")),
+      (error) => {
+        list.replaceChildren(tip(tr(reason(error)), "warn"));
+        refresh();
+      },
     );
     return [find, list];
   },
