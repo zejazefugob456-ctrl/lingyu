@@ -9,22 +9,28 @@
 
 const { createHash } = require("node:crypto");
 const { spawn } = require("node:child_process");
-const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+// CRITICAL: Electron monkey-patches `node:fs` to intercept ANY path ending in `.asar`!
+// Always use `original-fs` inside Electron so checking/writing/staging app.asar NEVER throws ENOENT/EISDIR!
+const fs = (() => {
+  try {
+    return require("original-fs");
+  } catch {
+    return require("node:fs");
+  }
+})();
 
 const REPO = "zejazefugob456-ctrl/lingyu";
 const RELEASE_PAGE = `https://github.com/${REPO}/releases/latest`;
 const RAW_MANIFEST_LATEST = `https://github.com/${REPO}/releases/latest/download/update-manifest.json`;
 const GITHUB_API_LATEST = `https://api.github.com/repos/${REPO}/releases/latest`;
 
-// Verified live China + Global GitHub acceleration prefixes (ordered by live China reachability)
+// Verified live China + Global GitHub acceleration prefixes (all 3 top mirrors live-verified without proxy!)
 const MIRROR_PREFIXES = [
-  "https://v6.gh-proxy.org/",
-  "https://gh-proxy.org/",
-  "https://edgeone.gh-proxy.org/",
-  "https://hk.gh-proxy.org/",
   "https://gh-proxy.com/",
+  "https://gh-proxy.org/",
+  "https://v6.gh-proxy.org/",
   "", // Direct GitHub
 ];
 
@@ -296,11 +302,12 @@ class Updates {
         }
         return found;
       } catch (err) {
-        this.opts.progress?.("检查更新失败，请稍后重试", undefined);
+        const detail = err?.message ? `（${String(err.message).slice(0, 60)}）` : "";
+        this.opts.progress?.(`检查更新失败${detail}`, undefined);
         if (isManual()) {
           const openPage = await this.opts.ask?.({
             title: "检查更新失败",
-            text: "暂时无法连接灵驭更新通道（请检查网络或稍后再试），也可以直接前往 GitHub 发布页下载最新版。",
+            text: `暂时无法完成自动更新${detail}，请检查网络或稍后再试，也可以直接前往 GitHub 发布页下载最新版。`,
             action: "打开下载页",
           });
           if (openPage) this.page();
@@ -314,19 +321,37 @@ class Updates {
     return this.getting;
   }
 
-  async _readResponseBuffer(res, version) {
+  async _readResponseBuffer(res, version, stallMs = 15000, minBytesPerSec = 0) {
     const total = parseInt(res.headers?.get?.("content-length") || "0", 10) || 0;
     if (res.body && typeof res.body.getReader === "function") {
       const reader = res.body.getReader();
       const chunks = [];
       let loaded = 0;
       let lastPct = 10;
+      const startedAt = Date.now();
       for (;;) {
-        const { done, value } = await reader.read();
+        let timer;
+        const next = await Promise.race([
+          reader.read(),
+          new Promise((_, rej) => {
+            timer = setTimeout(() => {
+              try { reader.cancel(); } catch {}
+              rej(Error("Download stalled"));
+            }, stallMs);
+          }),
+        ]).finally(() => clearTimeout(timer));
+        const { done, value } = next;
         if (done) break;
         if (value) {
           chunks.push(Buffer.from(value));
           loaded += value.byteLength;
+          if (minBytesPerSec > 0) {
+            const elapsedSec = (Date.now() - startedAt) / 1000;
+            if (elapsedSec >= 6 && loaded / elapsedSec < minBytesPerSec) {
+              try { reader.cancel(); } catch {}
+              throw Error("Mirror too slow, switching...");
+            }
+          }
           if (total > 0) {
             const pct = Math.min(95, Math.max(12, Math.round((loaded / total) * 85) + 10));
             if (pct >= lastPct + 4) {
@@ -346,6 +371,8 @@ class Updates {
   async download(update) {
     const urls = MIRROR_PREFIXES.map((p) => p + update.asarUrl);
     const isCustomMock = this.request !== fetch && !this.request._isDualStack;
+    // Stage with `.pkg` extension (NEVER `.asar`!) so Electron's virtual ASAR fs can NEVER interfere!
+    const staged = path.join(os.tmpdir(), `lingyu-ota-${update.version}.pkg`);
 
     // Fast path for real network: race first 3 top mirrors to pick the fastest healthy stream immediately!
     if (!isCustomMock) {
@@ -354,7 +381,7 @@ class Updates {
       try {
         const winner = await Promise.any(
           fastBatch.map(async (url, idx) => {
-            const timer = setTimeout(() => controllers[idx].abort(Error("Connect timeout")), 15000);
+            const timer = setTimeout(() => controllers[idx].abort(Error("Connect timeout")), 12000);
             try {
               const res = await this.request(url, {
                 headers: { "User-Agent": "Lingyu-Updater" },
@@ -373,10 +400,9 @@ class Updates {
         controllers.forEach((c, i) => {
           if (i !== winner.idx) try { c.abort(); } catch {}
         });
-        const buf = await this._readResponseBuffer(winner.res, update.version);
+        const buf = await this._readResponseBuffer(winner.res, update.version, 15000, 80 * 1024);
         this.opts.progress?.(`正在校验灵驭 v${update.version} SHA-256…`, 96);
         verifyManifest(buf, update.sha256);
-        const staged = path.join(os.tmpdir(), `lingyu-ota-${update.version}.asar`);
         fs.writeFileSync(staged, buf);
         this.stagedPath = staged;
         return staged;
@@ -391,10 +417,9 @@ class Updates {
       try {
         const res = await fetchWithTimeout(this.request, url, 75000);
         if (!res || !res.ok) { lastErr = Error("HTTP " + (res?.status || 0)); continue; }
-        const buf = await this._readResponseBuffer(res, update.version);
+        const buf = await this._readResponseBuffer(res, update.version, 18000);
         this.opts.progress?.(`正在校验灵驭 v${update.version} SHA-256…`, 96);
         verifyManifest(buf, update.sha256);
-        const staged = path.join(os.tmpdir(), `lingyu-ota-${update.version}.asar`);
         fs.writeFileSync(staged, buf);
         this.stagedPath = staged;
         return staged;
@@ -415,6 +440,15 @@ class Updates {
     const exePath = process.execPath;
 
     if (process.platform === "win32") {
+      // Detect whether resourcesPath is writable without UAC elevation (e.g. %LOCALAPPDATA% vs Program Files)
+      let needsElevation = false;
+      try {
+        const probe = path.join(process.resourcesPath, `.lingyu-write-test-${Date.now()}`);
+        fs.writeFileSync(probe, "1");
+        fs.unlinkSync(probe);
+      } catch {
+        needsElevation = true;
+      }
       const psPath = path.join(os.tmpdir(), `lingyu-apply-${Date.now()}.ps1`);
       const esc = (p) => String(p).replace(/'/g, "''");
       const ps = [
@@ -423,35 +457,34 @@ class Updates {
         `$target = '${esc(targetAsar)}'`,
         `$exe = '${esc(exePath)}'`,
         `$pidToWait = ${process.pid}`,
-        "for ($i = 0; $i -lt 15; $i++) {",
+        "for ($i = 0; $i -lt 20; $i++) {",
         "  if (-not (Get-Process -Id $pidToWait -ErrorAction SilentlyContinue)) { break }",
         "  Start-Sleep -Milliseconds 200",
         "}",
         "Get-Process -Name 'Lingyu' -ErrorAction SilentlyContinue | Stop-Process -Force",
         "Start-Sleep -Milliseconds 500",
         "$expectedLen = (Get-Item -LiteralPath $staged).Length",
-        "for ($t = 0; $t -lt 20; $t++) {",
+        "for ($t = 0; $t -lt 25; $t++) {",
         "  try {",
         "    Copy-Item -LiteralPath $staged -Destination $target -Force -ErrorAction Stop",
         "    if ((Get-Item -LiteralPath $target).Length -eq $expectedLen) { break }",
         "  } catch {}",
         "  Get-Process -Name 'Lingyu' -ErrorAction SilentlyContinue | Stop-Process -Force",
-        "  Start-Sleep -Milliseconds 500",
+        "  Start-Sleep -Milliseconds 450",
         "}",
         "Remove-Item -LiteralPath $staged -Force -ErrorAction SilentlyContinue",
         "Start-Process -FilePath $exe",
         "Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue",
       ].join("\r\n");
       fs.writeFileSync(psPath, "\uFEFF" + ps, "utf8");
-      const child = spawn(
-        "powershell.exe",
-        ["-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", psPath],
-        {
-          detached: true,
-          windowsHide: true,
-          stdio: "ignore",
-        },
-      );
+      const psArgs = needsElevation
+        ? ["-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-Command", `Start-Process powershell.exe -Verb RunAs -WindowStyle Hidden -ArgumentList '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "${psPath}"'`]
+        : ["-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", psPath];
+      const child = spawn("powershell.exe", psArgs, {
+        detached: true,
+        windowsHide: true,
+        stdio: "ignore",
+      });
       child.unref();
       app.exit(0);
     } else {
@@ -461,7 +494,7 @@ class Updates {
         : "";
       const sh = [
         "#!/bin/sh",
-        "sleep 1",
+        `for i in $(seq 1 30); do kill -0 ${process.pid} 2>/dev/null || break; sleep 0.2; done`,
         `cp -f "${this.stagedPath}" "${targetAsar}"`,
         `rm -f "${this.stagedPath}"`,
         appBundle ? `open -n "${appBundle}"` : `"${exePath}" &`,
