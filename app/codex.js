@@ -681,13 +681,29 @@ class Subscription {
   async _continueToCompletion(prevActive, promptText, forceHd = false, waitMs = 0) {
     if (this.closed || !this.threadId || !prevActive?.queryText) return false;
     const g = this.generation;
-    this.status(waitMs > 0 ? "⚡ 等待局面推进并继续…" : "⚡ 继续完成剩余目标…");
-    if (waitMs > 0) {
+    this.status(waitMs > 0 ? "⚡ 监听局面变化并瞬时续战…" : "⚡ 继续完成剩余目标…");
+    let url = "";
+    if (waitMs > 0 && this.frame && this.frameDelta && prevActive.lastFrameUrl) {
+      // Event-driven screen-change wakeup: poll every 180ms and wake IMMEDIATELY the instant the opponent plays / UI updates!
+      const deadline = performance.now() + waitMs;
+      while (performance.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 180));
+        if (this.closed || g !== this.generation) return false;
+        const probe = await this.frame(true, forceHd).catch(() => "");
+        if (this.closed || g !== this.generation) return false;
+        if (probe) {
+          url = probe;
+          const d = this.frameDelta(prevActive.lastFrameUrl, probe);
+          if (d && !d.unchanged) break;
+        }
+      }
+    } else if (waitMs > 0) {
       await new Promise((r) => setTimeout(r, waitMs));
       if (this.closed || g !== this.generation) return false;
     }
-    const semMapPromise = this.semanticMap ? this.semanticMap(true, 45).catch(() => "") : Promise.resolve("");
-    const url =
+    const semMapPromise = this.semanticMap ? this.semanticMap(true, 35).catch(() => "") : Promise.resolve("");
+    url =
+      url ||
       (forceHd ? await this.frame(false, true).catch(() => "") : "") ||
       (await this.frame().catch(() => "")) ||
       prevActive.lastFrameUrl ||

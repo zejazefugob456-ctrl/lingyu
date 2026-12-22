@@ -363,11 +363,9 @@ function classifyTaskMode(queryText) {
 
 function buildCompletionContract(queryText, mode = classifyTaskMode(queryText)) {
   const goal = String(queryText || "").trim();
-  if (!goal || mode === "atomic") return "";
-  if (mode === "session") {
-    return `\n（【整局/持续闭环任务契约】必须把「${goal}」彻底做到最终终态才允许结束，严禁只打一手/只做一步/轮到对手时就停！若当前正在等待对手操作、发牌、动画或加载，请调用 desktop({steps:[{action:"wait"}]}) 继续观察推进；只有亲眼在屏幕上看到最终结算/胡牌/流局/胜负/全部完成画面时，才在最终回复末尾附 [TASK_VERIFIED_DONE] 结束！）`;
-  }
-  return `\n（请执行并亲眼在最新画面确认「${goal}」的最终结果已真实达成后再回复结束，严禁只做前置步骤就停。）`;
+  // Zero prompt-token overhead on atomic & standard single-outcome tasks!
+  if (!goal || mode !== "session") return "";
+  return `\n（【整局/持续闭环任务契约】必须把「${goal}」彻底做到最终终态才允许结束，严禁只打一手/只做一步/轮到对手时就停！若当前正在等待对手操作、发牌、动画或加载，请调用 desktop({steps:[{action:"wait"}]}) 继续观察推进；只有亲眼在屏幕上看到最终结算/胡牌/流局/胜负/全部完成画面时，才在最终回复末尾附 [TASK_VERIFIED_DONE] 结束！）`;
 }
 
 function isOutcomeTask(queryText) {
@@ -375,14 +373,17 @@ function isOutcomeTask(queryText) {
   return mode === "outcome" || mode === "session";
 }
 
+const COMPOUND_OPEN_RE =
+  /(?:打开|启动|进入|切到|切回).{1,12}(?:搜索|搜一下|查找|查一下|发送|发给|发消息|播放|下载|填写|写入|点击|点开|新建|创建|登录|买|看)/i;
+
 function canShortCircuitFinal(queryText, steps, active) {
   if (!active || active.longTask || active.isCombo) return false;
-  if (active.taskMode === "session" || active.taskMode === "outcome") return false;
+  if (active.taskMode === "session") return false;
   if (!Array.isArray(steps) || steps.length !== 1) return false;
-  if ((active.stepCount || 0) > 1) return false;
   const milestones = active.milestones || extractMilestones(queryText);
-  if (milestones.length >= 2) return false;
-  if (isOutcomeTask(queryText)) return false;
+  // Multi-milestone or compound open+action goals MUST see post-action screen before finishing;
+  // single-milestone verified actions keep 0ms instant short-circuit speed!
+  if (milestones.length >= 2 || COMPOUND_OPEN_RE.test(String(queryText || ""))) return false;
   return true;
 }
 
@@ -475,17 +476,19 @@ function needsGoalContinuation(active) {
       prompt: `【终态清单核查】用户共要求 ${milestones.length} 项子目标：${checklist}，目前仅执行了 ${active.stepCount || 0} 个动作。请对照最新 1600px 高清截图逐项检查，凡未真实生效的步骤立刻调用 desktop 工具补齐，确认全部完成后再简要汇报结果。`,
     };
   }
+  // Layer 5: Zero-overhead Visual Verification — ONLY fires when the last action genuinely caused
+  // NO screen change (frameChanged === false), never penalizing concise "已完成" replies when screen already succeeded!
   if (
     outcomeTask &&
     (active.autoContinueCount || 0) === 0 &&
     (active.stepCount || 0) >= 1 &&
-    (active.frameChanged === false || VAGUE_DONE_RE.test(reply))
+    active.frameChanged === false
   ) {
     return {
       continueTask: true,
       forceHd: true,
       waitMs: 0,
-      prompt: `【终态视觉验收】请仔细核对最新 1600px 高清实景截图：用户目标「${goal}」（尤其是最终结果「${finalMilestone}」）是否已经真实呈现在当前屏幕上？如果还没点中、没搜出结果、没发出去或还有遗漏步骤，必须立刻调用 desktop 工具补做完；只有亲眼确认 100% 全部做完，才用一句话具体说明最终完成结果！`,
+      prompt: `【终态视觉验收】你最后一步操作后画面未检测到变化，已附上最新 1600px 高清截图：请核对「${goal}」（尤其是「${finalMilestone}」）是否已真实生效；若未点中或遗漏请立刻调用 desktop 补齐，确认达成后再简要回复！`,
     };
   }
   return { continueTask: false, forceHd: false, waitMs: 0, prompt: "" };

@@ -461,9 +461,23 @@ class ChatCompletions {
               autoContinueCount++;
               if (cont.forceHd) forceNextHd = true;
               if (cont.waitMs > 0) {
-                this.status("⚡ 等待局面推进并继续…");
-                await new Promise((r) => setTimeout(r, cont.waitMs));
-                if (turn.signal.aborted) return;
+                this.status("⚡ 监听局面变化并瞬时续战…");
+                if (this.frame && this.frameDelta && lastFrameUrl) {
+                  const deadline = performance.now() + cont.waitMs;
+                  while (performance.now() < deadline) {
+                    await new Promise((r) => setTimeout(r, 180));
+                    if (turn.signal.aborted) return;
+                    const probe = await this.frame(true, Boolean(cont.forceHd)).catch(() => "");
+                    if (turn.signal.aborted) return;
+                    if (probe) {
+                      const d = this.frameDelta(lastFrameUrl, probe);
+                      if (d && !d.unchanged) break;
+                    }
+                  }
+                } else {
+                  await new Promise((r) => setTimeout(r, cont.waitMs));
+                  if (turn.signal.aborted) return;
+                }
               }
               messages.push({ role: "assistant", content: answer });
               messages.push({ role: "user", content: cont.prompt });
