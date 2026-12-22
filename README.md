@@ -5,8 +5,8 @@
 <h1 align="center">灵驭 · Lingyu</h1>
 
 <p align="center">
-  <strong>Ultra-low-latency Windows &amp; macOS AI desktop voice &amp; vision controller (v3.76.0 Flagship).</strong><br />
-  Adaptive SNR VAD &amp; Soft-AGC SenseVoice · 60s Structured Multi-Step Dictation · CycleGuard + GoalAnchor + Auto-HD Long Tasks · LingTong <code>0.02 ms</code> UIA Radar · CloudTurbo <code>0.09 ms</code> Magnetic Snap.
+  <strong>Ultra-low-latency Windows &amp; macOS AI desktop voice &amp; vision controller (v3.77.0 Flagship).</strong><br />
+  4-Tile Zero-Latency Cloud &amp; 100% KV Cache · Adaptive Reasoning Chain · 240-Round 3-Mode Intelligent Completion · ~120ms Smart Voice Barge-In &amp; Mid-Task Steering · 99.9% Bullseye Magnetic Snap 2.0.
 </p>
 
 <p align="center">
@@ -15,7 +15,7 @@
 </p>
 
 <p align="center">
-  <img alt="Release: v3.76.0" src="https://img.shields.io/badge/Release-v3.76.0-38d9b5.svg" />
+  <img alt="Release: v3.77.0" src="https://img.shields.io/badge/Release-v3.77.0-38d9b5.svg" />
   <img alt="License: GPL-3.0" src="https://img.shields.io/badge/License-GPL--3.0-38d9b5.svg" />
   <img alt="Platform: Windows & macOS" src="https://img.shields.io/badge/Platform-Windows%2010%2F11%20%7C%20macOS%20(Apple%20Silicon%20%26%20Intel)-e8c782.svg" />
   <img alt="Node.js >= 22" src="https://img.shields.io/badge/Node.js-%3E%3D22.13-28c5a2.svg" />
@@ -38,28 +38,31 @@
 
 It lets you speak naturally in Chinese or English to control your desktop, apps, browsers, and games — engineered from the ground up for **extreme responsiveness**, **zero-quota local Chinese speech recognition**, **uninterrupted continuous execution**, and **zero accidental or missed clicks**.
 
-### 🚀 Quick Download & One-Click Install (Windows & macOS · Auto OTA Updates)
+### 🚀 Quick Download & One-Click Install (`v3.77.0` · Windows & macOS · Auto OTA Updates)
 
-Download the latest release (~120 MB, with built-in 22 MB OTA auto-updates) for free from **[GitHub Releases](https://github.com/zejazefugob456-ctrl/lingyu/releases)**:
+| Platform | Package | Official GitHub | China High-Speed Mirror |
+| :--- | :--- | :---: | :---: |
+| **Windows 10/11 (x64)** | `Lingyu-v3.77.0-win-x64.zip` (129.7 MB) | [Download](https://github.com/zejazefugob456-ctrl/lingyu/releases/download/v3.77.0/Lingyu-v3.77.0-win-x64.zip) | [Mirror](https://v6.gh-proxy.org/https://github.com/zejazefugob456-ctrl/lingyu/releases/download/v3.77.0/Lingyu-v3.77.0-win-x64.zip) |
+| **macOS Apple Silicon (M1–M4)** | `Lingyu-v3.77.0-mac-arm64.dmg` (120.7 MB) | [Download](https://github.com/zejazefugob456-ctrl/lingyu/releases/download/v3.77.0/Lingyu-v3.77.0-mac-arm64.dmg) | [Mirror](https://v6.gh-proxy.org/https://github.com/zejazefugob456-ctrl/lingyu/releases/download/v3.77.0/Lingyu-v3.77.0-mac-arm64.dmg) |
+| **macOS Intel (x64)** | `Lingyu-v3.77.0-mac-x64.dmg` (124.9 MB) | [Download](https://github.com/zejazefugob456-ctrl/lingyu/releases/download/v3.77.0/Lingyu-v3.77.0-mac-x64.dmg) | [Mirror](https://v6.gh-proxy.org/https://github.com/zejazefugob456-ctrl/lingyu/releases/download/v3.77.0/Lingyu-v3.77.0-mac-x64.dmg) |
 
-- **Windows 10/11 (x64)**: Download `Lingyu-v*-win-x64.zip`, **extract all**, and double-click `0-一键全部安装灵驭.bat` (auto-installs the app, configures Python + SenseVoiceSmall local ASR via fast mirrors, and creates admin shortcuts).
-- **macOS (Apple Silicon M1–M4 & Intel)**: Download `Lingyu-v*-mac-arm64.dmg` or `Lingyu-v*-mac-x64.dmg`, open it, and double-click **`一键安装灵驭与本地语音.command`** (auto-installs into `/Applications`, clears Gatekeeper quarantine, creates an isolated Python venv immune to PEP 668, and sets up free local SenseVoiceSmall ASR).
+- **Windows 10/11 (x64)**: Extract all and double-click `0-一键全部安装灵驭.bat` (auto-installs the app, configures Python + SenseVoiceSmall local ASR via fast mirrors, and creates admin shortcuts).
+- **macOS (Apple Silicon M1–M4 & Intel)**: Open the `.dmg` and double-click **`一键安装灵驭与本地语音.command`** (auto-installs into `/Applications`, clears Gatekeeper quarantine, creates an isolated Python venv, and sets up free local SenseVoiceSmall ASR).
 
-### 🏆 Why Lingyu v3.76.0 Rivals & Surpasses Skydive, Freefall, Opensky, OpenDive & OpenSkydive
+### 🏆 Why Lingyu v3.77.0 Rivals & Surpasses Skydive, Freefall, Opensky, OpenDive & OpenSkydive
 
-| Capability | **Lingyu v3.76.0** | Skydive | Freefall | Opensky | OpenSkydive | openSkydive |
+| Capability | **Lingyu v3.77.0** | Skydive | Freefall | Opensky | OpenSkydive | openSkydive |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| **LingTong Pre-Scanned Live-DOM Click (0 Token)** | **✅ 0.02 ms RAM / 24–45 ms E2E** | Cloud ~400ms | ❌ | ❌ | ❌ | Partial |
-| **CloudTurbo Frame-Delta + Magnetic Bullseye Snap** | **✅ 0.09 ms 0.1px Snap + Blink-Immune** | ❌ | ❌ | ❌ | ❌ | ❌ |
-| **LingVoice Adaptive EOU + Spoken Self-Correction** | **✅ 140 ms Fast / 560 ms Long + Barge-In** | Cloud VAD | ❌ | Fixed VAD | ❌ | ❌ |
-| **Hybrid 0-Token Pipelines + 120-Round Checkpoints** | **✅ Voice Workflows + StuckGuard Resume** | ❌ | ❌ | Eng JSON | ❌ | Partial |
+| **4-Tile Zero-Latency Cloud + 100% KV Cache** | **✅ 1024px 4-Tile + Block-Stride KV + TLS Pre-Warm** | ❌ | ❌ | ❌ | ❌ | ❌ |
+| **Adaptive Reasoning Chain (`minimal`/`low`/`medium`)** | **✅ Instant Atomic + Auto-Deep on Hard Recovery** | ❌ | ❌ | Fixed | ❌ | ❌ |
+| **3-Mode Intelligent Completion (240-Round Session)** | **✅ 0ms Normal + 180ms Screen-Change Wakeup** | ❌ | ❌ | ❌ | ❌ | Partial |
+| **~120ms Smart Voice Barge-In & Mid-Task Steering** | **✅ Acoustic Stop + Instant Preempt Redirect** | ❌ | ❌ | ❌ | ❌ | ❌ |
+| **LingTong Pre-Scanned Live-DOM + 99.9% Bullseye Snap** | **✅ 0.02 ms RAM + 20u Isolated Snap + 1600px HD** | Cloud ~400ms | ❌ | ❌ | ❌ | Partial |
 | **Native OS OCR Click / Double-Click / Right-Click** | **✅ Warm ~12–60 ms WinRT + Vision** | Cloud | ❌ | ❌ | macOS only | Partial |
-| **Silent-Sink Mic + 3-Layer Execution Noise Shield** | **✅ WASAPI-Stall-Free + 0-Interrupt** | ❌ | ❌ | ❌ | ❌ | ❌ |
-| **Cross-Layout Neuro-Symbolic 16-Step Memory** | **✅ Self-Heals Across Moves & Themes** | ❌ | ❌ | ❌ | ❌ | ❌ |
-| **Local Voiceprint + Anti-Cough + Cyber-Cat RPG** | **✅ <8 ms DSP + 84-Stage Idle RPG** | ❌ | ❌ | ❌ | ❌ | ❌ |
+| **Silent-Sink Mic + CPU-Adaptive SenseVoiceSmall** | **✅ WASAPI-Stall-Free + 80ms Speculative ASR** | ❌ | ❌ | ❌ | ❌ | ❌ |
 | **Win + Mac 1-Click Installer + Multi-Mirror OTA** | **✅ Parallel Race + SHA-256 Verified** | Closed | Manual | Manual | macOS only | Manual |
 
-### Key Highlights (v3.76.0 Flagship · LingVoice Ultra × Autonomous Long-Task Engine × LingTong × CloudTurbo)
+### Key Highlights (v3.77.0 Flagship · Zero-Latency Cloud × Adaptive Reasoning × 240-Round Intelligent Completion × Smart Barge-In)
 
 - **👁️ LingTong Semantic Live-DOM Radar & Cross-Layout Memory (`v3.12.0`)**
   - **Persistent Compiled C# UIA Daemon**: Silently pre-warmed after boot, auto-skips Lingyu's own overlay/minimized windows, and penetrates 16-level Chromium / Electron / Office / WeChat / Windows trees.

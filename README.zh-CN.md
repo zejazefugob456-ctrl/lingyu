@@ -5,8 +5,8 @@
 <h1 align="center">灵驭 · Lingyu</h1>
 
 <p align="center">
-  <strong>极低延迟的 Windows &amp; macOS AI 桌面语音与视觉控制系统（v3.76.0 旗舰终极版）</strong><br />
-  自适应底噪 SNR 锁频 VAD · Soft-AGC + 静音裁剪 SenseVoice · 60 秒长句拆步 · 破环纠偏 + 目标锚点 + 断网续连长任务引擎 · 「灵瞳」0.02ms 直达 · 「云瞳」0.09ms 磁吸纠偏
+  <strong>极低延迟的 Windows &amp; macOS AI 桌面语音与视觉控制系统（v3.77.0 全能旗舰定版）</strong><br />
+  4 瓦片零延迟云端 + 100% KV 缓存保活 · 动态自适应思维链 · 240 轮三态智能终态必达 · ~120ms 语音智能打断与中途改道 · 99.9% 亚像素磁吸点击 2.0
 </p>
 
 <p align="center">
@@ -15,7 +15,7 @@
 </p>
 
 <p align="center">
-  <img alt="Release: v3.76.0" src="https://img.shields.io/badge/Release-v3.76.0-38d9b5.svg" />
+  <img alt="Release: v3.77.0" src="https://img.shields.io/badge/Release-v3.77.0-38d9b5.svg" />
   <img alt="License: GPL-3.0" src="https://img.shields.io/badge/License-GPL--3.0-38d9b5.svg" />
   <img alt="Platform: Windows & macOS" src="https://img.shields.io/badge/Platform-Windows%2010%2F11%20%7C%20macOS%20(Apple%20Silicon%20%26%20Intel)-e8c782.svg" />
   <img alt="Node.js >= 22" src="https://img.shields.io/badge/Node.js-%3E%3D22.13-28c5a2.svg" />
@@ -38,28 +38,31 @@
 
 你可以直接用自然中文或英文语音操控电脑桌面、常用软件、浏览器与客户端——核心围绕 **“极致响应速度”“免费高精度本地中文耳朵”“不中断的连续执行”“绝不误点/漏点”** 四个目标进行了全面工程化升级。
 
-### 🚀 快速下载与一键安装（Windows & macOS · 支持自动 OTA 更新）
+### 🚀 快速下载与一键安装（`v3.77.0` · Windows & macOS · 支持自动 OTA 更新）
 
-前往 **[GitHub Releases](https://github.com/zejazefugob456-ctrl/lingyu/releases)** 免费下载对应系统的最新版（约 120 MB，支持国内加速镜像与后续 22 MB 无感自动更新）：
+| 平台 | 安装包 | GitHub 官方直链 | 国内高速镜像 |
+| :--- | :--- | :---: | :---: |
+| **Windows 10/11 (x64)** | `Lingyu-v3.77.0-win-x64.zip`（129.7 MB） | [点击下载](https://github.com/zejazefugob456-ctrl/lingyu/releases/download/v3.77.0/Lingyu-v3.77.0-win-x64.zip) | [国内加速](https://v6.gh-proxy.org/https://github.com/zejazefugob456-ctrl/lingyu/releases/download/v3.77.0/Lingyu-v3.77.0-win-x64.zip) |
+| **macOS Apple Silicon (M1–M4)** | `Lingyu-v3.77.0-mac-arm64.dmg`（120.7 MB） | [点击下载](https://github.com/zejazefugob456-ctrl/lingyu/releases/download/v3.77.0/Lingyu-v3.77.0-mac-arm64.dmg) | [国内加速](https://v6.gh-proxy.org/https://github.com/zejazefugob456-ctrl/lingyu/releases/download/v3.77.0/Lingyu-v3.77.0-mac-arm64.dmg) |
+| **macOS Intel (x64)** | `Lingyu-v3.77.0-mac-x64.dmg`（124.9 MB） | [点击下载](https://github.com/zejazefugob456-ctrl/lingyu/releases/download/v3.77.0/Lingyu-v3.77.0-mac-x64.dmg) | [国内加速](https://v6.gh-proxy.org/https://github.com/zejazefugob456-ctrl/lingyu/releases/download/v3.77.0/Lingyu-v3.77.0-mac-x64.dmg) |
 
-- **Windows 10/11 (x64)**：下载 `Lingyu-v*-win-x64.zip`，**右键全部解压缩**后双击 `0-一键全部安装灵驭.bat`，自动完成主程序安装、国内镜像配置 Python + SenseVoice 本地中文语音与桌面快捷方式。
-- **macOS (Apple Silicon M1–M4 & Intel)**：下载 `Lingyu-v*-mac-arm64.dmg`（M 芯片）或 `Lingyu-v*-mac-x64.dmg`（Intel 芯片），打开后直接双击内置的 **`一键安装灵驭与本地语音.command`**（自动装入应用程序、解除未公证拦截、创建独立 venv 并配好免费本地中文识别）。
+- **Windows 10/11 (x64)**：下载后**右键全部解压缩**，双击 `0-一键全部安装灵驭.bat`，自动完成主程序安装、国内镜像配置 Python + SenseVoice 本地中文语音与桌面快捷方式。
+- **macOS (Apple Silicon M1–M4 & Intel)**：打开 `.dmg` 后直接双击内置的 **`一键安装灵驭与本地语音.command`**（自动装入应用程序、解除未公证拦截、创建独立 venv 并配好免费本地中文识别）。
 
-### 🏆 为什么灵驭 v3.17.0 全面对标并超越 Skydive / Freefall / Opensky / OpenDive / OpenSkydive？
+### 🏆 为什么灵驭 v3.77.0 全面对标并超越 Skydive / Freefall / Opensky / OpenDive / OpenSkydive？
 
-| 核心能力 | **灵驭 (Lingyu v3.76.0)** | Skydive | Freefall | Opensky | OpenSkydive | openSkydive |
+| 核心能力 | **灵驭 (Lingyu v3.77.0)** | Skydive | Freefall | Opensky | OpenSkydive | openSkydive |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| **「灵瞳」语音预判 UIA 语义直达（0 Token）** | **✅ 0.02ms 查表 / 24–45ms 端到端** | 云端 ~400ms | ❌ | ❌ | ❌ | 部分 |
-| **「云瞳」微帧差聚焦 + 落点磁吸纠偏** | **✅ 0.09ms 磁吸 0.1px 靶心 + 免疫跳秒** | ❌ | ❌ | ❌ | ❌ | ❌ |
-| **「灵声」弹性断句 + 口误自修 + 流式急刹** | **✅ 140ms 短指令 / 560ms 长句防截断** | 云端 VAD | ❌ | 固定 VAD | ❌ | ❌ |
-| **混合零 Token 工作流 + 120 轮长任务断点** | **✅ 中文录制 + 防卡死破局 + 断点续跑** | ❌ | ❌ | 仅英文 JSON | ❌ | 部分 |
+| **4 瓦片零延迟云端 + 100% KV 缓存保活** | **✅ 1024px 四瓦片 + 块步进 KV + TLS 预热** | ❌ | ❌ | ❌ | ❌ | ❌ |
+| **动态自适应思维链（极速/深度自动切换）** | **✅ 常规 0ms 提速 · 卡点自动升维思考** | ❌ | ❌ | 固定档 | ❌ | ❌ |
+| **三态智能终态判断（240 轮整局必达）** | **✅ 单步 0ms 零损耗 + 180ms 画面变化唤醒** | ❌ | ❌ | ❌ | ❌ | 部分 |
+| **~120ms 语音智能打断与中途改道** | **✅ 声学校验流式急停 + 说话直接抢占改道** | ❌ | ❌ | ❌ | ❌ | ❌ |
+| **「灵瞳」0.02ms 雷达 + 99.9% 亚像素磁吸 2.0** | **✅ 孤立控件 20 单位直击靶心 + 1600px 纠偏** | 云端 ~400ms | ❌ | ❌ | ❌ | 部分 |
 | **原生文字直达点击（单击/双击/右键）** | **✅ 常驻预热 ~12–60ms WinRT + Vision** | 云端 | ❌ | ❌ | 仅 macOS | 部分 |
-| **静默软件时钟防卡麦 + 三层防误打断盾** | **✅ 免疫 WASAPI 卡死 + 0 误打断** | ❌ | ❌ | ❌ | ❌ | ❌ |
-| **跨布局神经符号 16 步自愈记忆** | **✅ 窗口移位/缩放/换主题自动自愈** | ❌ | ❌ | ❌ | ❌ | ❌ |
-| **本地声纹 + 防咳嗽 + 赛博猫域 RPG** | **✅ <8ms 声纹 + 84 关挂机肉鸽 RPG** | ❌ | ❌ | ❌ | ❌ | ❌ |
+| **静默时钟防卡麦 + CPU 自适应 SenseVoice** | **✅ 80ms 抢跑预转写 + 100ms 短指令秒发** | ❌ | ❌ | ❌ | ❌ | ❌ |
 | **双端一键装机 + 国内多镜像并发 OTA** | **✅ Win + Mac 并发竞速 SHA-256 热更新** | 闭源 | 手动 | 手动 | 仅 Mac | 手动 |
 
-### 核心亮点（v3.76.0 旗舰终极版 · 灵声 Ultra × 长任务破环锚点引擎 × 灵瞳 × 云瞳）
+### 核心亮点（v3.77.0 全能旗舰定版 · 全栈零延迟 × 动态思维链 × 240 轮整局必达 × 智能打断改道）
 
 - **👁️ 「灵瞳」语义 DOM 实时雷达 + 跨布局神经符号记忆（`v3.12.0`）**
   - **常驻编译级 C# UIA 守护进程**：开机静默预热、自动跳过灵驭悬浮窗与隐藏/最小化窗口，穿透最深 16 层 Chromium / Electron / 微信 / Office / 系统控件树。
