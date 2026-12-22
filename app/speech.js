@@ -3,6 +3,7 @@ const {
   cleanVoiceTranscript,
   computeAdaptivePauseBlocks,
   isEmergencyStop,
+  isStrictExecutionStop,
 } = require("./lingyu/voice-optimizer");
 let speechGuard = null;
 function setSpeechGuard(fn) {
@@ -68,8 +69,9 @@ class Speech {
     this.partialRequest = request;
     // For very long dictations (>10s), preview the latest 10s tail for fast low-CPU live captions & EOU tail cues
     const slice = this.parts.length > 500 ? this.parts.slice(-500) : this.parts;
+    const rawSlice = Buffer.concat(slice);
     this.recognize(
-      wave(Buffer.concat(slice), this.rate),
+      wave(rawSlice, this.rate),
       controller.signal,
     )
       .then((text) => {
@@ -77,11 +79,16 @@ class Speech {
         const cleaned = cleanVoiceTranscript(text);
         if (!cleaned) return;
         this.lastPartial = cleaned;
-        // Never abort active execution from unverified mid-speech partial chunks (noise/cough safety);
-        // only update partial UI text when not executing.
-        if (!this.isExecuting?.()) {
-          this.onPartial?.(cleaned);
+        if (this.isExecuting?.()) {
+          // Zero-latency (~120ms) Active Voice Barge-In during execution:
+          // Fires only when BOTH strict multi-char stop phrase matches AND acoustic speech verifier confirms real human voice!
+          if (this.onEmergencyStop && isStrictExecutionStop(cleaned) && analyzeUtterance(rawSlice, this.rate).isSpeech) {
+            this.reset();
+            this.onEmergencyStop(cleaned);
+          }
+          return;
         }
+        this.onPartial?.(cleaned);
       })
       .catch(() => {})
       .finally(() => {

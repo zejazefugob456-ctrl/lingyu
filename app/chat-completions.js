@@ -16,11 +16,16 @@ const {
   createCycleGuard,
   createGoalAnchor,
   extractMilestones,
+  classifyTaskMode,
+  buildCompletionContract,
+  canShortCircuitFinal,
   needsGoalContinuation,
+  stripCompletionTag,
 } = require("./lingyu/hyperflow");
 const {
   buildFuzzyIntentHint,
   isStrictExecutionStop,
+  classifyMidTaskUtterance,
   isValidQueuedCommand,
 } = require("./lingyu/voice-optimizer");
 
@@ -103,17 +108,29 @@ class ChatCompletions {
               .transcript(audio, ctrl.signal, pending)
               .then((heard) => {
                 if (this.closed || ctrl.signal.aborted || !heard) return;
-                if (isStrictExecutionStop(heard)) {
+                const mid = classifyMidTaskUtterance(heard);
+                if (mid.kind === "stop") {
+                  this.longTask?.pauseTask("用户主动语音打断");
                   this.interrupt();
-                  this.done("已急停");
+                  this.done("已打断暂停（说「继续任务」可续跑）");
                   return;
                 }
-                if (!isValidQueuedCommand(heard)) return;
+                if (mid.kind === "steer") {
+                  this.longTask?.pauseTask("用户中途打断改道");
+                  this.interrupt();
+                  this.ask(
+                    `【用户中途主动打断并改道】请立刻停止刚才的方向，直接基于当前最新画面按用户最新要求彻底执行到底：「${mid.instruction}」`,
+                    null,
+                    null,
+                  );
+                  return;
+                }
+                if (mid.kind !== "queue") return;
                 if (this.busyTurn) {
-                  if (this.queue.length < 10) this.queue.push({ text: heard, audio: null, pending: null });
+                  if (this.queue.length < 10) this.queue.push({ text: mid.instruction, audio: null, pending: null });
                   this.status("已记录后续指令，当前任务完成后自动执行…");
                 } else {
-                  this.ask(heard, null, null);
+                  this.ask(mid.instruction, null, null);
                 }
               })
               .catch(() => {});
@@ -257,9 +274,11 @@ class ChatCompletions {
         { role: "system", content: instructions + "\n" + this.preferences },
         ...this.history,
       ];
-      const longTask = typeof text === "string" && isLongTask(text);
+      const taskMode = typeof text === "string" ? classifyTaskMode(text) : "atomic";
+      const longTask = taskMode === "session" || (typeof text === "string" && isLongTask(text));
       const stepPlan = !audio && typeof text === "string" ? formatStructuredStepPlan(text) : "";
       const fuzzyHint = !audio && typeof text === "string" ? buildFuzzyIntentHint(text) : "";
+      const contract = !audio && typeof text === "string" ? buildCompletionContract(text, taskMode) : "";
       const prompt = audio
         ? {
             type: "input_audio",
@@ -268,18 +287,19 @@ class ChatCompletions {
         : {
             type: "text",
             text: stepPlan
-              ? `${text}${fuzzyHint}${stepPlan}\n（请严格按上述编号步骤逐一验证执行，确定连续动作可单次打包最多4步，全部完成后再汇报结果。）`
-              : `${text}${fuzzyHint}`,
+              ? `${text}${fuzzyHint}${stepPlan}${contract}\n（请严格按上述编号步骤逐一验证执行，确定连续动作可单次打包最多4步，全部完成后再汇报结果。）`
+              : `${text}${fuzzyHint}${contract}`,
           };
       const milestones = typeof text === "string" ? extractMilestones(text) : [];
-      const maxRounds = longTask ? 80 : 30;
-      const stuckGuard = createStuckGuard(6);
-      const cycleGuard = createCycleGuard(4);
+      const maxRounds = taskMode === "session" ? 240 : longTask ? 80 : 30;
+      const stuckGuard = createStuckGuard(taskMode === "session" ? 20 : 6);
+      const cycleGuard = createCycleGuard(taskMode === "session" ? 12 : 4);
       const goalAnchor = longTask && typeof text === "string" ? createGoalAnchor(text, 4) : null;
       let forceNextHd = false;
       let lastCycleDirective = "";
       let lastFrameHash = "";
       let lastFrameUrl = "";
+      let lastFrameChanged = true;
       let lastSteps = null;
       let lastWasWait = false;
       let initialUrl = "";
@@ -316,9 +336,11 @@ class ChatCompletions {
           const curHash = typeof url === "string" ? createHash("sha256").update(url).digest("hex") : "";
           const delta = i > 0 ? this.frameDelta?.(lastFrameUrl, url) : null;
           const unchanged = Boolean(i > 0 && ((curHash && curHash === lastFrameHash) || delta?.unchanged));
+          lastFrameChanged = !unchanged;
           lastFrameHash = curHash;
           if (url) lastFrameUrl = url;
-          const stuck = i > 0 ? stuckGuard.observe(unchanged) : { abort: false, directive: "" };
+          const skipStuckForSessionWait = Boolean(taskMode === "session" && lastWasWait);
+          const stuck = i > 0 && !skipStuckForSessionWait ? stuckGuard.observe(unchanged) : { abort: false, directive: "" };
           if (stuck.abort) {
             if (longTask) this.longTask?.pauseTask(stuck.directive);
             this.done("Paused · " + stuck.directive);
@@ -424,22 +446,31 @@ class ChatCompletions {
           if (typeof message.content !== "string" || !message.content.trim())
             throw Error("No answer from this model.");
           let answer = message.content;
-          if (!dialogue && autoContinueCount < 3 && i < maxRounds - 2) {
+          if (!dialogue && i < maxRounds - 2) {
             const cont = needsGoalContinuation({
               queryText: text,
               reply: answer,
+              taskMode,
+              longTask,
               milestones,
               stepCount: totalSteps,
+              frameChanged: lastFrameChanged,
               autoContinueCount,
             });
             if (cont.continueTask) {
               autoContinueCount++;
               if (cont.forceHd) forceNextHd = true;
+              if (cont.waitMs > 0) {
+                this.status("⚡ 等待局面推进并继续…");
+                await new Promise((r) => setTimeout(r, cont.waitMs));
+                if (turn.signal.aborted) return;
+              }
               messages.push({ role: "assistant", content: answer });
               messages.push({ role: "user", content: cont.prompt });
               continue;
             }
           }
+          answer = stripCompletionTag(answer) || "已完成";
           this.history = [
             ...this.history,
             { role: "user", content: text || "Previous spoken request" },
@@ -517,8 +548,8 @@ class ChatCompletions {
         }
         if (turn.signal.aborted) return;
         // Verified Final-Step Short-Circuit for official APIs too (respects multi-milestone completion!)
-        const milestonesDone = milestones.length < 2 || totalSteps >= milestones.length;
-        if (parsed?.final === true && milestonesDone && toolOk && !redundantWait && validSteps && !this.isUnverified?.()) {
+        const canShortCircuit = canShortCircuitFinal(text, validSteps, { taskMode, longTask, milestones, stepCount: totalSteps });
+        if (parsed?.final === true && canShortCircuit && toolOk && !redundantWait && validSteps && !this.isUnverified?.()) {
           let visualOk = !expectsVisualTransition(validSteps);
           if (!visualOk && this.frame) {
             const verifyUrl = await smartPostActionCapture({

@@ -13,10 +13,15 @@ const ASR_EVENT_RE = /(?:\[(?:音乐|掌声|笑声|咳嗽|噪音|静音|背景�
 const PURE_FILLER_RE =
   /^(?:嗯+|啊+|哦+|喔+|呃+|额+|唉+|诶+|哎+|嘿+|哈+|呵呵|嘻嘻|那个|这个|就是|然后|嗯嗯|啊啊|哦哦|好吧|好的|行吧|没事|是的|对啊?|可以|谢谢(?:观看|大家|收看)?|感谢观看|字幕(?:由|提供)?|请订阅|点赞|关注|uh+|um+|hmm+|ah+|oh+|er+|ok+|okay|yes|yeah|thank you|thanks for watching)[。！!？?,.，、…~]*$/i;
 
-// Strict multi-char emergency stop phrases allowed to interrupt an actively running task
-// (Single-char "停" or casual "算了" are excluded to prevent cough/noise false aborts!)
+// Multi-char emergency stop / pause phrases allowed to interrupt an actively running task
 const STRICT_EXECUTION_STOP_RE =
-  /^(?:立刻停止|马上停止|立即停止|停止操作|停止执行|停止任务|全部停止|别点了|别动了|先停一下|停一下吧|取消操作|取消任务|住手吧?|stop now|cancel task|abort task)[。！!,.，]*$/i;
+  /^(?:停下|停止|停一下|先停|先停一下|停一下吧|暂停|暂停一下|暂停执行|暂停任务|别动|别动了|别点了|别做了|不要做了|不用做了|不用了|算了|算了吧|住手|住手吧|取消|取消操作|取消任务|立刻停止|马上停止|立即停止|停止操作|停止执行|停止任务|全部停止|打断|等一下|等等|stop|stop now|pause|cancel|cancel task|abort task)[。！!,.，]*$/i;
+
+// Mid-task active steering / redirect patterns ("不对，打三万", "停一下，改成搜北京天气", "别点那个，打开微信")
+const MID_TASK_STEER_RE =
+  /^(?:不对|错了|不是这个|不是那个|别点(?:这个|那个)?|别(?:打开|搜|查|发|打)这个|停一下|等一下|等等|先别[做点动发搜打]|算了|换一个|改一下|重新|打断一下)[，,\s：:]+(.{2,})$/i;
+const MID_TASK_DIRECT_STEER_RE =
+  /^(?:改成|改为|换成|换做|直接改成|改去|先去|改帮我|改打)(.{2,})$/i;
 
 // Emergency stop phrases (idle or explicit stop)
 const EMERGENCY_STOP_RE =
@@ -217,6 +222,26 @@ function isStrictExecutionStop(text) {
   return Boolean(clean && STRICT_EXECUTION_STOP_RE.test(clean));
 }
 
+function classifyMidTaskUtterance(text) {
+  const clean = cleanVoiceTranscript(text).replace(/[。！？.!,，]+$/g, "").trim();
+  if (!clean) return { kind: "ignore", instruction: "" };
+  if (STRICT_EXECUTION_STOP_RE.test(clean)) {
+    return { kind: "stop", instruction: "" };
+  }
+  const m1 = MID_TASK_STEER_RE.exec(clean);
+  if (m1 && m1[1] && m1[1].trim().length >= 2) {
+    return { kind: "steer", instruction: m1[1].trim() };
+  }
+  const m2 = MID_TASK_DIRECT_STEER_RE.exec(clean);
+  if (m2 && m2[1] && m2[1].trim().length >= 2) {
+    return { kind: "steer", instruction: clean };
+  }
+  if (!isValidQueuedCommand(clean)) {
+    return { kind: "ignore", instruction: "" };
+  }
+  return { kind: "queue", instruction: clean };
+}
+
 /**
  * Filter out ambient noise / short hallucinations during active task execution
  * so background sounds NEVER queue bogus commands or interrupt execution.
@@ -250,6 +275,7 @@ module.exports = {
   buildFuzzyIntentHint,
   isEmergencyStop,
   isStrictExecutionStop,
+  classifyMidTaskUtterance,
   isValidQueuedCommand,
   PURE_FILLER_RE,
   EMERGENCY_STOP_RE,

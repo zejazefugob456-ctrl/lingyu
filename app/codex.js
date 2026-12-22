@@ -28,12 +28,17 @@ const {
   createCycleGuard,
   createGoalAnchor,
   extractMilestones,
+  classifyTaskMode,
+  buildCompletionContract,
+  canShortCircuitFinal,
   needsGoalContinuation,
+  stripCompletionTag,
 } = require("./lingyu/hyperflow");
 const {
   cleanVoiceTranscript,
   buildFuzzyIntentHint,
   isStrictExecutionStop,
+  classifyMidTaskUtterance,
   isValidQueuedCommand,
 } = require("./lingyu/voice-optimizer");
 const { takeProviderEnvironment } = require("./providers");
@@ -389,6 +394,7 @@ class Subscription {
     this._preemptSeq = 0;
     this._preemptCtrls = new Set();
     this._preheatTurns = new Map(); // threadId -> turnId (silent prompt-cache pre-heat)
+    this._ignoredTurnIds = new Set(); // Aborted/stale turnIds that must never hijack a new pendingTurn
     if (this._ear) { const fn = this._ear.resolve; this._ear = null; fn(""); }
     this.speech = new Speech(
       () => {
@@ -414,13 +420,25 @@ class Subscription {
                 if (seq < this._preemptSeq) return; // stale transcript arrived after newer utterance
                 const clean = cleanVoiceTranscript(heard).replace(/[。！？.!,，]+$/g, "").trim();
                 if (!clean) return;
-                // Execution-Phase Noise Shield: ONLY explicit multi-char stop phrases can interrupt!
-                if (isStrictExecutionStop(clean)) {
+                const mid = classifyMidTaskUtterance(clean);
+                if (mid.kind === "stop") {
+                  if (this.current?.longTask) this.longTask?.pauseTask("用户主动语音打断");
                   this.interrupt();
-                  this.done("已停止");
+                  this.done("已打断暂停（说「继续任务」可续跑）");
                   return;
                 }
-                // Card-game urgent preempt ONLY when currently playing a card game (never let background noise hijack desktop tasks!)
+                if (mid.kind === "steer") {
+                  if (this.current?.longTask) this.longTask?.pauseTask("用户中途打断改道");
+                  this.interrupt();
+                  this.partial?.(clean);
+                  this._runAsk(
+                    `【用户中途主动打断并改道】请立刻停止刚才的方向，直接基于当前最新画面按用户最新要求彻底执行到底：「${mid.instruction}」`,
+                    null,
+                    null,
+                    this.generation,
+                  );
+                  return;
+                }
                 if (this.current?.isCombo && (URGENT_GAME_RE.test(clean) || isCardCommand(clean))) {
                   this.generation++;
                   for (const q of this.queue) q.pending?.controller?.abort();
@@ -439,14 +457,13 @@ class Subscription {
                   this._runAsk(clean, null, null, this.generation);
                   return;
                 }
-                // Drop ambient noise / invalid short sounds silently during active execution
-                if (!isValidQueuedCommand(clean)) return;
+                if (mid.kind !== "queue") return;
                 if (this.current || this.asking) {
                   if (this.queue.length < 10)
-                    this.queue.push({ text: clean, url: null, pending: null });
+                    this.queue.push({ text: mid.instruction, url: null, pending: null });
                   this.status("已记录后续指令，继续执行中…");
                 } else {
-                  this._runAsk(clean, null, null, this.generation);
+                  this._runAsk(mid.instruction, null, null, this.generation);
                 }
               })
               .catch(() => {
@@ -480,8 +497,9 @@ class Subscription {
         this.partial && ((text) => this.partial(text)),
         () => {
           if (this.current || this.asking) {
+            if (this.current?.longTask) this.longTask?.pauseTask("用户主动语音急停");
             this.interrupt();
-            this.done("已急停");
+            this.done("已打断暂停（说「继续任务」可续跑）");
           }
         },
       );
@@ -514,8 +532,9 @@ class Subscription {
         this.partial && ((text) => this.partial(text)),
         () => {
           if (this.current || this.asking) {
+            if (this.current?.longTask) this.longTask?.pauseTask("用户主动语音急停");
             this.interrupt();
-            this.done("已急停");
+            this.done("已打断暂停（说「继续任务」可续跑）");
           }
         },
       );
@@ -659,10 +678,14 @@ class Subscription {
       this.done("响应超时，请检查网络或代理连接后重试。");
     }, timeoutMs);
   }
-  async _continueToCompletion(prevActive, promptText, forceHd = false) {
+  async _continueToCompletion(prevActive, promptText, forceHd = false, waitMs = 0) {
     if (this.closed || !this.threadId || !prevActive?.queryText) return false;
     const g = this.generation;
-    this.status("⚡ 继续完成剩余目标…");
+    this.status(waitMs > 0 ? "⚡ 等待局面推进并继续…" : "⚡ 继续完成剩余目标…");
+    if (waitMs > 0) {
+      await new Promise((r) => setTimeout(r, waitMs));
+      if (this.closed || g !== this.generation) return false;
+    }
     const semMapPromise = this.semanticMap ? this.semanticMap(true, 45).catch(() => "") : Promise.resolve("");
     const url =
       (forceHd ? await this.frame(false, true).catch(() => "") : "") ||
@@ -995,7 +1018,8 @@ class Subscription {
     ]);
     if (this.closed || g !== this.generation) return;
     const playHint = isCardCmd ? this.hintCoords?.("出牌") : null;
-    const longTask = typeof text === "string" && isLongTask(text);
+    const taskMode = typeof text === "string" ? classifyTaskMode(text) : "atomic";
+    const longTask = taskMode === "session" || (typeof text === "string" && isLongTask(text));
     if (longTask) this.longTask?.startTask(text);
     const input = [
       { type: "image", url },
@@ -1017,7 +1041,8 @@ class Subscription {
                 const plan = longTask ? formatStructuredStepPlan(t) : "";
                 t += buildFuzzyIntentHint(t);
                 if (plan) t += plan;
-                if (longTask) {
+                t += buildCompletionContract(text, taskMode);
+                if (longTask && taskMode !== "session") {
                   t += "\n（长任务/分步工作流模式：请严格按上述编号步骤逐一推进并核对画面直至全部完成；确定连续动作可单次打包最多4步以减少等待。）";
                 }
               }
@@ -1042,12 +1067,13 @@ class Subscription {
       id: null,
       reply: "",
       rounds: 0,
-      maxRounds: longTask ? 120 : 50,
+      maxRounds: taskMode === "session" ? 240 : longTask ? 120 : 50,
+      taskMode,
       longTask,
       milestones: typeof text === "string" ? extractMilestones(text) : [],
       autoContinueCount: 0,
-      stuckGuard: createStuckGuard(6),
-      cycleGuard: createCycleGuard(4),
+      stuckGuard: createStuckGuard(taskMode === "session" ? 20 : 6),
+      cycleGuard: createCycleGuard(taskMode === "session" ? 12 : 4),
       goalAnchor: longTask && typeof text === "string" ? createGoalAnchor(text, 4) : null,
       forceNextHd: false,
       lastFrame: frameHash(url),
@@ -1110,7 +1136,19 @@ class Subscription {
     }
     const active = this.current;
     const incomingTurnId = p?.turnId || p?.turn?.id;
-    if (active && active.id === null && p?.threadId === this.threadId && incomingTurnId) {
+    if (incomingTurnId && this._ignoredTurnIds?.has(incomingTurnId)) {
+      if (id != null)
+        this.server.send({ id, result: { success: false, contentItems: [] } });
+      return;
+    }
+    const isTerminalEvent = method === "turn/completed" || method === "turn/failed";
+    if (
+      active &&
+      active.id === null &&
+      !isTerminalEvent &&
+      p?.threadId === this.threadId &&
+      incomingTurnId
+    ) {
       active.id = incomingTurnId;
     }
     if (
@@ -1224,7 +1262,8 @@ class Subscription {
       const hash = frameHash(imageUrl);
       const delta = this.frameDelta?.(active.lastFrameUrl, imageUrl);
       const unchanged = Boolean((hash && hash === active.lastFrame) || delta?.unchanged);
-      const stuck = active.stuckGuard?.observe(Boolean(unchanged));
+      const skipStuckForSessionWait = Boolean(active.taskMode === "session" && isPureWait);
+      const stuck = skipStuckForSessionWait ? { abort: false, streak: 0, directive: "" } : active.stuckGuard?.observe(Boolean(unchanged));
       const cycle = !isPureWait ? active.cycleGuard?.observe(steps, hash) : { loop: false, abort: false, directive: "" };
       if (stuck?.abort || cycle?.abort) {
         const stopMsg = stuck?.abort ? stuck.directive : cycle.directive;
@@ -1293,12 +1332,9 @@ class Subscription {
       // the action succeeded cleanly, AND visual change was verified (when expected),
       // finish immediately without wasting a 2-second trailing confirmation round!
       const wantsFinal = p.arguments?.final === true && !active.isCombo && !redundantWait;
-      const milestonesDone =
-        !active.milestones ||
-        active.milestones.length < 2 ||
-        active.stepCount >= active.milestones.length;
+      const canShortCircuit = canShortCircuitFinal(active.queryText, steps, active);
       const visualVerified = !expectsVisualTransition(steps) || !unchanged;
-      if (wantsFinal && milestonesDone && toolOk && !this.isUnverified?.() && visualVerified) {
+      if (wantsFinal && canShortCircuit && toolOk && !this.isUnverified?.() && visualVerified) {
         const finalSummary =
           typeof p.arguments?.summary === "string" && p.arguments.summary.trim()
             ? p.arguments.summary.trim()
@@ -1346,10 +1382,8 @@ class Subscription {
       if (active.pending)
         throw Error("ChatGPT ended the turn during an action.");
       this.current = null;
-      this.turns = (this.turns || 0) + 1;
-      if (this.turns >= 10 && !this.queue.length && !this.closed && !this.asking)
-        this._openThread().catch(() => { this.turns = 8; });
       if (this.queue.length && !this.closed) {
+        this.turns = (this.turns || 0) + 1;
         const next = this.queue.shift();
         this._runAsk(next.text, next.url, next.pending, this.generation);
         return;
@@ -1363,18 +1397,28 @@ class Subscription {
       // Clean same-thread goal-completion guard: never stop halfway until goal is genuinely finished!
       const cont = needsGoalContinuation(active);
       if (cont.continueTask && !this.closed && this.threadId) {
-        const ok = await this._continueToCompletion(active, cont.prompt, cont.forceHd);
+        const ok = await this._continueToCompletion(active, cont.prompt, cont.forceHd, cont.waitMs || 0);
         if (ok) return;
       }
+      this.turns = (this.turns || 0) + 1;
+      if (this.turns >= 10 && !this.queue.length && !this.closed && !this.asking)
+        this._openThread().catch(() => { this.turns = 8; });
       if (active.longTask) this.longTask?.completeTask();
       if (active.stepCount === 1 && active.singleStep && active.queryText && active.initialUrl)
         this.remember?.(active.queryText, active.singleStep, active.initialUrl);
       else if (!active.seqDirty && active.seqSteps?.length >= 2 && active.queryText)
         this.rememberSequence?.(active.queryText, active.seqSteps);
-      this.done(active.reply || "Done");
+      this.done(stripCompletionTag(active.reply) || "Done");
     }
   }
   abort(turnId) {
+    if (turnId && this._ignoredTurnIds) {
+      this._ignoredTurnIds.add(turnId);
+      if (this._ignoredTurnIds.size > 32) {
+        const first = this._ignoredTurnIds.values().next().value;
+        this._ignoredTurnIds.delete(first);
+      }
+    }
     this.server
       .request("turn/interrupt", { threadId: this.threadId, turnId })
       .catch(() => {});

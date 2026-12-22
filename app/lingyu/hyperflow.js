@@ -292,7 +292,7 @@ function checkLongTaskCompletion(active) {
 }
 
 function stripCompletionTag(text) {
-  return String(text || "").replace(/\s*\[ALL_DONE\]\s*/gi, "").trim();
+  return String(text || "").replace(/\s*\[(?:ALL_DONE|TASK_VERIFIED_DONE)\]\s*/gi, "").trim();
 }
 
 /**
@@ -334,36 +334,161 @@ function createGoalAnchor(goalText, interval = 3) {
  * - On multi-milestone compound goals, intercepts premature halfway stops when fewer actions
  *   ran than milestones and the reply sounds like partial progress rather than full completion.
  */
-const PARTIAL_DONE_RE = /(?:全部完成|已完成全部|都已经|已经全部|搞定了|操作完成|done|completed all)/i;
+const PASS_BUCK_RE =
+  /(?:接下来你可以|现在你可以|你可以直接|请自行|请手动|请继续|请点击|请先|请确认并|下一步请|已为你打开.*请|已打开.*你可以|you can now|now you can|please manually|please click|next,?\s*(?:click|select|type))/i;
+
+const SESSION_TASK_RE =
+  /(?:完整(?:的|地)?(?:打|玩|做|跑|走|完成)|打完|打一局|打一把|打几局|玩一局|玩一把|赢一局|赢一把|麻将|斗地主|象棋|五子棋|棋牌|一直|持续|循环|不断|直到|直至|全部(?:处理|整理|下载|删除|回复|发送|完成|导出)|逐个|逐条|批量|把所有|等.{0,12}(?:完成|结束|下载完|加载完)|full\s*(?:game|match|round)|until\s*(?:done|finished|complete)|play\s*a\s*(?:full|whole)\s*(?:game|match))/i;
+
+const WAITING_STATE_RE =
+  /(?:等待|轮到|对方|对手|他家|别家|下家|上家|对家|加载中|正在加载|处理中|动画|稍等|倒计时|还没轮到|未轮到|waiting|loading|opponent)/i;
+
+const OUTCOME_TASK_RE =
+  /(?:搜索|搜一下|查找|查一下|发送|发给|发过去|发消息|播放|下载|保存|导出|新建|创建|填写|填表|写入|写一份|整理|汇总|对比|购买|下单|提交|发邮件|发微信|打开.{1,14}(?:并|再|去|搜|查|发|看|播|点|输|写|填|下|买|改)|search|send|download|save|export|create|fill|submit|play)/i;
+
+const MIDWAY_ONLY_RE =
+  /^(?:已|已经)?(?:为你|帮你)?(?:打开|启动|切到|切回|切换到|进入|点击|点开|选中|输入|定位|聚焦|滚动|找到|打出|出牌|碰|吃|杠|过|摸)了?[^，。！？]{1,24}[。！!]?$/;
+
+const VAGUE_DONE_RE = /^(?:已完成|完成|好了|搞定|搞定了|好的|已执行|操作完成|done|completed)[。！.!]*$/i;
+
+const VERIFIED_DONE_TAG_RE = /\[(?:TASK_VERIFIED_DONE|ALL_DONE)\]/i;
+
+function classifyTaskMode(queryText) {
+  const s = String(queryText || "").trim();
+  if (!s) return "atomic";
+  if (SESSION_TASK_RE.test(s)) return "session";
+  if (extractMilestones(s).length >= 2 || OUTCOME_TASK_RE.test(s)) return "outcome";
+  return "atomic";
+}
+
+function buildCompletionContract(queryText, mode = classifyTaskMode(queryText)) {
+  const goal = String(queryText || "").trim();
+  if (!goal || mode === "atomic") return "";
+  if (mode === "session") {
+    return `\n（【整局/持续闭环任务契约】必须把「${goal}」彻底做到最终终态才允许结束，严禁只打一手/只做一步/轮到对手时就停！若当前正在等待对手操作、发牌、动画或加载，请调用 desktop({steps:[{action:"wait"}]}) 继续观察推进；只有亲眼在屏幕上看到最终结算/胡牌/流局/胜负/全部完成画面时，才在最终回复末尾附 [TASK_VERIFIED_DONE] 结束！）`;
+  }
+  return `\n（请执行并亲眼在最新画面确认「${goal}」的最终结果已真实达成后再回复结束，严禁只做前置步骤就停。）`;
+}
+
+function isOutcomeTask(queryText) {
+  const mode = classifyTaskMode(queryText);
+  return mode === "outcome" || mode === "session";
+}
+
+function canShortCircuitFinal(queryText, steps, active) {
+  if (!active || active.longTask || active.isCombo) return false;
+  if (active.taskMode === "session" || active.taskMode === "outcome") return false;
+  if (!Array.isArray(steps) || steps.length !== 1) return false;
+  if ((active.stepCount || 0) > 1) return false;
+  const milestones = active.milestones || extractMilestones(queryText);
+  if (milestones.length >= 2) return false;
+  if (isOutcomeTask(queryText)) return false;
+  return true;
+}
 
 function needsGoalContinuation(active) {
-  if (!active || !active.queryText || (active.autoContinueCount || 0) >= 3) {
-    return { continueTask: false, forceHd: false, prompt: "" };
+  if (!active || !active.queryText) {
+    return { continueTask: false, forceHd: false, waitMs: 0, prompt: "" };
+  }
+  const goal = String(active.queryText).trim();
+  const mode = active.taskMode || classifyTaskMode(goal);
+  const maxContinue = mode === "session" ? 60 : 6;
+  if ((active.autoContinueCount || 0) >= maxContinue) {
+    return { continueTask: false, forceHd: false, waitMs: 0, prompt: "" };
   }
   const reply = String(active.reply || "").trim();
   if (USER_BLOCKED_RE.test(reply)) {
-    return { continueTask: false, forceHd: false, prompt: "" };
+    return { continueTask: false, forceHd: false, waitMs: 0, prompt: "" };
   }
+  const milestones = active.milestones || extractMilestones(goal);
+  const finalMilestone = milestones[milestones.length - 1] || goal;
+  const outcomeTask = Boolean(active.longTask || mode !== "atomic");
+
+  if (mode === "session") {
+    const hasVerifiedTag = VERIFIED_DONE_TAG_RE.test(reply);
+    const cleanReply = stripCompletionTag(reply);
+    if (hasVerifiedTag && !WAITING_STATE_RE.test(cleanReply) && !MIDWAY_ONLY_RE.test(cleanReply)) {
+      return { continueTask: false, forceHd: false, waitMs: 0, prompt: "" };
+    }
+    if (WAITING_STATE_RE.test(cleanReply)) {
+      return {
+        continueTask: true,
+        forceHd: false,
+        waitMs: 1200,
+        prompt: `【自动等待续拍】已等待 1.2 秒并截取最新实时画面。你的任务是「${goal}」，请立刻判断当前是否已轮到你操作或进度已推进：若可操作立刻调用 desktop 执行下一步；若仍在等待对手/动画则调用 wait；只有亲眼看到最终结算/胡牌/流局/胜负/全部完成画面，才在回复末尾附 [TASK_VERIFIED_DONE] 结束！`,
+      };
+    }
+    if (HALFWAY_FAIL_RE.test(cleanReply)) {
+      return {
+        continueTask: true,
+        forceHd: true,
+        waitMs: 400,
+        prompt: `【严禁半途放弃】「${goal}」尚未结束。已附上最新 1600px 高清画面，请立刻换用更可靠的操作（精准点击/快捷键/过或出牌/菜单）继续推进，直至亲眼看到最终结算/完成画面再附 [TASK_VERIFIED_DONE]！`,
+      };
+    }
+    return {
+      continueTask: true,
+      forceHd: true,
+      waitMs: 900,
+      prompt: `【整局/持续任务未结束·自动续战】你的任务是「${goal}」，刚才只推进了中间一步（「${cleanReply.slice(0, 40) || "继续"}」），尚未到达最终终态！已等待并附上最新 1600px 高清实时画面，请立刻继续下一步操作（若在等对手/加载请调用 wait）；只有亲眼看到本局结算/胡牌/流局/胜负/全部完成画面，才在回复末尾附 [TASK_VERIFIED_DONE] 结束！`,
+    };
+  }
+
   if (HALFWAY_FAIL_RE.test(reply)) {
     return {
       continueTask: true,
       forceHd: true,
-      prompt: `任务还未完成，请不要放弃。请仔细查看最新高清截图，换一种有效方式（如键盘快捷键、滚动页面、菜单入口或搜索框）继续把用户的完整目标做到位：「${active.queryText}」。`,
+      waitMs: 0,
+      prompt: `【严禁半途放弃】任务尚未完成。已附上最新 1600px 高清截图，请立刻换一种可靠路径（键盘快捷键、滚动查找、菜单入口或搜索框）把用户的完整目标彻底做到位：「${goal}」。`,
     };
   }
-  const milestones = active.milestones || extractMilestones(active.queryText);
-  if (
-    milestones.length >= 2 &&
-    (active.stepCount || 0) < milestones.length &&
-    !PARTIAL_DONE_RE.test(reply)
-  ) {
+  if (PASS_BUCK_RE.test(reply)) {
+    return {
+      continueTask: true,
+      forceHd: true,
+      waitMs: 0,
+      prompt: `【禁止半途甩手】严禁让用户手动继续剩余步骤！请对照最新 1600px 高清截图，由你直接调用 desktop 工具把「${goal}」的剩余步骤（直至「${finalMilestone}」）全部执行完毕。`,
+    };
+  }
+  if (outcomeTask && WAITING_STATE_RE.test(reply)) {
     return {
       continueTask: true,
       forceHd: false,
-      prompt: `请对照最新截图核查用户的完整目标：「${active.queryText}」是否已经全部执行到最后一步；如果有尚未完成的步骤，请直接继续调用 desktop 工具执行完毕。`,
+      waitMs: 1200,
+      prompt: `【等待状态自动续拍】已等待 1.2 秒并附上最新画面，请继续把「${goal}」彻底执行到最终结果！`,
     };
   }
-  return { continueTask: false, forceHd: false, prompt: "" };
+  if (outcomeTask && MIDWAY_ONLY_RE.test(reply)) {
+    return {
+      continueTask: true,
+      forceHd: true,
+      waitMs: 0,
+      prompt: `【检测到只做了一半】你刚才仅汇报了中间步骤（「${reply}」），尚未完成最终目标「${finalMilestone}」！请对照最新 1600px 高清截图继续调用 desktop 工具执行后续步骤，直至「${goal}」100% 全部达成。`,
+    };
+  }
+  if (milestones.length >= 2 && (active.stepCount || 0) < milestones.length) {
+    const checklist = milestones.map((m, idx) => `[${idx + 1}]${m}`).join(" → ");
+    return {
+      continueTask: true,
+      forceHd: true,
+      waitMs: 0,
+      prompt: `【终态清单核查】用户共要求 ${milestones.length} 项子目标：${checklist}，目前仅执行了 ${active.stepCount || 0} 个动作。请对照最新 1600px 高清截图逐项检查，凡未真实生效的步骤立刻调用 desktop 工具补齐，确认全部完成后再简要汇报结果。`,
+    };
+  }
+  if (
+    outcomeTask &&
+    (active.autoContinueCount || 0) === 0 &&
+    (active.stepCount || 0) >= 1 &&
+    (active.frameChanged === false || VAGUE_DONE_RE.test(reply))
+  ) {
+    return {
+      continueTask: true,
+      forceHd: true,
+      waitMs: 0,
+      prompt: `【终态视觉验收】请仔细核对最新 1600px 高清实景截图：用户目标「${goal}」（尤其是最终结果「${finalMilestone}」）是否已经真实呈现在当前屏幕上？如果还没点中、没搜出结果、没发出去或还有遗漏步骤，必须立刻调用 desktop 工具补做完；只有亲眼确认 100% 全部做完，才用一句话具体说明最终完成结果！`,
+    };
+  }
+  return { continueTask: false, forceHd: false, waitMs: 0, prompt: "" };
 }
 
 module.exports = {
@@ -375,6 +500,10 @@ module.exports = {
   createGoalAnchor,
   extractMilestones,
   checkLongTaskCompletion,
+  classifyTaskMode,
+  buildCompletionContract,
+  isOutcomeTask,
+  canShortCircuitFinal,
   needsGoalContinuation,
   stripCompletionTag,
 };
