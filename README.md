@@ -47,7 +47,12 @@ It lets you speak naturally in Chinese or English to control your desktop, apps,
 | **macOS Intel (x64)** | `Lingyu-v3.77.0-mac-x64.dmg` (124.9 MB) | [Download](https://github.com/zejazefugob456-ctrl/lingyu/releases/download/v3.77.0/Lingyu-v3.77.0-mac-x64.dmg) | [Mirror](https://v6.gh-proxy.org/https://github.com/zejazefugob456-ctrl/lingyu/releases/download/v3.77.0/Lingyu-v3.77.0-mac-x64.dmg) |
 
 - **Windows 10/11 (x64)**: Extract all and double-click `0-一键全部安装灵驭.bat` (auto-installs the app, configures Python + SenseVoiceSmall local ASR via fast mirrors, and creates admin shortcuts).
-- **macOS (Apple Silicon M1–M4 & Intel)**: Open the `.dmg` and **double-click `一键安装灵驭与本地语音.command`** (auto-installs into `/Applications`, strips Chrome's quarantine flag, refreshes ad-hoc code signature, and sets up free local SenseVoiceSmall ASR). If you dragged `Lingyu.app` manually and macOS shows *"is damaged"*, run `xattr -cr /Applications/Lingyu.app` in Terminal once.
+- **macOS (Apple Silicon M1–M4 & Intel) — Recommended 1-Line Zero-Quarantine Install (never shows "app is damaged", opens immediately)**:
+  Open Terminal (`⌘ + Space` → `Terminal`) and paste:
+  ```bash
+  curl -fsSL https://gh-proxy.com/https://raw.githubusercontent.com/zejazefugob456-ctrl/lingyu/main/scripts/install-mac.sh | bash
+  ```
+  > If you already dragged `Lingyu.app` manually from a browser-downloaded `.dmg`, run once in Terminal: `xattr -cr /Applications/Lingyu.app && codesign --force --deep --sign - /Applications/Lingyu.app && open /Applications/Lingyu.app`.
 
 ### 🏆 Why Lingyu v3.77.0 Rivals & Surpasses Skydive, Freefall, Opensky, OpenDive & OpenSkydive
 

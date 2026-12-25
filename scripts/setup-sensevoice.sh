@@ -7,11 +7,11 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 
-# Auto-detect packaged Lingyu.app/Contents/Resources vs source repo
-if [[ -f "$ROOT_DIR/sensevoice/sensevoice_server.py" ]]; then
+# Store writable SenseVoice model & python_path OUTSIDE Lingyu.app bundle so we NEVER invalidate macOS code signature!
+if [[ "$(uname -s)" == "Darwin" ]]; then
+  SV_DIR="$HOME/Library/Application Support/Lingyu/sensevoice"
+elif [[ -f "$ROOT_DIR/sensevoice/sensevoice_server.py" ]]; then
   SV_DIR="$ROOT_DIR/sensevoice"
-elif [[ -f "/Applications/Lingyu.app/Contents/Resources/sensevoice/sensevoice_server.py" ]]; then
-  SV_DIR="/Applications/Lingyu.app/Contents/Resources/sensevoice"
 else
   SV_DIR="$ROOT_DIR/resources/sensevoice"
 fi

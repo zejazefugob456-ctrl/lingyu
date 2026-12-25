@@ -1,7 +1,7 @@
 const childProcess = require("node:child_process");
 const { randomBytes } = require("node:crypto");
 const { existsSync, readFileSync } = require("node:fs");
-const { cpus } = require("node:os");
+const { homedir, cpus } = require("node:os");
 const { createServer } = require("node:net");
 const { join } = require("node:path");
 const { setTimeout: delay } = require("node:timers/promises");
@@ -81,13 +81,18 @@ class PackagedServer {
     const url = "http://127.0.0.1:" + port + path;
     const _svDir = existsSync(join(this.dir, "..", "sensevoice", "sensevoice_server.py")) ? join(this.dir, "..", "sensevoice") : join(__dirname, "..", "resources", "sensevoice");
     const _svScript = join(_svDir, "sensevoice_server.py");
-    const _svModel = join(_svDir, "model.int8.onnx");
+    const _macSvDataDir = this.platform === "darwin" ? join(homedir(), "Library", "Application Support", "Lingyu", "sensevoice") : "";
+    const _svModelDir = (_macSvDataDir && existsSync(join(_macSvDataDir, "model.int8.onnx"))) ? _macSvDataDir : _svDir;
+    const _svModel = join(_svModelDir, "model.int8.onnx");
     const _useSv = (this.platform === "win32" || this.platform === "darwin") && existsSync(_svScript) && existsSync(_svModel);
     let _pinnedPy = "";
     try {
-      const pFile = join(_svDir, "python_path.txt");
+      const pFile = (_macSvDataDir && existsSync(join(_macSvDataDir, "python_path.txt")))
+        ? join(_macSvDataDir, "python_path.txt")
+        : join(_svDir, "python_path.txt");
       if (existsSync(pFile)) _pinnedPy = readFileSync(pFile, "utf8").trim();
     } catch {}
+    const _macVenvPy = this.platform === "darwin" ? join(homedir(), "Library", "Application Support", "Lingyu", "venv", "bin", "python3") : "";
     const _bundledPy = this.platform === "win32"
       ? join(_svDir, "..", "python", "python.exe")
       : join(_svDir, "..", "python", "bin", "python3");
@@ -107,8 +112,9 @@ class PackagedServer {
         ]
       : [
           process.env.LINGYU_PYTHON,
-          _bundledPy,
           _pinnedPy,
+          _macVenvPy,
+          _bundledPy,
           "/opt/homebrew/bin/python3",
           "/usr/local/bin/python3",
           "/Library/Frameworks/Python.framework/Versions/Current/bin/python3",
@@ -119,10 +125,10 @@ class PackagedServer {
     const _threads = String(Math.min(4, Math.max(2, Math.floor((cpus()?.length || 4) / 2))));
     const _cmd = _useSv ? (_pyExe || (this.platform === "win32" ? "python" : "python3")) : join(this.dir, program);
     const _argv = _useSv
-      ? [_svScript, "--host", "127.0.0.1", "--port", String(port), "--request-path", path, "--model-dir", _svDir, "--threads", _threads, "--language", "auto"]
+      ? [_svScript, "--host", "127.0.0.1", "--port", String(port), "--request-path", path, "--model-dir", _svModelDir, "--threads", _threads, "--language", "auto"]
       : this.args(port, path);
     const child = this.spawn(_cmd, _argv, {
-      cwd: _useSv ? _svDir : this.folder(),
+      cwd: _useSv ? _svModelDir : this.folder(),
       windowsHide: true,
       // The server exits when this pipe closes, even if Opensky crashes.
       stdio: ["pipe", "ignore", "ignore"],
@@ -196,7 +202,13 @@ class WhisperServer extends PackagedServer {
       const svDir = existsSync(join(this.dir, "..", "sensevoice", "sensevoice_server.py"))
         ? join(this.dir, "..", "sensevoice")
         : join(__dirname, "..", "resources", "sensevoice");
-      if (existsSync(join(svDir, "sensevoice_server.py")) && existsSync(join(svDir, "model.int8.onnx"))) {
+      const macSvDataDir = this.platform === "darwin"
+        ? join(homedir(), "Library", "Application Support", "Lingyu", "sensevoice")
+        : "";
+      const hasModel =
+        existsSync(join(svDir, "model.int8.onnx")) ||
+        (macSvDataDir && existsSync(join(macSvDataDir, "model.int8.onnx")));
+      if (existsSync(join(svDir, "sensevoice_server.py")) && hasModel) {
         return true;
       }
     }

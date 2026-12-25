@@ -47,7 +47,12 @@
 | **macOS Intel (x64)** | `Lingyu-v3.77.0-mac-x64.dmg`（124.9 MB） | [点击下载](https://github.com/zejazefugob456-ctrl/lingyu/releases/download/v3.77.0/Lingyu-v3.77.0-mac-x64.dmg) | [国内加速](https://v6.gh-proxy.org/https://github.com/zejazefugob456-ctrl/lingyu/releases/download/v3.77.0/Lingyu-v3.77.0-mac-x64.dmg) |
 
 - **Windows 10/11 (x64)**：下载后**右键全部解压缩**，双击 `0-一键全部安装灵驭.bat`，自动完成主程序安装、国内镜像配置 Python + SenseVoice 本地中文语音与桌面快捷方式。
-- **macOS (Apple Silicon M1–M4 & Intel)**：打开 `.dmg` 后**请直接双击内置的 `一键安装灵驭与本地语音.command`**（自动装入应用程序、解除 Chrome 下载隔离属性、深度重签并配好免费本地中文识别）。如果手动拖拽打开提示「已损坏，无法打开」，在终端执行一行 `xattr -cr /Applications/Lingyu.app` 即可秒开！
+- **macOS (Apple Silicon M1–M4 & Intel) — 强烈推荐一行命令免隔离安装（100% 杜绝「已损坏」弹窗，打开即用）**：
+  打开「终端」（`⌘ + 空格` 搜 `终端`），粘贴回车即可自动识别芯片、走国内镜像下载、解除隔离、签名并直接打开灵驭：
+  ```bash
+  curl -fsSL https://gh-proxy.com/https://raw.githubusercontent.com/zejazefugob456-ctrl/lingyu/main/scripts/install-mac.sh | bash
+  ```
+  > 如果已手动下载 `.dmg` 并拖进「应用程序」且提示「已损坏」，在终端执行一行 `xattr -cr /Applications/Lingyu.app && codesign --force --deep --sign - /Applications/Lingyu.app && open /Applications/Lingyu.app` 即可秒开！
 
 ### 🏆 为什么灵驭 v3.77.0 全面对标并超越 Skydive / Freefall / Opensky / OpenDive / OpenSkydive？
 
